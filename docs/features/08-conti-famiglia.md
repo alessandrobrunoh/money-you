@@ -32,7 +32,7 @@ Sorgenti principali:
 - `src/app/features/accounts/data/accounts-api.ts` — letture e scritture di 8.1–8.6 (`AccountsApi`)
 - `src/app/features/accounts/data/accounts.dto.ts` — DTO di membri, quote, inviti, approvazioni, policy figlio
 - `src/app/features/accounts/data/accounts.config.ts` — solo presentazione (forme, toni, etichette, ruoli
-  assegnabili, messaggi d'errore dei conflitti, `yearToDate`)
+  assegnabili, titoli delle richieste di approvazione, `yearToDate`)
 - `src/app/features/accounts/data/child-projection.ts` — proiezione e glide path del conto figlio (calcolati nel client)
 - `src/app/features/accounts/pages/*` — le sei pagine
 - `src/app/shared/ui/strong-auth-sheet/strong-auth-sheet.ts` — conferma password/TOTP per le azioni sensibili (D8)
@@ -94,8 +94,8 @@ riconosce dal corpo (le richieste di approvazione hanno `minApprovals` e `action
 Strong auth (D8): le pagine 8.3, 8.4 e 8.5 contengono uno `<mu-strong-auth-sheet>` e avvolgono le scritture in
 `auth().run(...)`. Se il server risponde `403 strong_auth_required` lo sheet chiede la password (o il codice TOTP se la
 verifica in due passaggi è attiva), chiama `POST /auth/strong-auth` e ripete l'azione una volta; se l'utente annulla,
-`run()` restituisce `undefined` e la pagina non fa nulla. I conflitti del backend (frasi in inglese) sono tradotti da
-`accountErrorMessage()`.
+`run()` restituisce `undefined` e la pagina non fa nulla. I messaggi d'errore del backend sono già in italiano: le
+pagine li mostrano con l'`errorMessage()` condiviso.
 
 ## Schermate
 
@@ -295,7 +295,7 @@ Chi non è titolare può invitare solo in sola lettura. Il ruolo si può presele
 - **Logica e regole** (`invite-page.ts`)
   - Validazione email `^[^\s@]+@[^\s@]+\.[^\s@]+$`; nome dell'invitato derivato dalla parte locale dell'email.
   - Il backend rifiuta ruoli non ammessi sul tipo di conto, un secondo invito pendente per la stessa email e chi ha già
-    accesso (messaggi tradotti da `accountErrorMessage`).
+    accesso (con il messaggio italiano del server).
   - **Accettazione**: il link ha la forma `/invitations/{token}`. Il backend espone `GET /invitations/{token}` (anteprima
     pubblica: famiglia, conto, ruolo, chi invita, scadenza, senza importi; l'interceptor la tratta come pubblica),
     `POST /invitations/{token}/accept` e `.../decline` (utente autenticato con la stessa email dell'invito).

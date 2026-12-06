@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
 import { Permission, ROLE_LABEL, Role } from '../../../../core/api/models';
 import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
@@ -30,7 +31,6 @@ import {
   PERMISSION_ROWS,
   PERSON_SHAPES,
   ROLE_DESCRIPTION,
-  accountErrorMessage,
   approvalTitle,
   assignableRoles,
   expiresIn,
@@ -299,7 +299,7 @@ export class MembersPage {
       this.membersRes.reload();
     } catch (err) {
       this.permissions.set(restore);
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.savingPermission.set(false);
     }
@@ -326,7 +326,7 @@ export class MembersPage {
       else this.personalMembersRes.reload();
     } catch (err) {
       this.permissions.set(restore);
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.savingPermission.set(false);
     }
@@ -350,7 +350,7 @@ export class MembersPage {
       if (!result.applied) this.addNotice(result.approval, `${member.displayName} deve confermare`);
       this.membersRes.reload();
     } catch (err) {
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
       this.sheetMember.set(null);
     } finally {
       this.savingMember.set(false);
@@ -370,7 +370,7 @@ export class MembersPage {
       this.membersRes.reload();
       this.sharesRes.reload();
     } catch (err) {
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
       this.sheetMember.set(null);
     } finally {
       this.savingMember.set(false);
@@ -386,7 +386,7 @@ export class MembersPage {
       await this.api.revokeInvitation(id, invitation.id);
       this.invitationsRes.reload();
     } catch (err) {
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.revoking.set(null);
     }
@@ -407,7 +407,7 @@ export class MembersPage {
         void this.router.navigateByUrl('/family');
       }
     } catch (err) {
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.deciding.set(null);
     }
@@ -440,7 +440,7 @@ export class MembersPage {
       this.sharesRes.reload();
       this.membersRes.reload();
     } catch (err) {
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.savingShares.set(false);
     }
@@ -463,7 +463,7 @@ export class MembersPage {
       }
     } catch (err) {
       this.closeOpen.set(false);
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.closing.set(false);
     }

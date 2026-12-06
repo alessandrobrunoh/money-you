@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
 import { BarChart, BarDatum, Legend, LegendItem, LineChart, LineSeries, ProgressRing } from '../../../../shared/charts';
@@ -27,7 +28,6 @@ import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AccountsApi } from '../../data/accounts-api';
 import { ChildPolicyInput } from '../../data/accounts.dto';
 import {
-  accountErrorMessage,
   addYears,
   approvalTitle,
   formatMonthYear,
@@ -403,7 +403,7 @@ export class ChildAccountPage {
       if (result.applied) this.closeRule();
       else this.approvalsRes.reload();
     } catch (err) {
-      this.ruleError.set(accountErrorMessage(err));
+      this.ruleError.set(errorMessage(err));
     } finally {
       this.savingRule.set(false);
     }
