@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, signal, viewChild } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { afterNextRender, ChangeDetectionStrategy, Component, computed, inject, signal, viewChild } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
 import { ChartSegment, DonutChart } from '../../../../shared/charts';
 import { formatEuro, formatPercent } from '../../../../shared/format';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
@@ -14,11 +15,15 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { OnboardingApi } from '../../data/onboarding-api';
 import {
   PLAN_CATEGORIES,
+  PlanCategory,
   PlanGroup,
+  PlanLine,
   SAMPLE_PLAN_TEXT,
-  parsePlanText,
+  groupPlanLines,
+  parsePlanLines,
   planShares,
 } from '../../data/onboarding-plan';
 
@@ -32,9 +37,10 @@ interface PlanRow extends PlanGroup {
 const pct = (v: number) => formatPercent(v, { decimals: Number.isInteger(v) ? 0 : 1 });
 
 /**
- * 1.2 Il tuo piano — paste a messy list, the "agent" groups it into categories (donut + list).
- * "Incolla" opens a text box (pre-filled from the clipboard when allowed), "Riconosci" parses it,
- * "Modifica" lets you drop rows, "Continua" → `/onboarding/connect`.
+ * 1.2 Il tuo piano — first step after registration. Paste a messy list, the "agent" groups it into categories
+ * (donut + list); "Usa l'esempio" loads the mockup's list. "Continua" saves it on the active account
+ * (`OnboardingApi.saveSetup`: this month's budget and a draft plan) and goes to `/onboarding/connect`; a list
+ * without euro amounts cannot become a plan and is not saved. "Salta" goes straight to `/home`.
  */
 @Component({
   selector: 'mu-plan-setup-page',
@@ -59,13 +65,20 @@ const pct = (v: number) => formatPercent(v, { decimals: Number.isInteger(v) ? 0 
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PlanSetupPage {
+  private readonly router = inject(Router);
+  private readonly api = inject(OnboardingApi);
   private readonly field = viewChild(TextField);
 
-  /** Text of the pasted list (the mockup example by default). */
-  protected readonly draft = signal(SAMPLE_PLAN_TEXT);
-  protected readonly pasting = signal(false);
+  /** Text of the pasted list. */
+  protected readonly draft = signal('');
+  protected readonly pasting = signal(true);
   protected readonly editing = signal(false);
-  protected readonly groups = signal<PlanGroup[]>(parsePlanText(SAMPLE_PLAN_TEXT));
+  protected readonly lines = signal<PlanLine[]>([]);
+  protected readonly busy = signal(false);
+  protected readonly error = signal<string | null>(null);
+
+  protected readonly groups = computed(() => groupPlanLines(this.lines()));
+  protected readonly hasAmounts = computed(() => this.lines().some((l) => (l.amount ?? 0) > 0));
 
   protected readonly rows = computed<PlanRow[]>(() =>
     this.groups().map((g) => {
@@ -80,7 +93,7 @@ export class PlanSetupPage {
     }),
   );
 
-  protected readonly entries = computed(() => this.groups().reduce((a, g) => a + g.count, 0));
+  protected readonly entries = computed(() => this.lines().length);
 
   protected readonly segments = computed<ChartSegment[]>(() => {
     const shares = planShares(this.groups());
@@ -91,6 +104,10 @@ export class PlanSetupPage {
     const sum = this.segments().reduce((a, s) => a + s.value, 0);
     return pct(Math.round(sum * 10) / 10);
   });
+
+  constructor() {
+    afterNextRender(() => this.field()?.focus());
+  }
 
   protected async startPaste(): Promise<void> {
     this.editing.set(false);
@@ -104,12 +121,32 @@ export class PlanSetupPage {
     setTimeout(() => this.field()?.focus());
   }
 
-  protected recognise(): void {
-    this.groups.set(parsePlanText(this.draft()));
-    this.pasting.set(false);
+  protected useSample(): void {
+    this.draft.set(SAMPLE_PLAN_TEXT);
+    this.recognise();
   }
 
-  protected remove(id: string): void {
-    this.groups.update((list) => list.filter((g) => g.id !== id));
+  protected recognise(): void {
+    this.lines.set(parsePlanLines(this.draft()));
+    this.pasting.set(false);
+    this.error.set(null);
+  }
+
+  protected remove(category: PlanCategory): void {
+    this.lines.update((list) => list.filter((l) => l.category !== category));
+  }
+
+  protected async continue(): Promise<void> {
+    if (!this.lines().length || this.busy()) return;
+    this.busy.set(true);
+    this.error.set(null);
+    try {
+      await this.api.saveSetup(this.lines());
+      await this.router.navigateByUrl('/onboarding/connect');
+    } catch (err) {
+      this.error.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
   }
 }

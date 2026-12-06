@@ -8,25 +8,34 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
+import { SessionService } from '../../../../core/auth/session';
 import { ProgressRing } from '../../../../shared/charts';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { Button } from '../../../../shared/ui/button/button';
 import { Card } from '../../../../shared/ui/card/card';
-import { Checkbox } from '../../../../shared/ui/checkbox/checkbox';
 import { CodeInput } from '../../../../shared/ui/code-input/code-input';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { authErrorMessage } from '../../data/auth-errors';
+import { DeviceProfiles } from '../../data/device-profiles';
 
+/** TOTP step (RFC 6238 default, as `POST /auth/totp/setup` reports). */
 const PERIOD = 30;
 
+const secondsLeft = () => PERIOD - (Math.floor(Date.now() / 1000) % PERIOD);
+
 /**
- * 1.5 Verifica in due passaggi — 6-digit authenticator code (autofocused) with a live 30 s
- * countdown ring; when it runs out a new code period starts. "Verifica" → `/profiles`.
+ * 1.5 Verifica in due passaggi — second login step. The MFA token comes from the login page through
+ * `history.state` (with `returnUrl` in the query string); without it (e.g. after a reload) the page goes back to
+ * `/login`. The 6-digit code is sent as soon as it is complete; "Codice di recupero" switches to a single-use
+ * recovery code. The ring follows the real 30 s TOTP window. Methods the backend does not have (FIDO2 key,
+ * approval from another device, "remember this phone") are hidden.
  */
 @Component({
   selector: 'mu-two-factor-page',
@@ -34,7 +43,6 @@ const PERIOD = 30;
     BottomActions,
     Button,
     Card,
-    Checkbox,
     CodeInput,
     List,
     ListIcon,
@@ -42,6 +50,7 @@ const PERIOD = 30;
     Page,
     ProgressRing,
     SectionHeader,
+    TextField,
     TopAppBar,
   ],
   templateUrl: './two-factor-page.html',
@@ -50,12 +59,22 @@ const PERIOD = 30;
 })
 export class TwoFactorPage {
   private readonly router = inject(Router);
-  private readonly codeInput = viewChild.required(CodeInput);
+  private readonly route = inject(ActivatedRoute);
+  private readonly session = inject(SessionService);
+  private readonly profiles = inject(DeviceProfiles);
+  private readonly codeInput = viewChild(CodeInput);
+  private readonly recoveryField = viewChild(TextField);
 
-  /** Mock: the mockup shows five digits already typed, the cursor on the last box. */
-  protected readonly code = signal('48291');
-  protected readonly seconds = signal(18);
-  protected readonly remember = signal(true);
+  private readonly mfaToken: string | null =
+    (this.router.currentNavigation()?.extras.state?.['mfaToken'] as string | undefined) ??
+    (history.state?.mfaToken as string | undefined) ??
+    null;
+
+  protected readonly mode = signal<'code' | 'recovery'>('code');
+  protected readonly code = signal('');
+  protected readonly recoveryCode = signal('');
+  protected readonly seconds = signal(secondsLeft());
+  protected readonly busy = signal(false);
   protected readonly error = signal(false);
   protected readonly status = signal('');
 
@@ -63,23 +82,13 @@ export class TwoFactorPage {
   protected readonly complete = computed(() => this.code().length === 6);
 
   constructor() {
-    const timer = setInterval(() => this.tick(), 1000);
-    inject(DestroyRef).onDestroy(() => clearInterval(timer));
-    afterNextRender(() => this.codeInput().focus());
-  }
-
-  private tick(): void {
-    const next = this.seconds() - 1;
-    if (next > 0) {
-      this.seconds.set(next);
+    if (!this.mfaToken) {
+      void this.router.navigate(['/login'], { queryParamsHandling: 'preserve', replaceUrl: true });
       return;
     }
-    // New 30 s window: the authenticator shows a new code, the old one is no longer valid.
-    this.seconds.set(PERIOD);
-    if (this.code() && !this.complete()) {
-      this.code.set('');
-      this.status.set('Codice scaduto: inserisci quello nuovo.');
-    }
+    const timer = setInterval(() => this.seconds.set(secondsLeft()), 1000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    afterNextRender(() => this.codeInput()?.focus());
   }
 
   protected onInput(): void {
@@ -87,17 +96,36 @@ export class TwoFactorPage {
     this.status.set('');
   }
 
-  protected verify(): void {
-    if (!this.complete()) {
-      this.error.set(true);
-      this.status.set('Inserisci tutte e 6 le cifre.');
-      this.codeInput().focus();
-      return;
-    }
-    void this.router.navigateByUrl('/profiles');
+  protected useRecovery(on: boolean): void {
+    this.mode.set(on ? 'recovery' : 'code');
+    this.onInput();
+    setTimeout(() => (on ? this.recoveryField()?.focus() : this.codeInput()?.focus()));
   }
 
-  protected useMethod(name: string): void {
-    this.status.set(`${name}: richiesta inviata (demo).`);
+  protected async verify(): Promise<void> {
+    if (this.busy() || !this.mfaToken) return;
+    const recovery = this.mode() === 'recovery';
+    if (recovery ? !this.recoveryCode().trim() : !this.complete()) {
+      this.error.set(true);
+      this.status.set(recovery ? 'Inserisci un codice di recupero.' : 'Inserisci tutte e 6 le cifre.');
+      if (!recovery) this.codeInput()?.focus();
+      return;
+    }
+    this.busy.set(true);
+    this.status.set('');
+    try {
+      await this.session.loginMfa(
+        this.mfaToken,
+        recovery ? { recoveryCode: this.recoveryCode().trim() } : { code: this.code() },
+      );
+      this.profiles.remember(this.session.me());
+      await this.router.navigateByUrl(this.route.snapshot.queryParamMap.get('returnUrl') ?? '/home');
+    } catch (err) {
+      this.error.set(true);
+      this.status.set(authErrorMessage(err, 'code'));
+      if (!recovery) this.codeInput()?.reset();
+    } finally {
+      this.busy.set(false);
+    }
   }
 }

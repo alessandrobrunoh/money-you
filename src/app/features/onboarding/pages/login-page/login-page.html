@@ -2,12 +2,15 @@
   variant="large"
   titleSize="m"
   title="Accedi al tuo profilo"
-  subtitle="Ogni persona ha il suo account. Nessun dato è leggibile senza la tua password, nemmeno da noi."
-  backLink="/onboarding/connect"
+  subtitle="Ogni persona ha il suo account, con la sua password e i suoi permessi."
+  backLink="/welcome"
 />
 
 <form class="form" novalidate (submit)="$event.preventDefault(); submit()">
   <mu-page [gap]="16" padding="8px 16px 24px">
+    @if (notice(); as text) {
+      <mu-callout tone="success" icon="check_circle">{{ text }}</mu-callout>
+    }
     <mu-text-field
       label="Email"
       type="email"
@@ -29,29 +32,23 @@
       [(value)]="password"
     />
 
-    <div class="strength" [style.--strength-color]="strength().color">
-      <mu-progress-bar
-        class="meter"
-        wavy
-        [value]="strength().value"
-        [color]="strength().color"
-        ariaLabel="Robustezza della password"
-        [valueText]="strength().label || 'Nessuna password'"
-      />
-      <span class="strength-label" aria-live="polite">{{ strength().label }}</span>
-    </div>
+    <mu-password-strength [password]="password()" />
+
+    <a mu-button="text" size="s" class="forgot" routerLink="/forgot-password" [queryParams]="forgotQuery()">
+      Password dimenticata?
+    </a>
 
     <mu-card tone="secondary" direction="row" align="flex-start" [radius]="24" [gap]="14">
       <mu-list-icon icon="encrypted" shape="gem" tone="primary" filled [size]="44" [iconSize]="22" />
       <p class="zk">
-        Zero-knowledge: chiave derivata sul telefono (Argon2id), dati cifrati AES-256-GCM. Il server vede solo dati
-        cifrati.
+        La password è salvata solo come hash Argon2id. Con la verifica in due passaggi attiva, da sola non basta per
+        entrare.
       </p>
     </mu-card>
   </mu-page>
 
   <mu-bottom-actions>
     <button mu-button size="l" full type="submit" [disabled]="busy()">{{ busy() ? 'Accesso…' : 'Continua' }}</button>
-    <a mu-button="tonal" size="m" full icon="key" routerLink="/profiles">Usa chiave di sicurezza</a>
+    <a mu-button="tonal" size="m" full icon="person_add" routerLink="/register">Crea un account</a>
   </mu-bottom-actions>
 </form>

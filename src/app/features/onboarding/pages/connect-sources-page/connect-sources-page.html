@@ -1,20 +1,26 @@
 <mu-top-app-bar
   variant="large"
   titleSize="m"
-  eyebrow="PASSO 2 DI 3"
+  eyebrow="PASSO 2 DI 2"
   title="Da dove arrivano i dati?"
   subtitle="Le più usate qui sotto. Tutte le altre nel catalogo, oppure inseriscile a mano."
   backLink="/onboarding/plan"
-/>
+>
+  <a mu-button="text" routerLink="/home">Salta</a>
+</mu-top-app-bar>
 
 <mu-page [gap]="16">
   <mu-search-bar
-    placeholder="Cerca tra 400+ banche, broker, exchange"
+    placeholder="Cerca tra banche, broker, exchange"
     [(value)]="query"
   />
 
+  @if (error(); as message) {
+    <mu-callout tone="error" icon="error">{{ message }}</mu-callout>
+  }
+
   @for (s of featured(); track s.id) {
-    <mu-onboarding-source-card [source]="s" [linked]="isLinked(s.id)" (link)="toggle(s.id)" />
+    <mu-onboarding-source-card [source]="s" [linked]="isLinked(s.id)" (link)="toggle(s)" />
   }
 
   @if (query().trim()) {
@@ -25,7 +31,7 @@
           <mu-list-item [headline]="s.name" [supporting]="s.kind">
             <mu-avatar leading [initials]="s.initials" [label]="s.name" [shape]="s.shape" [tone]="s.tone" />
             @if (isLinked(s.id)) {
-              <button trailing type="button" class="linked" [attr.aria-label]="'Collegato: ' + s.name + '. Annulla'" (click)="toggle(s.id)">
+              <button trailing type="button" class="linked" [attr.aria-label]="'Collegato: ' + s.name + '. Annulla'" (click)="toggle(s)">
                 <mu-badge tone="success" icon="check_circle">{{ s.method === 'import' ? 'Importato' : 'Collegato' }}</mu-badge>
               </button>
             } @else {
@@ -33,8 +39,9 @@
                 trailing
                 mu-button="text"
                 type="button"
+                [disabled]="busyId() === s.id"
                 [attr.aria-label]="(s.method === 'import' ? 'Importa da ' : 'Collega ') + s.name"
-                (click)="toggle(s.id)"
+                (click)="toggle(s)"
               >
                 {{ s.method === 'import' ? 'Importa' : 'Collega' }}
               </button>
@@ -51,10 +58,14 @@
       </mu-callout>
     }
   }
+
+  @if (!canWrite() && sources().length) {
+    <mu-callout tone="secondary" icon="lock">Su questo conto non puoi collegare piattaforme.</mu-callout>
+  }
 </mu-page>
 
 <mu-bottom-actions>
-  <a mu-button size="m" full routerLink="/login">
+  <a mu-button size="m" full routerLink="/home">
     {{ linkedCount() ? 'Continua con ' + linkedCount() + (linkedCount() === 1 ? ' piattaforma' : ' piattaforme') : 'Continua' }}
   </a>
 </mu-bottom-actions>

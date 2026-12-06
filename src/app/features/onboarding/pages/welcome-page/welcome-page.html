@@ -50,20 +50,6 @@
       ></button>
     }
   </div>
-  <a mu-button size="l" full icon="arrow_forward" routerLink="/onboarding/plan">Inizia</a>
-  <button mu-button="text" size="m" full type="button" (click)="restoreOpen.set(true)">Ripristina da backup</button>
+  <a mu-button size="l" full icon="arrow_forward" routerLink="/register">Inizia</a>
+  <a mu-button="text" size="m" full routerLink="/login">Ho già un account</a>
 </mu-bottom-actions>
-
-<mu-bottom-sheet [(open)]="restoreOpen" title="Ripristina da backup">
-  <p class="mu-body-m mu-text-variant">
-    Il backup è cifrato: dopo averlo scelto ti chiediamo la password principale per sbloccarlo.
-  </p>
-  <mu-list surface="high">
-    <button mu-list-item type="button" headline="File di backup" supporting="Scegli un file .mubackup" chevron (click)="restore()">
-      <mu-list-icon leading icon="upload_file" />
-    </button>
-    <button mu-list-item type="button" headline="Da un altro telefono" supporting="Inquadra il QR sul vecchio dispositivo" chevron (click)="restore()">
-      <mu-list-icon leading icon="qr_code_scanner" shape="square" />
-    </button>
-  </mu-list>
-</mu-bottom-sheet>

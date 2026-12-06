@@ -1,53 +1,69 @@
 <mu-top-app-bar
   variant="large"
   titleSize="m"
-  eyebrow="NUOVO DISPOSITIVO RILEVATO"
+  eyebrow="VERIFICA IN DUE PASSAGGI"
   eyebrowTone="tertiary"
   title="Secondo fattore"
   backLink="/login"
 />
 
-<mu-page [gap]="18">
-  <mu-card [radius]="32" [gap]="16">
-    <div class="code-head">
-      <h2 class="code-title" id="code-title">Inserisci il codice dell'app authenticator</h2>
-      <mu-progress-ring
-        [value]="seconds()"
-        [max]="period"
-        [size]="52"
-        [thickness]="5.2"
-        ariaLabel="Tempo rimasto per questo codice"
-        [valueText]="seconds() + ' secondi'"
-      >
-        <span class="seconds">{{ seconds() }}s</span>
-      </mu-progress-ring>
-    </div>
-    <mu-code-input
-      label="Codice dell'app authenticator"
-      [error]="error()"
-      [(value)]="code"
-      (valueChange)="onInput()"
-    />
-    <p class="hint">Il codice cambia ogni 30 secondi. Senza questo passaggio la password da sola non basta.</p>
-    <p class="status" role="status" [class.empty]="!status()" [class.error]="error()">{{ status() }}</p>
-  </mu-card>
+<form class="form" novalidate (submit)="$event.preventDefault(); verify()">
+  <mu-page [gap]="18">
+    <mu-card [radius]="32" [gap]="16">
+      @if (mode() === 'code') {
+        <div class="code-head">
+          <h2 class="code-title" id="code-title">Inserisci il codice dell'app authenticator</h2>
+          <mu-progress-ring
+            [value]="seconds()"
+            [max]="period"
+            [size]="52"
+            [thickness]="5.2"
+            ariaLabel="Tempo rimasto per questo codice"
+            [valueText]="seconds() + ' secondi'"
+          >
+            <span class="seconds">{{ seconds() }}s</span>
+          </mu-progress-ring>
+        </div>
+        <mu-code-input
+          label="Codice dell'app authenticator"
+          [error]="error()"
+          [disabled]="busy()"
+          [(value)]="code"
+          (valueChange)="onInput()"
+          (complete)="verify()"
+        />
+        <p class="hint">Il codice cambia ogni 30 secondi. Senza questo passaggio la password da sola non basta.</p>
+      } @else {
+        <h2 class="code-title">Inserisci un codice di recupero</h2>
+        <mu-text-field
+          label="Codice di recupero"
+          name="recovery-code"
+          autocomplete="off"
+          leadingIcon="password"
+          [error]="error() ? status() : null"
+          [(value)]="recoveryCode"
+          (valueChange)="onInput()"
+        />
+        <p class="hint">Ogni codice vale una volta sola. Dopo l'accesso ti avvisiamo via email di quanti ne restano.</p>
+      }
+      <p class="status" role="status" [class.empty]="!status() || mode() === 'recovery'" [class.error]="error()">{{ status() }}</p>
+    </mu-card>
 
-  <mu-section-header title="Altri metodi" />
-  <mu-list aria-label="Altri metodi">
-    <button mu-list-item type="button" headline="Chiave hardware (FIDO2)" supporting="YubiKey o simili" chevron (click)="useMethod('Chiave hardware')">
-      <mu-list-icon leading icon="key" />
-    </button>
-    <button mu-list-item type="button" headline="Approva da un altro dispositivo" supporting="iPad di Papà · attivo" chevron (click)="useMethod('iPad di Papà')">
-      <mu-list-icon leading icon="devices" shape="square" />
-    </button>
-    <button mu-list-item type="button" headline="Codice di recupero" supporting="10 codici monouso salvati" chevron (click)="useMethod('Codice di recupero')">
-      <mu-list-icon leading icon="password" shape="flower" />
-    </button>
-  </mu-list>
+    <mu-section-header title="Altri metodi" />
+    <mu-list aria-label="Altri metodi">
+      @if (mode() === 'code') {
+        <button mu-list-item type="button" headline="Codice di recupero" supporting="Uno dei codici monouso salvati" chevron (click)="useRecovery(true)">
+          <mu-list-icon leading icon="password" shape="flower" />
+        </button>
+      } @else {
+        <button mu-list-item type="button" headline="App authenticator" supporting="Codice a 6 cifre" chevron (click)="useRecovery(false)">
+          <mu-list-icon leading icon="phonelink_lock" />
+        </button>
+      }
+    </mu-list>
+  </mu-page>
 
-  <mu-checkbox class="remember" [(checked)]="remember">Non chiedere più su questo telefono</mu-checkbox>
-</mu-page>
-
-<mu-bottom-actions>
-  <button mu-button size="l" full type="button" (click)="verify()">Verifica</button>
-</mu-bottom-actions>
+  <mu-bottom-actions>
+    <button mu-button size="l" full type="submit" [disabled]="busy()">{{ busy() ? 'Verifica…' : 'Verifica' }}</button>
+  </mu-bottom-actions>
+</form>
