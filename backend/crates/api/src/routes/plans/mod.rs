@@ -46,6 +46,9 @@ pub fn router() -> Router<AppState> {
 
 pub const ITEM_KINDS: &[&str] = &["spending", "savings", "investment", "trading"];
 
+/// 409 message when an operation needs the account's active plan.
+const NO_ACTIVE_PLAN: &str = "Il conto non ha un piano attivo";
+
 // ---------- shared DTOs ----------
 
 #[derive(Debug, Clone, Serialize)]
@@ -135,10 +138,10 @@ pub fn resolved_amount(pct: Option<Decimal>, amount: Option<Decimal>, monthly: D
     })
 }
 
-/// 422 with a `{ field: [{ code, message }] }` body, like `validator` produces.
-pub fn invalid(field: &str, message: impl Into<String>) -> ApiError {
-    let message = message.into();
-    ApiError::Validation(json!({ field: [{ "code": message, "message": message }] }))
+/// 422 with a `{ field: [{ code, message }] }` body, like `validator` produces: `code` is a stable snake_case key,
+/// `message` the Italian text shown to the user.
+pub fn invalid(field: &str, code: &str, message: impl Into<String>) -> ApiError {
+    ApiError::Validation(json!({ field: [{ "code": code, "message": message.into() }] }))
 }
 
 /// Distinguish "absent" (`None`) from "null" (`Some(None)`) in PATCH bodies.
@@ -155,11 +158,30 @@ pub async fn find_plan(db: &impl ConnectionTrait, account_id: Uuid, plan_id: Uui
         .ok_or(ApiError::NotFound("plan"))
 }
 
+/// 409 unless the version is in `status`.
 pub fn require_status(plan: &plan_versions::Model, status: &str) -> ApiResult<()> {
     if plan.status == status {
-        Ok(())
-    } else {
-        Err(ApiError::Conflict(format!("plan is {}, expected {status}", plan.status)))
+        return Ok(());
+    }
+    let now = status_label(&plan.status);
+    Err(ApiError::Conflict(match status {
+        "draft" => format!("Il piano è {now}: si possono modificare solo le bozze"),
+        "pending_approval" => format!("Il piano è {now}: non è in attesa di approvazione"),
+        other => format!("Il piano è {now}, non {}", status_label(other)),
+    }))
+}
+
+/// Italian label of a plan status, as it reads after "Il piano è …".
+fn status_label(status: &str) -> &str {
+    match status {
+        "draft" => "in bozza",
+        "pending_approval" => "in attesa di approvazione",
+        "scheduled" => "programmato",
+        "active" => "attivo",
+        "archived" => "archiviato",
+        "rejected" => "rifiutato",
+        "withdrawn" => "ritirato",
+        other => other,
     }
 }
 
@@ -320,5 +342,30 @@ mod tests {
         assert_eq!(resolved_amount(Some(dec!(44)), None, dec!(1000)), dec!(440));
         assert_eq!(resolved_amount(None, Some(dec!(25.5)), dec!(1000)), dec!(25.5));
         assert_eq!(resolved_amount(Some(dec!(33.3333)), None, dec!(100)), dec!(33.33));
+    }
+
+    #[test]
+    fn status_conflicts_read_in_italian() {
+        let plan = |status: &str| plan_versions::Model {
+            id: Uuid::nil(),
+            account_id: Uuid::nil(),
+            number: 1,
+            name: "Piano".into(),
+            note: None,
+            status: status.into(),
+            monthly_amount: dec!(1000),
+            tolerance_pts: dec!(2),
+            effective_from: None,
+            effective_to: None,
+            based_on_id: None,
+            created_by: None,
+            created_at: Utc::now().into(),
+            submitted_by: None,
+            submitted_at: None,
+        };
+        assert!(require_status(&plan("draft"), "draft").is_ok());
+        let message = |status: &str, expected: &str| require_status(&plan(status), expected).unwrap_err().to_string();
+        assert_eq!(message("active", "draft"), "Il piano è attivo: si possono modificare solo le bozze");
+        assert_eq!(message("draft", "pending_approval"), "Il piano è in bozza: non è in attesa di approvazione");
     }
 }

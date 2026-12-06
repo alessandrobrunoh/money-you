@@ -181,11 +181,11 @@ async fn apply(
 
 async fn compute(state: &AppState, account_id: Uuid, req: &RebalanceRequest) -> ApiResult<Preview> {
     if req.amount < Decimal::ZERO || req.amount > Decimal::from(1_000_000_000) {
-        return Err(invalid("amount", "must be between 0 and 1e9"));
+        return Err(invalid("amount", "range", "L'importo va da 0 a 1.000.000.000 €"));
     }
     promote_due(state, account_id).await?;
     let valuation = valuation::load(&state.db, account_id).await?;
-    let plan = valuation.active_plan.clone().ok_or_else(|| ApiError::Conflict("no active plan".into()))?;
+    let plan = valuation.active_plan.clone().ok_or_else(|| ApiError::Conflict(super::NO_ACTIVE_PLAN.into()))?;
     let cats = &valuation.allocation.categories;
     let inputs: Vec<CategoryInput> = cats
         .iter()

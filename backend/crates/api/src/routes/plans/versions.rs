@@ -365,7 +365,7 @@ async fn update(
     if let Some(name) = req.name {
         let name = name.trim().to_owned();
         if name.is_empty() {
-            return Err(invalid("name", "length"));
+            return Err(invalid("name", "length", "Il nome non può essere vuoto"));
         }
         am.name = Set(name);
     }
@@ -377,7 +377,7 @@ async fn update(
         let items = load_items(&state.db, plan.id).await?;
         let total: Decimal = items.iter().map(|i| resolved_amount(i.pct, i.amount, monthly)).sum();
         if total > monthly {
-            return Err(invalid("monthlyAmount", items_exceed(total, monthly)));
+            return Err(invalid("monthlyAmount", "items_exceed_amount", items_exceed(total, monthly)));
         }
         am.monthly_amount = Set(monthly);
     }
@@ -433,24 +433,24 @@ async fn put_targets(
     let mut seen = HashSet::new();
     for t in &req.targets {
         if !categories.contains(&t.category_id) {
-            return Err(invalid("targets", format!("unknown category {}", t.category_id)));
+            return Err(invalid("targets", "unknown_category", "Una delle categorie non appartiene al conto"));
         }
         if !seen.insert(t.category_id) {
-            return Err(invalid("targets", format!("category {} listed twice", t.category_id)));
+            return Err(invalid("targets", "duplicate_category", "Ogni categoria va indicata una sola volta"));
         }
         if t.target_pct < Decimal::ZERO || t.target_pct > Decimal::ONE_HUNDRED {
-            return Err(invalid("targets", "targetPct must be between 0 and 100"));
+            return Err(invalid("targets", "range", "I target vanno da 0 a 100%"));
         }
         if t.target_pct.normalize().scale() > 4 {
-            return Err(invalid("targets", "targetPct has at most 4 decimals"));
+            return Err(invalid("targets", "precision", "I target hanno al massimo 4 decimali"));
         }
     }
     if seen.len() != categories.len() {
-        return Err(invalid("targets", "every category of the account must be listed"));
+        return Err(invalid("targets", "missing_category", "Indica un target per ogni categoria del conto"));
     }
     let total: Decimal = req.targets.iter().map(|t| t.target_pct).sum();
     if total != Decimal::ONE_HUNDRED {
-        return Err(invalid("targets", format!("I target sommano {} invece di 100%", fmt::pct(total))));
+        return Err(invalid("targets", "sum", format!("I target sommano {} invece di 100%", fmt::pct(total))));
     }
 
     let txn = state.db.begin().await?;
@@ -485,7 +485,7 @@ async fn put_items(
     ctx.require_writable()?;
     req.validate()?;
     if req.items.len() > MAX_ITEMS {
-        return Err(invalid("items", format!("at most {MAX_ITEMS} items")));
+        return Err(invalid("items", "too_many", format!("Al massimo {MAX_ITEMS} voci")));
     }
     let plan = find_plan(&state.db, account_id, plan_id).await?;
     require_status(&plan, "draft")?;
@@ -496,31 +496,35 @@ async fn put_items(
     let mut kept = HashSet::new();
     for item in &req.items {
         if !ITEM_KINDS.contains(&item.kind.as_str()) {
-            return Err(invalid("kind", format!("unknown kind `{}`", item.kind)));
+            return Err(invalid("kind", "one_of", format!("Tipo di voce sconosciuto: «{}»", item.kind)));
         }
         match (item.pct, item.amount) {
             (Some(p), None) if p > Decimal::ZERO && p <= Decimal::ONE_HUNDRED => {}
             (None, Some(a)) if a > Decimal::ZERO && a <= MAX_AMOUNT => {}
-            (Some(_), Some(_)) | (None, None) => return Err(invalid("items", "set exactly one of pct and amount")),
-            _ => return Err(invalid("items", "pct must be in (0, 100], amount must be positive")),
+            (Some(_), Some(_)) | (None, None) => {
+                return Err(invalid("items", "pct_or_amount", "Indica una percentuale o un importo, uno solo dei due"));
+            }
+            _ => {
+                return Err(invalid("items", "range", "La percentuale va da 0 a 100 e l'importo deve essere positivo"));
+            }
         }
         if let Some(c) = item.category_id
             && !categories.contains(&c)
         {
-            return Err(invalid("categoryId", format!("unknown category {c}")));
+            return Err(invalid("categoryId", "unknown_category", "La categoria non appartiene al conto"));
         }
         if let Some(id) = item.id {
             if !existing.contains(&id) {
-                return Err(invalid("id", format!("item {id} is not part of this draft")));
+                return Err(invalid("id", "unknown_item", "La voce non fa parte di questa bozza"));
             }
             if !kept.insert(id) {
-                return Err(invalid("id", format!("item {id} listed twice")));
+                return Err(invalid("id", "duplicate_item", "Ogni voce va indicata una sola volta"));
             }
         }
         total += resolved_amount(item.pct, item.amount, plan.monthly_amount);
     }
     if total > plan.monthly_amount {
-        return Err(invalid("items", items_exceed(total, plan.monthly_amount)));
+        return Err(invalid("items", "items_exceed_amount", items_exceed(total, plan.monthly_amount)));
     }
     check_catalog(&state.db, &req.items).await?;
 
@@ -693,14 +697,14 @@ pub(super) async fn targets(db: &impl ConnectionTrait, plan_id: Uuid) -> ApiResu
 
 fn check_amount(field: &str, v: Decimal) -> ApiResult<()> {
     if v < Decimal::ZERO || v > MAX_AMOUNT {
-        return Err(invalid(field, "must be between 0 and 1e9"));
+        return Err(invalid(field, "range", "L'importo va da 0 a 1.000.000.000 €"));
     }
     Ok(())
 }
 
 fn check_tolerance(v: Decimal) -> ApiResult<()> {
     if v < Decimal::ZERO || v > MAX_TOLERANCE {
-        return Err(invalid("tolerancePts", "must be between 0 and 20"));
+        return Err(invalid("tolerancePts", "range", "La tolleranza va da 0 a 20 punti"));
     }
     Ok(())
 }
@@ -715,7 +719,7 @@ async fn check_catalog(db: &impl ConnectionTrait, items: &[ItemInput]) -> ApiRes
             .await?
             .len();
         if found != inst.len() {
-            return Err(invalid("instrumentId", "unknown instrument"));
+            return Err(invalid("instrumentId", "unknown_instrument", "Strumento non trovato"));
         }
     }
     let plat: HashSet<Uuid> = items.iter().filter_map(|i| i.platform_id).collect();
@@ -723,7 +727,7 @@ async fn check_catalog(db: &impl ConnectionTrait, items: &[ItemInput]) -> ApiRes
         let found =
             platforms::Entity::find().filter(platforms::Column::Id.is_in(plat.iter().copied())).all(db).await?.len();
         if found != plat.len() {
-            return Err(invalid("platformId", "unknown platform"));
+            return Err(invalid("platformId", "unknown_platform", "Piattaforma non trovata"));
         }
     }
     Ok(())
@@ -794,18 +798,18 @@ pub(super) async fn check_submittable(db: &impl ConnectionTrait, plan: &plan_ver
     let target_map = targets(db, plan.id).await?;
     let cats = categories(db, plan.account_id).await?;
     if cats.iter().any(|c| !target_map.contains_key(&c.id)) {
-        return Err(invalid("targets", "set a target for every category before submitting"));
+        return Err(invalid("targets", "missing_category", "Prima di inviare, imposta un target per ogni categoria"));
     }
     if target_map.values().copied().sum::<Decimal>() != Decimal::ONE_HUNDRED {
-        return Err(invalid("targets", "targets must sum to 100"));
+        return Err(invalid("targets", "sum", "I target devono sommare 100%"));
     }
     let items = load_items(db, plan.id).await?;
     if items.is_empty() {
-        return Err(invalid("items", "add at least one item before submitting"));
+        return Err(invalid("items", "required", "Prima di inviare, aggiungi almeno una voce"));
     }
     let total: Decimal = items.iter().map(|i| resolved_amount(i.pct, i.amount, plan.monthly_amount)).sum();
     if total > plan.monthly_amount {
-        return Err(invalid("items", items_exceed(total, plan.monthly_amount)));
+        return Err(invalid("items", "items_exceed_amount", items_exceed(total, plan.monthly_amount)));
     }
     Ok(())
 }

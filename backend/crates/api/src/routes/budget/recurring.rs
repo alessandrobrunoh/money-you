@@ -57,23 +57,40 @@ pub fn due_month_count(frequency: &str) -> Option<usize> {
 
 /// Check `due_months` against the frequency; returns them sorted.
 pub fn check_schedule(frequency: &str, due_months: &[i32]) -> ApiResult<Vec<i32>> {
-    let expected = due_month_count(frequency)
-        .ok_or_else(|| invalid("frequency", "one_of", "must be monthly, bimonthly, quarterly, semiannual or annual"))?;
+    let expected = due_month_count(frequency).ok_or_else(|| {
+        invalid(
+            "frequency",
+            "one_of",
+            "La frequenza deve essere mensile, bimestrale, trimestrale, semestrale o annuale",
+        )
+    })?;
     let mut months = due_months.to_vec();
     months.sort_unstable();
     months.dedup();
     if months.len() != due_months.len() || months.iter().any(|m| !(1..=12).contains(m)) {
-        return Err(invalid("dueMonths", "range", "months must be distinct numbers from 1 to 12"));
+        return Err(invalid("dueMonths", "range", "I mesi devono essere numeri diversi da 1 a 12"));
     }
     if months.len() != expected {
-        let message = if expected == 0 {
-            "a monthly cost has no due months".to_owned()
-        } else {
-            format!("a {frequency} cost needs exactly {expected} due month(s)")
+        let message = match expected {
+            0 => "Un costo mensile non ha mesi di scadenza".to_owned(),
+            1 => format!("Un costo {} ha esattamente 1 mese di scadenza", frequency_label(frequency)),
+            n => format!("Un costo {} ha esattamente {n} mesi di scadenza", frequency_label(frequency)),
         };
         return Err(invalid("dueMonths", "frequency", message));
     }
     Ok(months)
+}
+
+/// Italian adjective of a frequency ("un costo trimestrale").
+fn frequency_label(frequency: &str) -> &str {
+    match frequency {
+        "monthly" => "mensile",
+        "bimonthly" => "bimestrale",
+        "quarterly" => "trimestrale",
+        "semiannual" => "semestrale",
+        "annual" => "annuale",
+        other => other,
+    }
 }
 
 /// Whether an active cost falls due in `month`; a loan instalment only while the loan runs.
@@ -253,7 +270,7 @@ fn check_group(group: &str) -> ApiResult<()> {
     if GROUPS.contains(&group) {
         Ok(())
     } else {
-        Err(invalid("costGroup", "one_of", format!("must be one of {}", GROUPS.join(", "))))
+        Err(invalid("costGroup", "one_of", format!("Gruppo non valido: usa uno tra {}", GROUPS.join(", "))))
     }
 }
 
@@ -265,7 +282,7 @@ async fn check_loan(db: &impl ConnectionTrait, account_id: Uuid, loan_id: Uuid, 
         .await?
         .ok_or(ApiError::NotFound("loan"))?;
     if frequency != "monthly" {
-        return Err(invalid("frequency", "loan", "a loan instalment is monthly"));
+        return Err(invalid("frequency", "loan", "La rata di un finanziamento è mensile"));
     }
     Ok(())
 }
@@ -340,7 +357,7 @@ async fn update(
         non_negative("amount", amount)?;
     }
     if req.due_day.flatten().is_some_and(|day| !(1..=31).contains(&day)) {
-        return Err(invalid("dueDay", "range", "must be between 1 and 31"));
+        return Err(invalid("dueDay", "range", "Il giorno va da 1 a 31"));
     }
     let ctx = write_ctx(&state, &user, account_id).await?;
     let txn = state.db.begin().await?;
@@ -416,7 +433,7 @@ async fn calendar(
 ) -> ApiResult<Json<CalendarResponse>> {
     let year = q.year.unwrap_or_else(|| Utc::now().year());
     if !(1900..=2200).contains(&year) {
-        return Err(ApiError::BadRequest(format!("invalid year `{year}`")));
+        return Err(ApiError::BadRequest(format!("Anno non valido: {year}")));
     }
     let ctx = read_ctx(&state, &user, account_id).await?;
     let (costs, loans) = load(&state.db, ctx.account_id(), true).await?;

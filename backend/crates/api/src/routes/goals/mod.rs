@@ -263,9 +263,9 @@ fn double_option<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result
     Option::<T>::deserialize(d).map(Some)
 }
 
-fn invalid(field: &str, message: impl Into<String>) -> ApiError {
-    let message = message.into();
-    ApiError::Validation(json!({ field: [{ "code": message, "message": message }] }))
+/// 422 with a `{ field: [{ code, message }] }` body: `code` is a stable snake_case key, `message` the Italian text.
+fn invalid(field: &str, code: &str, message: impl Into<String>) -> ApiError {
+    ApiError::Validation(json!({ field: [{ "code": code, "message": message.into() }] }))
 }
 
 // ---------- handlers ----------
@@ -324,7 +324,7 @@ async fn create(
     check_return(expected_return)?;
     let saved = req.saved_amount.unwrap_or_default();
     if saved < Decimal::ZERO || saved > MAX_AMOUNT {
-        return Err(invalid("savedAmount", "must not be negative"));
+        return Err(invalid("savedAmount", "range", "L'importo messo da parte non può essere negativo"));
     }
     let deadline = parse_deadline(req.deadline.as_deref())?;
 
@@ -383,7 +383,7 @@ async fn update(
     if let Some(name) = req.name {
         let name = name.trim().to_owned();
         if name.is_empty() {
-            return Err(invalid("name", "length"));
+            return Err(invalid("name", "length", "Il nome non può essere vuoto"));
         }
         am.name = Set(name);
     }
@@ -453,7 +453,7 @@ async fn put_funding(
     ctx.require_writable()?;
     req.validate()?;
     if req.sources.len() > MAX_SOURCES {
-        return Err(invalid("sources", format!("at most {MAX_SOURCES} sources")));
+        return Err(invalid("sources", "too_many", format!("Al massimo {MAX_SOURCES} fonti")));
     }
     let goal = find_goal(&state.db, account_id, goal_id).await?;
     require_not_archived(&goal)?;
@@ -473,7 +473,7 @@ async fn put_funding(
     let mut requested: HashMap<Uuid, Decimal> = HashMap::new();
     for source in req.sources {
         if source.monthly_amount < Decimal::ZERO || source.monthly_amount > MAX_AMOUNT {
-            return Err(invalid("monthlyAmount", "must not be negative"));
+            return Err(invalid("monthlyAmount", "range", "L'importo mensile non può essere negativo"));
         }
         let label = match source.plan_item_id {
             Some(item_id) => {
@@ -488,7 +488,9 @@ async fn put_funding(
                 }
                 source.label.unwrap_or(item.label)
             }
-            None => source.label.ok_or_else(|| invalid("label", "a source without a plan item needs a label"))?,
+            None => source
+                .label
+                .ok_or_else(|| invalid("label", "required", "Dai un nome alla fonte non collegata al piano"))?,
         };
         rows.push((source.plan_item_id, label.trim().to_owned(), money(source.monthly_amount)));
     }
@@ -548,7 +550,7 @@ async fn contribute(
     req.validate()?;
     let amount = money(req.amount);
     if amount.is_zero() || amount.abs() > MAX_AMOUNT {
-        return Err(invalid("amount", "must not be zero"));
+        return Err(invalid("amount", "zero", "L'importo non può essere zero"));
     }
     let goal = find_goal(&state.db, account_id, goal_id).await?;
     require_not_archived(&goal)?;
@@ -561,6 +563,7 @@ async fn contribute(
     if saved < Decimal::ZERO {
         return Err(invalid(
             "amount",
+            "exceeds_saved",
             format!("Non puoi prelevare più dei {} messi da parte", fmt::eur(goal.saved_amount)),
         ));
     }
@@ -597,19 +600,23 @@ async fn contribute(
 // ---------- helpers ----------
 
 fn check_enum(field: &str, value: &str, allowed: &[&str]) -> ApiResult<()> {
-    if allowed.contains(&value) { Ok(()) } else { Err(invalid(field, format!("unknown value `{value}`"))) }
+    if allowed.contains(&value) {
+        Ok(())
+    } else {
+        Err(invalid(field, "one_of", format!("Valore non valido: «{value}»")))
+    }
 }
 
 fn check_target(v: Decimal) -> ApiResult<()> {
     if v <= Decimal::ZERO || v > MAX_AMOUNT {
-        return Err(invalid("targetAmount", "must be positive"));
+        return Err(invalid("targetAmount", "range", "La cifra da raggiungere deve essere positiva"));
     }
     Ok(())
 }
 
 fn check_return(v: Decimal) -> ApiResult<()> {
     if v < Decimal::from(-10) || v > Decimal::from(30) {
-        return Err(invalid("expectedReturnPct", "must be between -10 and 30"));
+        return Err(invalid("expectedReturnPct", "range", "Il rendimento atteso va da -10% a 30%"));
     }
     Ok(())
 }
@@ -619,7 +626,7 @@ fn parse_deadline(s: Option<&str>) -> ApiResult<Option<NaiveDate>> {
     let Some(s) = s else { return Ok(None) };
     let d = month::parse(s)?;
     if d < month::current() {
-        return Err(invalid("deadline", "must not be in the past"));
+        return Err(invalid("deadline", "past", "La scadenza non può essere nel passato"));
     }
     Ok(Some(d))
 }
@@ -629,7 +636,11 @@ fn achieved_at(goal: &goals::Model, saved: Decimal, target: Decimal) -> Option<D
 }
 
 fn require_not_archived(goal: &goals::Model) -> ApiResult<()> {
-    if goal.archived_at.is_some() { Err(ApiError::Conflict("goal is archived".into())) } else { Ok(()) }
+    if goal.archived_at.is_some() {
+        Err(ApiError::Conflict("L'obiettivo è archiviato: si può solo consultare".into()))
+    } else {
+        Ok(())
+    }
 }
 
 async fn find_goal(db: &impl ConnectionTrait, account_id: Uuid, goal_id: Uuid) -> ApiResult<goals::Model> {
@@ -704,7 +715,8 @@ async fn linkable_item(
     account_id: Uuid,
     item_id: Uuid,
 ) -> ApiResult<(plan_items::Model, plan_versions::Model)> {
-    let not_linkable = || invalid("planItemId", "must be an item of the account's active or draft plan");
+    let not_linkable =
+        || invalid("planItemId", "not_linkable", "Scegli una voce del piano attivo o della bozza di questo conto");
     let item = plan_items::Entity::find_by_id(item_id).one(db).await?.ok_or_else(not_linkable)?;
     let plan = plan_versions::Entity::find_by_id(item.plan_version_id)
         .filter(plan_versions::Column::AccountId.eq(account_id))

@@ -233,11 +233,11 @@ async fn update_item(
     ctx.require(Permission::PlanEdit)?;
     ctx.require_writable()?;
     if !ITEM_STATES.contains(&req.state.as_str()) {
-        return Err(invalid("state", format!("unknown state `{}`", req.state)));
+        return Err(invalid("state", "one_of", format!("Stato sconosciuto: «{}»", req.state)));
     }
     let record = req.record_transaction.unwrap_or(req.holding_id.is_some());
     if record && req.holding_id.is_none() {
-        return Err(invalid("holdingId", "required to record a transaction"));
+        return Err(invalid("holdingId", "required", "Scegli la posizione su cui registrare l'operazione"));
     }
     let holding = match req.holding_id {
         Some(id) => Some(
@@ -245,7 +245,7 @@ async fn update_item(
                 .filter(holdings::Column::AccountId.eq(account_id))
                 .one(&state.db)
                 .await?
-                .ok_or_else(|| invalid("holdingId", "not a holding of this account"))?,
+                .ok_or_else(|| invalid("holdingId", "unknown_holding", "La posizione non appartiene a questo conto"))?,
         ),
         None => None,
     };
@@ -279,7 +279,9 @@ async fn update_item(
     }
     if let Some(h) = &holding {
         if transaction_id.is_some() && holding_id != Some(h.id) {
-            return Err(ApiError::Conflict("item already recorded on another holding: undo it first".into()));
+            return Err(ApiError::Conflict(
+                "La voce è già registrata su un'altra posizione: annulla prima quella registrazione".into(),
+            ));
         }
         holding_id = Some(h.id);
     }
@@ -328,21 +330,25 @@ async fn record_item(
 ) -> ApiResult<Uuid> {
     let amount = money(item.amount.abs());
     if amount.is_zero() {
-        return Err(invalid("amount", "a zero item records nothing"));
+        return Err(invalid("amount", "zero", "Una voce da 0 € non registra nulla"));
     }
     let outflow = item.amount < Decimal::ZERO;
     let today = Utc::now().date_naive();
     let mut new = if holding.kind == "security" {
-        let instrument_id = holding.instrument_id.ok_or_else(|| invalid("holdingId", "security without instrument"))?;
+        let instrument_id = holding
+            .instrument_id
+            .ok_or_else(|| invalid("holdingId", "no_instrument", "Questa posizione non ha uno strumento collegato"))?;
         let price = quotes_for(txn, vec![instrument_id])
             .await?
             .get(&instrument_id)
             .map(|q| q.price)
             .filter(|p| *p > Decimal::ZERO)
-            .ok_or_else(|| ApiError::Conflict("no price for this instrument: record the purchase by hand".into()))?;
+            .ok_or_else(|| {
+                ApiError::Conflict("Non c'è un prezzo per questo strumento: registra l'acquisto a mano".into())
+            })?;
         let quantity = (amount / price).round_dp_with_strategy(QUANTITY_DP, RoundingStrategy::MidpointAwayFromZero);
         if quantity.is_zero() {
-            return Err(ApiError::Conflict("amount too small for one unit fraction".into()));
+            return Err(ApiError::Conflict("Importo troppo piccolo anche per una frazione di quota".into()));
         }
         let kind = if outflow {
             TxKind::Sell
@@ -399,10 +405,10 @@ async fn add_item(
     ctx.require_writable()?;
     req.validate()?;
     if !ITEM_KINDS.contains(&req.kind.as_str()) {
-        return Err(invalid("kind", format!("unknown kind `{}`", req.kind)));
+        return Err(invalid("kind", "one_of", format!("Tipo di voce sconosciuto: «{}»", req.kind)));
     }
     if req.amount <= Decimal::ZERO || req.amount > Decimal::from(1_000_000_000) {
-        return Err(invalid("amount", "must be positive"));
+        return Err(invalid("amount", "range", "L'importo deve essere positivo"));
     }
     if let Some(category_id) = req.category_id {
         check_category(&state.db, account_id, category_id).await?;
@@ -463,7 +469,11 @@ async fn close(
 // ---------- helpers ----------
 
 pub(super) fn require_open(run: &monthly_runs::Model) -> ApiResult<()> {
-    if run.status == "open" { Ok(()) } else { Err(ApiError::Conflict("monthly run is closed".into())) }
+    if run.status == "open" {
+        Ok(())
+    } else {
+        Err(ApiError::Conflict("Il piano del mese è chiuso: si può solo consultare".into()))
+    }
 }
 
 async fn find_month(
@@ -496,7 +506,7 @@ pub(super) async fn open_current(state: &AppState, account_id: Uuid) -> ApiResul
         return Ok(run);
     }
     let plan: plan_versions::Model =
-        active_plan(&state.db, account_id).await?.ok_or_else(|| ApiError::Conflict("no active plan".into()))?;
+        active_plan(&state.db, account_id).await?.ok_or_else(|| ApiError::Conflict(super::NO_ACTIVE_PLAN.into()))?;
     let items = load_items(&state.db, plan.id).await?;
 
     let txn = state.db.begin().await?;
@@ -579,7 +589,7 @@ pub(super) async fn check_category(db: &impl ConnectionTrait, account_id: Uuid, 
         .one(db)
         .await?
         .map(|_| ())
-        .ok_or_else(|| invalid("categoryId", format!("unknown category {category_id}")))
+        .ok_or_else(|| invalid("categoryId", "unknown_category", "La categoria non appartiene al conto"))
 }
 
 fn days_in_month(m: NaiveDate) -> u32 {

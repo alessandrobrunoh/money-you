@@ -155,7 +155,8 @@ async fn decide(
         .cloned()
         .ok_or_else(|| ApiError::forbidden("not_an_approver"))?;
     if mine.decision != "pending" {
-        return Err(ApiError::Conflict(format!("already {}", mine.decision)));
+        let decided = if mine.decision == "approved" { "approvato" } else { "rifiutato" };
+        return Err(ApiError::Conflict(format!("Hai già {decided} questo piano")));
     }
     let mut am = mine.clone().into_active_model();
     am.decision = Set(if approved { "approved" } else { "rejected" }.into());
@@ -198,7 +199,7 @@ async fn withdraw(
     require_status(&plan, "pending_approval")?;
     // Versions submitted before `submitted_by` existed fall back to their creator.
     if plan.submitted_by.or(plan.created_by) != Some(ctx.person_id()) {
-        return Err(ApiError::forbidden("only the submitter can withdraw"));
+        return Err(ApiError::forbidden("not_the_submitter"));
     }
     let txn = state.db.begin().await?;
     let plan = lock_plan(&txn, plan.id).await?;

@@ -129,7 +129,7 @@ pub struct UpdateLoan {
 
 fn rate(field: &'static str, v: Decimal) -> ApiResult<()> {
     if v < Decimal::ZERO || v > Decimal::ONE_HUNDRED {
-        Err(invalid(field, "range", "must be between 0 and 100"))
+        Err(invalid(field, "range", "Il tasso va da 0 a 100%"))
     } else {
         Ok(())
     }

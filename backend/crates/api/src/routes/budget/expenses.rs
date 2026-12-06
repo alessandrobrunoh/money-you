@@ -134,7 +134,7 @@ async fn list(
         Some(id) => {
             let id: Uuid = id
                 .parse()
-                .map_err(|_| ApiError::BadRequest(format!("invalid category `{id}`, expected a uuid or `none`")))?;
+                .map_err(|_| ApiError::BadRequest(format!("Categoria non valida: «{id}» (serve un id o `none`)")))?;
             query = query.filter(expenses::Column::BudgetCategoryId.eq(id));
         }
     }
@@ -153,7 +153,7 @@ async fn create(
     positive("amount", req.amount)?;
     let source = req.source.unwrap_or_else(|| "manual".into());
     if !SOURCES.contains(&source.as_str()) {
-        return Err(invalid("source", "one_of", "must be manual, sync or import"));
+        return Err(invalid("source", "one_of", "Origine non valida: usa manual, sync o import"));
     }
     let ctx = write_ctx(&state, &user, account_id).await?;
     let txn = state.db.begin().await?;
