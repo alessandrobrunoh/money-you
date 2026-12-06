@@ -473,6 +473,69 @@ async fn households_routes_are_documented() {
     }
 }
 
+/// Every `.route(...)` registered under `src/routes`, with its methods, appears in the document.
+#[tokio::test]
+async fn every_route_is_documented() {
+    let doc = openapi_doc().await;
+    let routes = routes_in(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/routes"));
+    // The scan sees chained methods and every module (guards against a parser that finds nothing).
+    for known in [("/household", "patch"), ("/health", "get"), ("/agent/threads/{id}/messages", "post")] {
+        assert!(routes.iter().any(|(p, m)| (p.as_str(), m.as_str()) == known), "scan finds {known:?}");
+    }
+    let mut missing = Vec::new();
+    for (path, method) in routes {
+        if !doc["paths"][&path][&method].is_object() {
+            missing.push(format!("{method} {path}"));
+        }
+    }
+    assert!(missing.is_empty(), "undocumented routes: {missing:#?}");
+}
+
+/// `(path, method)` for each `.route("path", get(..).post(..))` in the Rust files under `dir`.
+fn routes_in(dir: &std::path::Path) -> Vec<(String, String)> {
+    const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("routes dir") {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            out.extend(routes_in(&path));
+            continue;
+        }
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).expect("source file");
+        for (start, _) in src.match_indices(".route(\"") {
+            let args = &src[start + ".route(".len()..];
+            // The call's arguments, up to the parenthesis that closes `.route(`.
+            let mut depth = 1;
+            let end = args
+                .char_indices()
+                .find_map(|(i, c)| {
+                    match c {
+                        '(' => depth += 1,
+                        ')' => depth -= 1,
+                        _ => {}
+                    }
+                    (depth == 0).then_some(i)
+                })
+                .expect("closed .route(");
+            let args = &args[..end];
+            let route = args[1..].split('"').next().expect("route path").to_owned();
+            let bytes = args.as_bytes();
+            for method in METHODS {
+                for (i, _) in args.match_indices(&format!("{method}(")) {
+                    let standalone = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                    if standalone {
+                        out.push((route.clone(), method.to_owned()));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Handlers share names across modules (`list`, `create`…); their operation ids must not collide.
 #[tokio::test]
 async fn operation_ids_are_unique() {
