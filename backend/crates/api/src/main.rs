@@ -35,7 +35,9 @@ async fn main() -> anyhow::Result<()> {
     }
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("Money You API listening on http://{addr}");
-    axum::serve(listener, app::router(state)).with_graceful_shutdown(shutdown_signal()).await?;
+    // Connect info lets the auth rate limiter see the client address when no proxy sets X-Forwarded-For.
+    let service = app::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, service).with_graceful_shutdown(shutdown_signal()).await?;
     Ok(())
 }
 
