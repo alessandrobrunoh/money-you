@@ -1,0 +1,114 @@
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { AssetCategory } from '../../../../core/models/finance';
+import { ChartSegment, DonutChart, Legend, LegendItem } from '../../../../shared/charts';
+import { formatNumber, formatPercent } from '../../../../shared/format';
+import { Button } from '../../../../shared/ui/button/button';
+import { Callout } from '../../../../shared/ui/callout/callout';
+import { Card } from '../../../../shared/ui/card/card';
+import { List } from '../../../../shared/ui/list/list';
+import { ListIcon } from '../../../../shared/ui/list/list-icon';
+import { ListItem } from '../../../../shared/ui/list/list-item';
+
+interface DriftRow {
+  id: string;
+  headline: string;
+  supporting: string;
+  delta: string;
+  over: boolean;
+}
+
+/**
+ * 2.1 "Allocation Card": donut + legend of the five categories, rows for the categories out of
+ * target and the agent's suggestion (dismissed by "Ignora" / "Applica pausa").
+ */
+@Component({
+  selector: 'mu-allocation-card',
+  imports: [Button, Callout, Card, DonutChart, Legend, List, ListIcon, ListItem, RouterLink],
+  template: `
+    <mu-card [gap]="16">
+      <div class="top">
+        <mu-donut-chart [size]="124" [thickness]="18.6" [gap]="3" [segments]="segments()">
+          <span class="mu-headline-s">{{ categories().length }}</span>
+          <span class="mu-body-s mu-text-variant">categorie</span>
+        </mu-donut-chart>
+        <mu-legend class="legend" [items]="legend()" />
+      </div>
+
+      @if (drift().length) {
+        <mu-list surface="lowest">
+          @for (row of drift(); track row.id) {
+            <a mu-list-item [routerLink]="['/home/allocation', row.id]" [headline]="row.headline"
+               [supporting]="row.supporting" [value]="row.delta" valueSub="punti"
+               [valueTone]="row.over ? 'error' : 'warning'">
+              <mu-list-icon leading [icon]="row.over ? 'trending_up' : 'trending_down'"
+                            [tone]="row.over ? 'error' : 'warning'" />
+            </a>
+          }
+        </mu-list>
+      }
+
+      @if (suggestion()) {
+        <mu-callout icon="stars">
+          {{ suggestion() }}
+          <ng-container actions>
+            <button mu-button="text" type="button" (click)="dismiss.emit('ignore')">Ignora</button>
+            <button mu-button type="button" (click)="dismiss.emit('apply')">Applica pausa</button>
+          </ng-container>
+        </mu-callout>
+      }
+    </mu-card>
+  `,
+  styles: `
+    :host {
+      display: block;
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .legend {
+      flex: 1 1 0;
+      min-width: 0;
+      /* mockup rows are 14px text with normal line height + 8px gap */
+      line-height: normal;
+    }
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class AllocationCard {
+  readonly categories = input.required<AssetCategory[]>();
+  /** Categories whose drift exceeds the tolerance. */
+  readonly outOfTarget = input.required<AssetCategory[]>();
+  /** Agent suggestion text; empty hides the banner. */
+  readonly suggestion = input('');
+  readonly dismiss = output<'ignore' | 'apply'>();
+
+  protected readonly segments = computed<ChartSegment[]>(() =>
+    this.categories().map((c) => ({ value: c.actualPct, color: c.color, label: c.label })),
+  );
+
+  protected readonly legend = computed<LegendItem[]>(() => {
+    const off = new Set(this.outOfTarget().map((c) => c.id));
+    return this.categories().map((c) => ({
+      color: c.color,
+      label: c.label,
+      value: formatPercent(c.actualPct),
+      tone: off.has(c.id) ? 'error' : 'default',
+    }));
+  });
+
+  protected readonly drift = computed<DriftRow[]>(() =>
+    this.outOfTarget().map((c) => {
+      const d = c.actualPct - c.targetPct;
+      return {
+        id: c.id,
+        headline: `${c.label} ${d > 0 ? 'sopra' : 'sotto'} il target`,
+        supporting: `attuale ${formatPercent(c.actualPct)} · target ${formatPercent(c.targetPct)}`,
+        delta: formatNumber(d, { decimals: 1, signed: true }),
+        over: d > 0,
+      };
+    }),
+  );
+}

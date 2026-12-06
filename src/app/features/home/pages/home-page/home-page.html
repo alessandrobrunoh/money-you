@@ -1,4 +1,57 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">2.1</p>
-  <h1 class="mu-headline-m">Home</h1>
-</section>
+<mu-top-app-bar leading="none">
+  <a start class="account-chip" routerLink="/accounts/switch"
+     [attr.aria-label]="'Conto ' + household.activeAccount().name + ', cambia conto'">
+    <mu-avatar [initials]="household.activeAccount().initials" shape="cookie" tone="tertiary" [size]="32" />
+    <span class="mu-title-s">{{ household.activeAccount().name }}</span>
+    <mu-icon name="arrow_drop_down" [size]="20" class="mu-text-variant" />
+  </a>
+  <button
+    mu-icon-button
+    type="button"
+    [icon]="hidden() ? 'visibility' : 'visibility_off'"
+    [label]="hidden() ? 'Mostra importi' : 'Nascondi importi'"
+    (click)="household.toggleHideAmounts()"
+  ></button>
+  <a mu-icon-button icon="notifications" label="Notifiche" routerLink="/agent/activity"></a>
+</mu-top-app-bar>
+
+<mu-page fab>
+  <h1 class="greeting">{{ greeting() }}</h1>
+
+  <mu-wealth-hero
+    [total]="portfolio.totalValue()"
+    [delta]="portfolio.monthDelta()"
+    [adherence]="portfolio.adherence()"
+    [history]="portfolio.history()"
+    [hidden]="hidden()"
+  />
+
+  <mu-plan-card [plan]="plan" [hidden]="hidden()" (action)="onPlanAction($event)" />
+
+  <a mu-card tone="tertiary" direction="row" align="center" [routerLink]="report.link">
+    <mu-media [title]="report.title" [subtitle]="report.subtitle">
+      <mu-list-icon leading icon="stars" shape="burst" tone="tertiary" filled [size]="48" [iconSize]="24" />
+      <span trailing class="arrow"><mu-icon name="arrow_forward" /></span>
+    </mu-media>
+  </a>
+
+  <mu-section-header title="Allocazione" action="Dettaglio" actionLink="/home/allocation/liquidita" />
+  <mu-allocation-card
+    [categories]="portfolio.categories()"
+    [outOfTarget]="portfolio.outOfTarget()"
+    [suggestion]="suggestion()"
+    (dismiss)="suggestionVisible.set(false)"
+  />
+
+  <mu-section-header title="I tuoi conti" [action]="familyAction()" actionLink="/family" />
+  <mu-account-cards
+    [accounts]="household.accounts()"
+    [layout]="accountCards"
+    [activeId]="household.activeAccountId()"
+    [hidden]="hidden()"
+  />
+
+  <mu-quick-links [links]="quickLinks" />
+</mu-page>
+
+<a mu-fab icon="add" float="above-nav" routerLink="/positions/new" aria-label="Nuova posizione"></a>

@@ -1,0 +1,62 @@
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { Icon } from '../../../../shared/ui/icon/icon';
+import { Shape } from '../../../../shared/ui/shape/shape';
+import { QuickLink } from '../../data/home.mock';
+
+/** 2.1 "Quick Links": 56px expressive shapes with a label (Statistiche, Rischio, Mercati, Tasse). */
+@Component({
+  selector: 'mu-quick-links',
+  imports: [Icon, RouterLink, Shape],
+  template: `
+    <nav aria-label="Scorciatoie">
+      @for (l of links(); track l.link) {
+        <a class="link" [routerLink]="l.link">
+          <mu-shape class="shape" [shape]="l.shape" [size]="56">
+            <mu-icon [name]="l.icon" [size]="24" />
+          </mu-shape>
+          <span class="mu-label-m mu-text-variant">{{ l.label }}</span>
+        </a>
+      }
+    </nav>
+  `,
+  styles: `
+    :host {
+      display: block;
+      width: 100%;
+    }
+    nav {
+      display: flex;
+      justify-content: space-between;
+      padding: 4px 0;
+    }
+    .link {
+      width: 80px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      text-decoration: none;
+      border-radius: 16px;
+      outline: none;
+
+      &:focus-visible {
+        outline: 3px solid var(--mu-primary);
+        outline-offset: 2px;
+      }
+    }
+    .shape {
+      transition: transform var(--mu-dur-medium) var(--mu-ease-spring);
+    }
+    .link:hover .shape {
+      transform: rotate(-8deg);
+    }
+    .link:active .shape {
+      transform: scale(0.92);
+    }
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class QuickLinks {
+  readonly links = input.required<QuickLink[]>();
+}

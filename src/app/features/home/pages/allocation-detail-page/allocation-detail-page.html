@@ -1,4 +1,110 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">2.2</p>
-  <h1 class="mu-headline-m">Dettaglio allocazione</h1>
-</section>
+@let c = cat();
+@let d = detail();
+
+<mu-top-app-bar title="Allocazione">
+  <button mu-icon-button type="button" icon="more_vert" label="Altre opzioni" (click)="menu.toggle()"></button>
+  <mu-menu #menu [items]="menuItems" align="end" label="Opzioni allocazione" (itemSelect)="openMenuItem($event)" />
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-chip-set label="Categoria" bleed [options]="chips()" [value]="c.id" (valueChange)="selectCategory($event)" />
+
+  <mu-card tone="primary" [radius]="36" [padding]="22" [gap]="16">
+    <div class="hero-row">
+      <div class="hero-text">
+        <span class="mu-title-m">{{ c.label }}</span>
+        <span class="mu-display-l">{{ c.actualPct | pct }}</span>
+        <span class="mu-body-m">{{ c.value | euro }} · {{ c.positions }} {{ c.positions === 1 ? 'posizione' : 'posizioni' }}</span>
+      </div>
+      <mu-donut-chart [size]="110" [thickness]="21" [gap]="3" [segments]="segments()"
+                      [ariaLabel]="'Composizione ' + d.name" />
+    </div>
+    <div class="compare">
+      <div class="compare-row">
+        <span class="mu-title-s">Attuale vs target</span>
+        <span class="mu-title-s mu-text-primary">{{ gapLabel() }}</span>
+      </div>
+      <mu-progress-bar
+        [value]="c.actualPct"
+        [max]="compareMax()"
+        [target]="c.targetPct"
+        [thickness]="12"
+        trackColor="rgb(255 255 255 / 60%)"
+        [ariaLabel]="'Attuale ' + (c.actualPct | pct) + ', target ' + (c.targetPct | pct)"
+        [valueText]="c.actualPct | pct"
+      />
+    </div>
+  </mu-card>
+
+  <mu-stat-grid>
+    <mu-stat-tile label="Valore" [value]="c.value | euro" />
+    <mu-stat-tile label="Target" [value]="c.targetPct | pct" [sub]="targetValue() | euro" />
+    <mu-stat-tile label="Scostamento" [value]="driftPts() | pts" [sub]="gap() | euro: { signed: true }" />
+    <mu-stat-tile
+      label="Rendimento"
+      [value]="d.grossReturnPct | pct: { signed: true }"
+      [valueTone]="d.grossReturnPct >= 0 ? 'success' : 'error'"
+      sub="lordo / anno"
+    />
+  </mu-stat-grid>
+
+  <mu-callout icon="stars">
+    {{ d.suggestion.text }}
+    @if (d.suggestion.action) {
+      <ng-container actions>
+        @if (isApplied()) {
+          <button mu-button="tonal" type="button" icon="check" disabled>{{ d.suggestion.doneLabel }}</button>
+        } @else {
+          <button mu-button type="button" (click)="applySuggestion()">{{ d.suggestion.action }}</button>
+        }
+      </ng-container>
+    }
+  </mu-callout>
+
+  <mu-section-header [title]="'Posizioni in ' + d.name" [count]="d.positions.length" />
+  <mu-list>
+    @for (p of d.positions; track p.name) {
+      <mu-list-item [headline]="p.name" [supporting]="p.detail" [value]="p.value | euro" [valueSub]="p.weightPct | pct">
+        @if (p.icon) {
+          <mu-list-icon leading [icon]="p.icon" [shape]="p.shape" [color]="p.color" />
+        } @else {
+          <mu-list-icon leading [shape]="p.shape" [color]="p.color"><span class="glyph">{{ p.glyph }}</span></mu-list-icon>
+        }
+        <mu-progress-bar class="mini-bar" [value]="p.weightPct" [color]="p.color" [stop]="false"
+                         [ariaLabel]="'Peso di ' + p.name" />
+      </mu-list-item>
+    }
+  </mu-list>
+
+  <mu-section-header title="Costi e tasse della categoria" subtitle="all'anno" />
+  <mu-list>
+    @for (cost of d.costs; track cost.label) {
+      <mu-list-item [headline]="cost.label" [supporting]="cost.detail" [value]="cost.amount | euro: { decimals: 2 }"
+                    [valueSub]="cost.impactPct | pct: { decimals: 2 }">
+        <mu-list-icon leading [icon]="cost.icon" tone="warning" />
+      </mu-list-item>
+    }
+    @let positive = net() >= 0;
+    <mu-list-item
+      headline="Rendimento netto"
+      supporting="dopo costi e tasse"
+      [tone]="positive ? 'success' : 'error'"
+      [value]="net() | euro: { decimals: 2 }"
+      [valueSub]="netPct() | pct: { decimals: 2, signed: true }"
+      [valueTone]="positive ? 'success' : 'error'"
+      [valueSubTone]="positive ? 'success' : 'error'"
+    >
+      <mu-list-icon leading [icon]="positive ? 'savings' : 'trending_down'" [tone]="positive ? 'success' : 'error'" />
+    </mu-list-item>
+  </mu-list>
+
+  <mu-section-header title="Altre categorie" />
+  <mu-list>
+    @for (o of others(); track o.id) {
+      <a mu-list-item [routerLink]="['/home/allocation', o.id]" replaceUrl [headline]="o.label" [supporting]="o.supporting" chevron>
+        <mu-list-icon leading shape="bar" [color]="o.color" />
+        <mu-badge trailing [tone]="o.off ? 'error' : 'neutral'">{{ o.delta }}</mu-badge>
+      </a>
+    }
+  </mu-list>
+</mu-page>
