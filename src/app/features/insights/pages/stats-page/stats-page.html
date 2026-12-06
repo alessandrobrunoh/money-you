@@ -20,10 +20,10 @@
   <mu-card [gap]="12">
     <div class="head">
       <h2 class="mu-title-m">Versamenti mensili</h2>
-      <span class="mu-body-s mu-text-variant">media € 933 · piano 1.000 €</span>
+      <span class="mu-body-s mu-text-variant">{{ deposits().header }}</span>
     </div>
-    <mu-bar-chart [height]="90" [bars]="deposits" ariaLabel="Versamenti mensili: maggio, settembre e novembre sotto il piano di 1.000 euro" />
-    <span class="mu-body-s note">3 mesi sotto il piano · maggio, settembre, novembre</span>
+    <mu-bar-chart [height]="90" [bars]="deposits().bars" [ariaLabel]="deposits().ariaLabel" />
+    <span class="mu-body-s note">{{ deposits().note }}</span>
   </mu-card>
 
   <!-- Aderenza al piano -->
@@ -34,13 +34,13 @@
     </mu-progress-ring>
     <div class="adherence-text">
       <h2 class="mu-title-m">Aderenza al piano</h2>
-      <p class="mu-body-s">Il punteggio scende quando la crypto sale: ribilanciare a ottobre l'ha riportato sopra 90.</p>
+      <p class="mu-body-s">{{ adherenceText() }}</p>
     </div>
   </mu-card>
 
   <!-- Rischio e rendimento -->
   <mu-section-header title="Rischio e rendimento" />
-  @for (row of riskRows; track $index) {
+  @for (row of riskRows(); track $index) {
     <mu-stat-grid class="top">
       @for (k of row; track k.label) {
         <mu-stat-tile tone="low" size="m" [label]="k.label" [value]="k.value" [sub]="k.sub" [valueTone]="k.valueTone" />
@@ -52,7 +52,7 @@
   <mu-card [gap]="12">
     <div class="row">
       <h2 class="mu-title-m">Rendimenti mensili</h2>
-      <mu-select label="Anno" [options]="yearOptions" [(value)]="year" />
+      <mu-select label="Anno" [options]="yearOptions()" [(value)]="year" />
     </div>
     <mu-heat-tiles [tiles]="monthlyReturns()" [ariaLabel]="'Rendimenti mensili ' + year()" />
   </mu-card>
@@ -61,21 +61,19 @@
   <mu-card [gap]="10">
     <h2 class="mu-title-m">Dal lordo al netto</h2>
     <span class="mu-body-s mu-text-variant">ultimi 12 mesi</span>
-    <mu-bar-list layout="stacked" [thickness]="8" trackColor="#fff" [gap]="10" [items]="grossToNet" ariaLabel="Dal lordo al netto" />
-    <mu-callout tone="warning" icon="warning">
-      Costi e tasse si mangiano il 16% del guadagno: 1,7 punti di rendimento all'anno.
-    </mu-callout>
+    <mu-bar-list layout="stacked" [thickness]="8" trackColor="#fff" [gap]="10" [items]="grossToNet().items" ariaLabel="Dal lordo al netto" />
+    <mu-callout tone="warning" icon="warning">{{ grossToNet().callout }}</mu-callout>
   </mu-card>
 
   <!-- Dividendi e interessi -->
   <mu-stat-grid>
-    <mu-stat-tile tone="tertiary" icon="payments" label="Dividendi e cedole" value="€ 214" sub="ultimi 12 mesi · 1,7%" />
-    <mu-stat-tile tone="secondary" icon="savings" label="Interessi liquidità" value="€ 97" sub="lordi · 3,1% medio" />
+    <mu-stat-tile tone="tertiary" icon="payments" label="Dividendi e cedole" [value]="income().dividends" [sub]="income().dividendsSub" />
+    <mu-stat-tile tone="secondary" icon="savings" label="Interessi liquidità" [value]="income().interest" [sub]="income().interestSub" />
   </mu-stat-grid>
 
   <!-- Chi ha fatto il rendimento -->
   <mu-card [gap]="10">
     <h2 class="mu-title-m">Chi ha fatto il rendimento</h2>
-    <mu-bar-list [thickness]="10" hideTrack labelWidth="1fr" barWidth="140px" [items]="contributions" ariaLabel="Contributo al rendimento per categoria" />
+    <mu-bar-list [thickness]="10" hideTrack labelWidth="1fr" barWidth="140px" [items]="contributions()" ariaLabel="Contributo al rendimento per categoria" />
   </mu-card>
 </mu-page>

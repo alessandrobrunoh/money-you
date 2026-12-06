@@ -15,25 +15,26 @@
     <mu-callout id="risk-info" tone="secondary" icon="info" title="Come si calcola">{{ info }}</mu-callout>
   }
 
+  @let g = score();
   <mu-card tone="primary" [radius]="36" [padding]="22" [gap]="8" align="center">
     <mu-gauge
-      [value]="score.value"
-      [max]="score.max"
+      [value]="g.value"
+      [max]="g.max"
       [size]="240"
-      [band]="score.profile"
+      [band]="g.profile"
       ariaLabel="Rischio del portafoglio"
-      [valueText]="scoreText + ' su ' + score.max + ', ' + score.level"
+      [valueText]="scoreText() + ' su ' + g.max + ', ' + g.level"
     >
-      <span class="mu-display-l">{{ scoreText }}</span>
-      <span class="mu-body-s">su {{ score.max }}</span>
+      <span class="mu-display-l">{{ scoreText() }}</span>
+      <span class="mu-body-s">su {{ g.max }}</span>
     </mu-gauge>
-    <span class="level">{{ score.level }}</span>
-    <p class="summary mu-body-m">{{ score.summary }}</p>
+    <span class="level">{{ g.level }}</span>
+    <p class="summary mu-body-m">{{ g.summary }}</p>
   </mu-card>
 
-  <mu-section-header title="Le tue regole" [count]="rulesOk() + ' di ' + rules.length + ' ok'" />
+  <mu-section-header title="Le tue regole" [count]="rulesOk() + ' di ' + rules().length + ' ok'" />
   <mu-list>
-    @for (r of rules; track r.id) {
+    @for (r of rules(); track r.id) {
       @if (r.link) {
         <a mu-list-item [routerLink]="r.link" [headline]="r.title" [supporting]="r.detail"
            [supportingTone]="r.ok ? 'variant' : 'error'" [tone]="r.ok ? 'default' : 'error'">
@@ -55,12 +56,12 @@
   <mu-card [gap]="12">
     <h2 class="mu-title-m">Esposizione</h2>
     <mu-bar-list layout="stacked" [thickness]="12" [max]="100" trackColor="var(--mu-surface-container-lowest)" stop
-                 [items]="exposure" ariaLabel="Esposizione del portafoglio" />
+                 [items]="exposure()" ariaLabel="Esposizione del portafoglio" />
   </mu-card>
 
   <mu-section-header title="Stress test" subtitle="cosa succede se…" />
   <mu-list>
-    @for (s of scenarios; track s.title) {
+    @for (s of scenarios(); track s.title) {
       <mu-list-item [headline]="s.title" [supporting]="s.detail" [value]="s.value"
                     [valueTone]="s.bad ? 'error' : 'success'">
         <mu-list-icon leading [icon]="s.icon" [shape]="s.shape" [tone]="s.bad ? 'error' : 'success'" />
@@ -72,5 +73,7 @@
     }
   </mu-list>
 
-  <mu-callout tone="success" icon="flag">{{ goalsNote }}</mu-callout>
+  @if (goalsNote()) {
+    <mu-callout tone="success" icon="flag">{{ goalsNote() }}</mu-callout>
+  }
 </mu-page>
