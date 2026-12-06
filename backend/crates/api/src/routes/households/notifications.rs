@@ -15,7 +15,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::shared::user_persons;
+use super::shared::{live_grants, user_persons};
 use crate::{
     auth::AuthUser,
     error::{ApiError, ApiResult},
@@ -49,6 +49,21 @@ pub async fn notify(
     .insert(db)
     .await?;
     Ok(())
+}
+
+/// Notify every person who can see the account (a live grant always includes `account.view`); returns how many.
+pub async fn notify_account(
+    db: &impl ConnectionTrait,
+    account_id: Uuid,
+    title: &str,
+    body: &str,
+    link: Option<&str>,
+) -> ApiResult<usize> {
+    let people = live_grants(db, account_id).await?;
+    for (_, person) in &people {
+        notify(db, person.id, title, body, link).await?;
+    }
+    Ok(people.len())
 }
 
 #[derive(Debug, Deserialize)]

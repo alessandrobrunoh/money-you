@@ -39,6 +39,8 @@ use crate::{
     state::AppState,
 };
 
+pub mod credits;
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/goals", get(household_goals))
@@ -162,6 +164,8 @@ pub struct ContributionDto {
     pub note: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<FixedOffset>,
+    /// Set when the contribution came from marking a "Piano del mese" item done.
+    pub monthly_run_item_id: Option<Uuid>,
 }
 
 impl From<goal_contributions::Model> for ContributionDto {
@@ -170,7 +174,8 @@ impl From<goal_contributions::Model> for ContributionDto {
             id: c.id,
             day: c.day,
             amount: c.amount,
-            note: c.note,
+            monthly_run_item_id: c.monthly_run_item_id.or_else(|| credits::tagged_item(c.note.as_deref())),
+            note: credits::visible_note(c.note),
             created_by: c.created_by,
             created_at: c.created_at,
         }

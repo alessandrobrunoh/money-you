@@ -83,7 +83,7 @@ fn check_threshold(kind: &str, threshold: Decimal) -> ApiResult<()> {
 }
 
 /// Whether an alert fires for a current reading.
-fn fires(kind: &str, threshold: Decimal, current: Option<Decimal>) -> bool {
+pub(super) fn fires(kind: &str, threshold: Decimal, current: Option<Decimal>) -> bool {
     match (kind, current) {
         ("below", Some(c)) => c <= threshold,
         ("above", Some(c)) | ("weight", Some(c)) => c >= threshold,
@@ -92,13 +92,25 @@ fn fires(kind: &str, threshold: Decimal, current: Option<Decimal>) -> bool {
 }
 
 /// Current readings for alerts: price per instrument and weight per instrument (percent).
-struct Readings {
+pub(super) struct Readings {
     prices: HashMap<Uuid, Decimal>,
     weights: HashMap<Uuid, Decimal>,
 }
 
 impl Readings {
-    async fn load(db: &impl ConnectionTrait, account_id: Uuid, instrument_ids: Vec<Uuid>) -> ApiResult<Self> {
+    /// Latest price (`below`/`above`) or weight in percent (`weight`) for an alert.
+    pub(super) fn current(&self, a: &price_alerts::Model) -> Option<Decimal> {
+        match a.kind.as_str() {
+            "weight" => Some(self.weights.get(&a.instrument_id).copied().unwrap_or_default()),
+            _ => self.prices.get(&a.instrument_id).copied(),
+        }
+    }
+
+    pub(super) async fn load(
+        db: &impl ConnectionTrait,
+        account_id: Uuid,
+        instrument_ids: Vec<Uuid>,
+    ) -> ApiResult<Self> {
         let prices = quotes_for(db, instrument_ids).await?.into_iter().map(|(id, q)| (id, q.price)).collect();
         let v = valuation::load(db, account_id).await?;
         let mut by_instrument: HashMap<Uuid, Decimal> = HashMap::new();
@@ -113,10 +125,7 @@ impl Readings {
     }
 
     fn dto(&self, a: price_alerts::Model, instrument: Option<&instruments::Model>) -> AlertDto {
-        let current = match a.kind.as_str() {
-            "weight" => Some(self.weights.get(&a.instrument_id).copied().unwrap_or_default()),
-            _ => self.prices.get(&a.instrument_id).copied(),
-        };
+        let current = self.current(&a);
         AlertDto {
             id: a.id,
             instrument_id: a.instrument_id,

@@ -1,0 +1,4 @@
+Date,Type,Ticker,Name,Quantity,Price per share,Total amount,Fees
+2026-10-01,Market buy,VWCE,Vanguard FTSE All-World,2.5,128.40,321.00,1.00
+2026-10-15,Sell,AAPL,"Apple Inc, common",8,210.50,"1,684.00",0.50
+2026-10-20,Dividend,AAPL,"Apple Inc, common",,,1.92,

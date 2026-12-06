@@ -15,7 +15,7 @@ mod notifications;
 mod preferences;
 mod shared;
 
-pub use notifications::notify;
+pub use notifications::{notify, notify_account};
 
 pub fn router() -> Router<AppState> {
     Router::new()

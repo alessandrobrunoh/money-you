@@ -3,8 +3,10 @@
 //! - A plan version is edited only while `draft`. Submitting collects one approval per holder of the account
 //!   (owner, co-owner, guardian); the submitter signs on submit. When every holder has approved, the version becomes
 //!   `active` (archiving the previous one) or `scheduled` when it starts in a future month.
-//! - Scheduled versions are promoted lazily: every plan read of the account first activates the versions whose
-//!   `effective_from` month has arrived (there is no background job yet).
+//! - Scheduled versions are promoted lazily (every plan read of the account first activates the versions whose
+//!   `effective_from` month has arrived) and by the daily job [`jobs::promote_scheduled`].
+//! - Submitting records `submitted_by`/`submitted_at`; only the submitter can withdraw a pending version (versions
+//!   submitted before this was tracked fall back to their creator).
 //! - Targets (stock) and items (monthly flows) are separate sets (D3).
 
 use std::collections::HashMap;
@@ -14,8 +16,8 @@ use chrono::{NaiveDate, Utc};
 use entity::{account_grants, persons, plan_items, plan_versions};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+    Set, TransactionTrait,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
@@ -61,6 +63,9 @@ pub struct PlanSummary {
     pub based_on_id: Option<Uuid>,
     pub created_by: Option<Uuid>,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
+    /// Who sent the version for approval (null for drafts and versions submitted before this was tracked).
+    pub submitted_by: Option<Uuid>,
+    pub submitted_at: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
 impl From<&plan_versions::Model> for PlanSummary {
@@ -78,6 +83,8 @@ impl From<&plan_versions::Model> for PlanSummary {
             based_on_id: p.based_on_id,
             created_by: p.created_by,
             created_at: p.created_at,
+            submitted_by: p.submitted_by,
+            submitted_at: p.submitted_at,
         }
     }
 }
@@ -240,20 +247,26 @@ pub async fn put_in_force(db: &impl ConnectionTrait, plan: plan_versions::Model)
     Ok(am.update(db).await?)
 }
 
-/// Activate scheduled versions whose start month has arrived (the newest one wins).
-pub async fn promote_due(state: &AppState, account_id: Uuid) -> ApiResult<()> {
+/// Activate scheduled versions whose start month has arrived (the newest one wins). Returns whether a version was
+/// put into force. Safe to call concurrently: the due rows are locked, so a second caller finds nothing to do.
+pub async fn promote_due(state: &AppState, account_id: Uuid) -> ApiResult<bool> {
     let current = month::current();
-    let due = plan_versions::Entity::find()
-        .filter(plan_versions::Column::AccountId.eq(account_id))
-        .filter(plan_versions::Column::Status.eq("scheduled"))
-        .filter(plan_versions::Column::EffectiveFrom.lte(current))
-        .order_by_desc(plan_versions::Column::Number)
-        .all(&state.db)
-        .await?;
-    let Some((newest, older)) = due.split_first() else {
-        return Ok(());
+    let due_query = || {
+        plan_versions::Entity::find()
+            .filter(plan_versions::Column::AccountId.eq(account_id))
+            .filter(plan_versions::Column::Status.eq("scheduled"))
+            .filter(plan_versions::Column::EffectiveFrom.lte(current))
+            .order_by_desc(plan_versions::Column::Number)
     };
+    // Cheap check outside a transaction: most reads have nothing to promote.
+    if due_query().one(&state.db).await?.is_none() {
+        return Ok(false);
+    }
     let txn = state.db.begin().await?;
+    let due = due_query().lock_exclusive().all(&txn).await?;
+    let Some((newest, older)) = due.split_first() else {
+        return Ok(false);
+    };
     let from = newest.effective_from.unwrap_or(current);
     if let Some(active) = active_plan(&txn, account_id).await? {
         let mut am = active.into_active_model();
@@ -281,7 +294,7 @@ pub async fn promote_due(state: &AppState, account_id: Uuid) -> ApiResult<()> {
     .record(&txn)
     .await?;
     txn.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 async fn account_household(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<Uuid> {

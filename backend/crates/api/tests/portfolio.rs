@@ -571,10 +571,15 @@ async fn taxes_are_computed_from_sells_and_values() {
     )
     .await;
 
-    let e = security(&user, etf.id, 10.0, 100.0).await;
+    // Held since 1 January, so the pro rata stamp duty covers the whole year.
+    let jan_1 = format!("{}-01-01", Utc::now().year());
+    let held_all_year = |instrument: Uuid, qty: f64, avg: f64| json!({ "kind": "security", "instrumentId": instrument, "quantity": qty, "avgPrice": avg, "openedOn": jan_1 });
+    let (status, e) = user.post(&user.acct("/holdings"), held_all_year(etf.id, 10.0, 100.0)).await;
+    assert_eq!(status, StatusCode::CREATED, "{e}");
     let (status, _) = trade(&user, &e, "sell", 4.0, 150.0, 0.0).await;
     assert_eq!(status, StatusCode::CREATED);
-    let b = security(&user, btc.id, 1.0, 1000.0).await;
+    let (status, b) = user.post(&user.acct("/holdings"), held_all_year(btc.id, 1.0, 1000.0)).await;
+    assert_eq!(status, StatusCode::CREATED, "{b}");
     let (status, _) = trade(&user, &b, "sell", 0.5, 1600.0, 0.0).await;
     assert_eq!(status, StatusCode::CREATED);
 
