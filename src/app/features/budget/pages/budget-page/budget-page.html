@@ -63,13 +63,17 @@
     </mu-list-item>
     <mu-list-item
       headline="Risparmio previsto → investimenti"
-      [supporting]="savings() > 0 ? 'Da investire a fine mese' : 'Niente da investire se non cambi'"
+      [supporting]="savingsNote()"
       [value]="savings() | euro"
       [valueTone]="savings() > 0 ? 'success' : 'error'"
     >
       <mu-list-icon leading icon="savings" shape="cookie" [tone]="savings() > 0 ? 'success' : 'error'" />
     </mu-list-item>
   </mu-list>
+
+  @if (planGapText(); as text) {
+    <mu-callout tone="warning" icon="flag">{{ text }}</mu-callout>
+  }
 
   @if (alertText()) {
     @if (capCut()) {
@@ -128,6 +132,9 @@
       </mu-list-item>
     }
   </mu-list>
+  @if (unassignedText(); as text) {
+    <mu-callout tone="secondary" variant="plain" icon="info">{{ text }}</mu-callout>
+  }
 
   @if (summary()) {
     <mu-callout [tone]="fixedCostsPct() > fixedCostsTargetPct ? 'warning' : 'secondary'" icon="trending_up">

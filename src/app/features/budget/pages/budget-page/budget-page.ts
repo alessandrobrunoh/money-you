@@ -144,6 +144,35 @@ export class BudgetPage {
     return `${over.label} ha già superato il tetto di ${excess}. Se continui così, ${tail}`;
   });
 
+  /** Under "Risparmio previsto": how the month's leftover compares with the active plan (D5, server `planGap`). */
+  protected readonly savingsNote = computed(() => {
+    const s = this.summary();
+    if (s?.activePlan && s.planMonthlyAmount > 0) {
+      return s.planExceedsAvailable
+        ? `Il piano ne chiede ${formatEuro(s.planMonthlyAmount)}: mancano ${formatEuro(-s.planGap)}`
+        : `Piano ${formatEuro(s.planMonthlyAmount)} · avanzano ${formatEuro(s.planGap)}`;
+    }
+    return this.savings() > 0 ? 'Da investire a fine mese' : 'Niente da investire se non cambi';
+  });
+
+  /** The active plan asks more than the month leaves (`planExceedsAvailable`). */
+  protected readonly planGapText = computed(() => {
+    const s = this.summary();
+    if (!s?.activePlan || !s.planExceedsAvailable) return '';
+    return `Il piano «${s.activePlan.name}» chiede ${formatEuro(s.planMonthlyAmount)} al mese, ma dopo costi fissi e budget variabile ne restano ${formatEuro(Math.max(0, s.availableForPlan))}. Riduci il budget variabile o aggiorna il piano.`;
+  });
+
+  /** Budget not given to any category, and spending without a category. */
+  protected readonly unassignedText = computed(() => {
+    const s = this.summary();
+    if (!s) return '';
+    const parts: string[] = [];
+    if (s.unallocatedBudget > 0) parts.push(`${formatEuro(s.unallocatedBudget)} del budget variabile non sono assegnati a nessuna categoria.`);
+    if (s.unallocatedBudget < 0) parts.push(`I tetti superano il budget variabile di ${formatEuro(-s.unallocatedBudget)}.`);
+    if (s.uncategorizedSpent > 0) parts.push(`${formatEuro(s.uncategorizedSpent)} spesi senza categoria.`);
+    return parts.join(' ');
+  });
+
   protected readonly barColor: Record<CategoryStatus, string> = {
     ok: 'var(--mu-primary)',
     warning: 'var(--mu-warning)',
