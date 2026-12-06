@@ -13,6 +13,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde::{Deserialize, Deserializer, Serialize};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 use super::shared::{self, AgentScope, fmt_time, parse_time, parse_timezone, validation};
@@ -32,19 +33,49 @@ pub fn router() -> Router<AppState> {
         .route("/agent/usage", get(usage))
 }
 
+pub(super) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(OpenApi)]
+    #[openapi(
+        paths(get_settings, put_settings, pause, resume, hub, usage),
+        components(schemas(
+            SettingsDto,
+            UpdateSettings,
+            PauseRequest,
+            WakeBrief,
+            RunBrief,
+            BudgetDto,
+            AutomationBrief,
+            HubDto,
+            UsageMonth,
+        ))
+    )]
+    struct Doc;
+    Doc::openapi()
+}
+
 // ---------- DTOs ----------
 
-#[derive(Debug, Serialize)]
+/// The household's agent settings.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentSettings)]
 pub struct SettingsDto {
     pub monthly_budget_eur: Decimal,
     pub max_wakes_per_day: i32,
+    /// Start of the quiet hours, `HH:MM`.
+    #[schema(example = "22:00")]
     pub quiet_from: String,
+    /// End of the quiet hours, `HH:MM` (equal to `quietFrom`: no quiet hours).
+    #[schema(example = "07:00")]
     pub quiet_to: String,
     /// IANA time zone of the household (quiet hours, per-day limits, "today").
+    #[schema(example = "Europe/Rome")]
     pub timezone: String,
+    /// `observe` or `propose`.
+    #[schema(example = "propose")]
     pub autonomy: String,
     pub paused: bool,
+    /// Year 9999 when paused until someone resumes.
     pub paused_until: Option<DateTime<FixedOffset>>,
     pub updated_at: DateTime<FixedOffset>,
 }
@@ -71,38 +102,56 @@ fn nullable<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Opti
 }
 
 /// Partial update: absent fields keep their value.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = UpdateAgentSettings)]
 pub struct UpdateSettings {
+    /// 0–1000 €.
     pub monthly_budget_eur: Option<Decimal>,
+    /// 1–48.
     pub max_wakes_per_day: Option<i32>,
+    /// `HH:MM`.
+    #[schema(example = "22:00")]
     pub quiet_from: Option<String>,
+    /// `HH:MM`.
+    #[schema(example = "07:00")]
     pub quiet_to: Option<String>,
     /// IANA name, e.g. `Europe/Rome`.
+    #[schema(example = "Europe/Rome")]
     pub timezone: Option<String>,
+    /// `observe` or `propose`.
+    #[schema(example = "propose")]
     pub autonomy: Option<String>,
+    /// Absent: unchanged; `null`: resume now; a timestamp: paused until then.
     #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<DateTime<FixedOffset>>, nullable)]
     pub paused_until: Option<Option<DateTime<FixedOffset>>>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+/// Pass `until` or `hours` (1–2160), not both; neither pauses until someone resumes.
+#[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = AgentPauseRequest)]
 pub struct PauseRequest {
     pub until: Option<DateTime<FixedOffset>>,
+    #[schema(minimum = 1, maximum = 2160)]
     pub hours: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentWakeBrief)]
 pub struct WakeBrief {
     pub id: Uuid,
     pub label: String,
+    /// `scheduled`, `market`, `autonomous` or `manual`.
     pub kind: String,
     pub scheduled_at: DateTime<FixedOffset>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentRunBrief)]
 pub struct RunBrief {
     pub id: Uuid,
     pub trigger_label: String,
@@ -112,27 +161,34 @@ pub struct RunBrief {
     pub cost_eur: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+/// AI spending in the current month.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentBudget)]
 pub struct BudgetDto {
     pub spent_eur: Decimal,
     pub limit_eur: Decimal,
+    /// Spent share of the limit, 0–100.
     pub pct: Decimal,
     pub calls: i32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentAutomationBrief)]
 pub struct AutomationBrief {
     pub id: Uuid,
     pub name: String,
     pub enabled: bool,
 }
 
-#[derive(Debug, Serialize)]
+/// The agent's home page (7.1).
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentHub)]
 pub struct HubDto {
     /// `active`, `paused` or `quiet` (inside quiet hours).
+    #[schema(value_type = String, example = "active")]
     pub status: &'static str,
     pub paused_until: Option<DateTime<FixedOffset>>,
     pub autonomy: String,
@@ -144,20 +200,27 @@ pub struct HubDto {
     pub open_suggestions: u64,
     pub budget: BudgetDto,
     pub automations: Vec<AutomationBrief>,
+    /// `mock` or the Claude model id.
     pub model: String,
     /// The household's time zone, in which "today" and quiet hours are judged.
+    #[schema(example = "Europe/Rome")]
     pub timezone: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct UsageQuery {
+    /// Months to return, ending with the current one: 1–24 (default 6).
+    #[param(minimum = 1, maximum = 24)]
     pub months: Option<u32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentUsageMonth)]
 pub struct UsageMonth {
     /// `YYYY-MM`.
+    #[schema(example = "2026-12")]
     pub month: String,
     pub cost_eur: Decimal,
     pub calls: i32,
@@ -167,6 +230,18 @@ pub struct UsageMonth {
 
 // ---------- handlers ----------
 
+/// The household's agent settings.
+#[utoipa::path(
+    get,
+    path = "/agent/settings",
+    operation_id = "getAgentSettings",
+    tag = "agent",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Impostazioni dell'agente", body = SettingsDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn get_settings(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<SettingsDto>> {
     let scope = shared::scope(&state.db, &user).await?;
     let s = shared::load_settings(&state.db, scope.household_id()).await?;
@@ -174,6 +249,20 @@ async fn get_settings(State(state): State<AppState>, user: AuthUser) -> ApiResul
 }
 
 /// Configuration is for household admins ("la configurazione solo il titolare").
+#[utoipa::path(
+    put,
+    path = "/agent/settings",
+    operation_id = "updateAgentSettings",
+    tag = "agent",
+    security(("bearer" = [])),
+    request_body = UpdateSettings,
+    responses(
+        (status = 200, description = "Impostazioni aggiornate", body = SettingsDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`household.admin`: solo i titolari della famiglia", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn put_settings(
     State(state): State<AppState>,
     user: AuthUser,
@@ -226,6 +315,19 @@ async fn put_settings(
 
 /// Any member may pause the agent (it only reduces what it does). Without `until`/`hours` it stays paused
 /// until someone resumes it.
+#[utoipa::path(
+    post,
+    path = "/agent/pause",
+    operation_id = "pauseAgent",
+    tag = "agent",
+    security(("bearer" = [])),
+    request_body = Option<PauseRequest>,
+    responses(
+        (status = 200, description = "Agente in pausa", body = SettingsDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Durata o scadenza non valida", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn pause(
     State(state): State<AppState>,
     user: AuthUser,
@@ -248,6 +350,18 @@ async fn pause(
     set_pause(&state, &scope, Some(until), "agent.paused").await
 }
 
+/// Any member may resume the agent.
+#[utoipa::path(
+    post,
+    path = "/agent/resume",
+    operation_id = "resumeAgent",
+    tag = "agent",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Agente di nuovo attivo", body = SettingsDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn resume(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<SettingsDto>> {
     let scope = shared::scope(&state.db, &user).await?;
     set_pause(&state, &scope, None, "agent.resumed").await
@@ -270,7 +384,19 @@ async fn set_pause(
     Ok(Json((&saved).into()))
 }
 
-/// "Today" and quiet hours are judged in the household's time zone (`agent_settings.timezone`).
+/// The agent's home page: status, next wake, last run, counters, budget and automations. "Today" and quiet hours
+/// are judged in the household's time zone (`agent_settings.timezone`).
+#[utoipa::path(
+    get,
+    path = "/agent/hub",
+    operation_id = "getAgentHub",
+    tag = "agent",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Riepilogo dell'agente", body = HubDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn hub(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<HubDto>> {
     let db = &state.db;
     let scope = shared::scope(db, &user).await?;
@@ -366,6 +492,20 @@ fn budget(spent: Decimal, limit: Decimal, calls: i32) -> BudgetDto {
     BudgetDto { spent_eur: spent, limit_eur: limit, pct: pct(crate::domain::valuation::share_pct(spent, limit)), calls }
 }
 
+/// AI spending per month, oldest first, against the current monthly budget.
+#[utoipa::path(
+    get,
+    path = "/agent/usage",
+    operation_id = "getAgentUsage",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(UsageQuery),
+    responses(
+        (status = 200, description = "Spesa AI per mese", body = [UsageMonth]),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Numero di mesi non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn usage(
     State(state): State<AppState>,
     user: AuthUser,

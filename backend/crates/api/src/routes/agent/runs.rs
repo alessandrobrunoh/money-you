@@ -17,6 +17,7 @@ use sea_orm::{
     QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -37,18 +38,30 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/agent/runs", get(list).post(create)).route("/agent/runs/{id}", get(detail))
 }
 
+pub(super) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(OpenApi)]
+    #[openapi(paths(list, create, detail), components(schemas(RunSummary, StepDto, SourceDto, RunDetail, CreateRun)))]
+    struct Doc;
+    Doc::openapi()
+}
+
 // ---------- DTOs ----------
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentRun)]
 pub struct RunSummary {
     pub id: Uuid,
     pub wake_id: Option<Uuid>,
+    /// The person the agent worked for (`null`: household-wide).
     pub on_behalf_of: Option<Uuid>,
     /// The account the run looked at: everyone with `agent.use` on it sees the run.
     pub account_id: Option<Uuid>,
     pub automation_id: Option<Uuid>,
+    #[schema(example = "Sveglia manuale")]
     pub trigger_label: String,
+    /// `running`, `succeeded`, `failed` or `cancelled`.
+    #[schema(example = "succeeded")]
     pub status: String,
     pub started_at: DateTime<FixedOffset>,
     pub finished_at: Option<DateTime<FixedOffset>>,
@@ -74,8 +87,10 @@ impl From<agent_runs::Model> for RunSummary {
     }
 }
 
-#[derive(Debug, Serialize)]
+/// One step of the run's reasoning, as 7.4 lists them.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentRunStep)]
 pub struct StepDto {
     pub position: i32,
     pub title: String,
@@ -83,16 +98,19 @@ pub struct StepDto {
     pub duration_ms: i32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentRunSource)]
 pub struct SourceDto {
     pub title: String,
     pub url: Option<String>,
     pub publisher: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+/// A run with its steps, sources and what it produced.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentRunDetail)]
 pub struct RunDetail {
     #[serde(flatten)]
     pub run: RunSummary,
@@ -106,24 +124,45 @@ pub struct RunDetail {
     pub suggestion_ids: Vec<Uuid>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
+    /// 1–100 (default 20).
+    #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u64>,
-    /// Only runs started before this instant (RFC 3339), for paging.
+    /// Only runs started before this instant (RFC 3339 or `YYYY-MM-DD`), for paging.
     pub before: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, Validate)]
+/// "Sveglia ora". Without `accountId` the agent looks at the active account.
+#[derive(Debug, Default, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = CreateAgentRun)]
 pub struct CreateRun {
     pub account_id: Option<Uuid>,
+    /// Defaults to `Sveglia manuale`.
     #[validate(length(min = 1, max = 120, message = "L'etichetta deve avere da 1 a 120 caratteri"))]
+    #[schema(min_length = 1, max_length = 120)]
     pub label: Option<String>,
 }
 
 // ---------- handlers ----------
 
+/// The runs the caller sees, newest first.
+#[utoipa::path(
+    get,
+    path = "/agent/runs",
+    operation_id = "listAgentRuns",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(ListQuery),
+    responses(
+        (status = 200, description = "Esecuzioni, dalla più recente", body = [RunSummary]),
+        (status = 400, description = "Data `before` non valida", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list(
     State(state): State<AppState>,
     user: AuthUser,
@@ -141,6 +180,19 @@ async fn list(
     Ok(Json(runs.into_iter().map(Into::into).collect()))
 }
 
+#[utoipa::path(
+    get,
+    path = "/agent/runs/{id}",
+    operation_id = "getAgentRun",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Esecuzione")),
+    responses(
+        (status = 200, description = "Esecuzione con passi e fonti", body = RunDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Esecuzione non trovata", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<RunDetail>> {
     let scope = shared::scope(&state.db, &user).await?;
     let run = agent_runs::Entity::find_by_id(id)
@@ -156,7 +208,23 @@ async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uu
     Ok(Json(load_detail(&state.db, run, model).await?))
 }
 
-/// "Sveglia ora": run the engine synchronously on the named (or default) account.
+/// "Sveglia ora": run the engine synchronously on the named (or default) account; the body is optional.
+#[utoipa::path(
+    post,
+    path = "/agent/runs",
+    operation_id = "createAgentRun",
+    tag = "agent",
+    security(("bearer" = [])),
+    request_body = Option<CreateRun>,
+    responses(
+        (status = 201, description = "Esecuzione completata", body = RunDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `agent.use` mancante sul conto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Agente in pausa o budget AI del mese esaurito", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Etichetta non valida", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn create(
     State(state): State<AppState>,
     user: AuthUser,

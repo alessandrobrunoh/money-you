@@ -12,6 +12,7 @@ use chrono::{DateTime, FixedOffset};
 use entity::{article_impacts, articles, instruments};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 use super::shared::{self, level_rank, strongest_level, validation};
@@ -21,27 +22,45 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/agent/news", get(list))
 }
 
-#[derive(Debug, Deserialize)]
+pub(super) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(OpenApi)]
+    #[openapi(paths(list), components(schemas(ImpactDto, ArticleDto)))]
+    struct Doc;
+    Doc::openapi()
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct NewsQuery {
     /// `high`, `medium` or `low`: keep articles with at least one impact of that level on a held instrument.
+    #[param(example = "high")]
     pub impact: Option<String>,
+    /// 1–200 (default 50).
+    #[param(minimum = 1, maximum = 200)]
     pub limit: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
+/// How an article touches one of the caller's instruments.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentNewsImpact)]
 pub struct ImpactDto {
     pub instrument_id: Uuid,
     pub instrument_name: String,
     pub ticker: String,
+    /// `high`, `medium` or `low`.
+    #[schema(example = "high")]
     pub level: String,
+    /// `positive`, `negative` or `neutral`.
+    #[schema(example = "negative")]
     pub direction: String,
     /// Accounts (names) where the caller holds the instrument.
     pub accounts: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentNewsArticle)]
 pub struct ArticleDto {
     pub id: Uuid,
     pub title: String,
@@ -50,12 +69,29 @@ pub struct ArticleDto {
     pub publisher: String,
     pub published_at: DateTime<FixedOffset>,
     /// Strongest impact among the caller's instruments.
+    #[schema(example = "high")]
     pub level: String,
     /// "Perché ti riguarda", built from the caller's holdings.
+    #[schema(example = "Hai VWCE in Conto famiglia")]
     pub why: String,
+    /// Strongest first.
     pub impacts: Vec<ImpactDto>,
 }
 
+/// Articles touching instruments held in the accounts the caller may use the agent on, newest first.
+#[utoipa::path(
+    get,
+    path = "/agent/news",
+    operation_id = "listAgentNews",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(NewsQuery),
+    responses(
+        (status = 200, description = "Notizie che ti riguardano", body = [ArticleDto]),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Livello di impatto non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list(
     State(state): State<AppState>,
     user: AuthUser,

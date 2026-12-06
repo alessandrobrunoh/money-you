@@ -14,13 +14,14 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
 use super::{
     engine::{CategoryRef, InstrumentRef, ParseOutcome, ParseRequest},
     parse,
-    rules::{self, Rule},
+    rules::{self, ActionSpec, NotifySpec, Rule, RuleSummary, TriggerSpec},
     runs::{self, RunDetail, RunSpec},
     shared::{self, AgentScope, validation},
 };
@@ -39,20 +40,54 @@ pub fn router() -> Router<AppState> {
         .route("/agent/automations/{id}/run", post(run_now))
 }
 
+pub(super) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(OpenApi)]
+    #[openapi(
+        paths(list, create, parse_text, detail, update, remove, toggle, run_now),
+        components(schemas(
+            AutomationDto,
+            CreateAutomation,
+            ParseAutomation,
+            DraftDto,
+            UpdateAutomation,
+            TriggerSpec,
+            ActionSpec,
+            NotifySpec,
+            RuleSummary,
+            rules::Weekday,
+            rules::PriceCondition,
+            rules::Impact,
+            rules::ReportKind,
+            rules::NotifyChannel,
+            rules::QuietFallback,
+        ))
+    )]
+    struct Doc;
+    Doc::openapi()
+}
+
 // ---------- DTOs ----------
 
-#[derive(Debug, Serialize)]
+/// A rule the agent follows: QUANDO (`trigger`), FA (`action`), AVVISA (`notify`).
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Automation)]
 pub struct AutomationDto {
     pub id: Uuid,
+    /// The account the rule is about; `null` for household-wide rules.
     pub account_id: Option<Uuid>,
     pub owner_person_id: Uuid,
     pub name: String,
+    /// The sentence the rule came from.
     pub prompt: String,
+    #[schema(value_type = TriggerSpec)]
     pub trigger: Value,
+    #[schema(value_type = ActionSpec)]
     pub action: Value,
+    #[schema(value_type = NotifySpec)]
     pub notify: Value,
-    /// Italian labels of the QUANDO / FA / AVVISA blocks.
+    /// Italian labels of the QUANDO / FA / AVVISA blocks (`null` if the stored rule no longer validates).
+    #[schema(value_type = Option<RuleSummary>)]
     pub summary: Value,
     pub enabled: bool,
     pub last_run_at: Option<DateTime<FixedOffset>>,
@@ -79,61 +114,96 @@ fn to_dto(a: automations::Model) -> AutomationDto {
     }
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// A new rule. Actions that would move money or place orders are refused (422 on `action`).
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateAutomation {
+    /// Needed by `weight_drift` triggers and `suggest_rebalance` actions; needs `agent.use` on the account.
     pub account_id: Option<Uuid>,
     #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
+    #[schema(min_length = 1, max_length = 80, example = "Report del mattino")]
     pub name: String,
     #[validate(length(max = 2000, message = "La richiesta può avere al massimo 2000 caratteri"))]
     #[serde(default)]
+    #[schema(max_length = 2000)]
     pub prompt: String,
+    #[schema(value_type = TriggerSpec)]
     pub trigger: Value,
+    #[schema(value_type = ActionSpec)]
     pub action: Value,
+    /// Defaults: push, no line limit, morning report during quiet hours.
+    #[schema(value_type = Option<NotifySpec>)]
     pub notify: Option<Value>,
+    /// Defaults to `true`.
     pub enabled: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = ParseAutomationRequest)]
 pub struct ParseAutomation {
     #[validate(length(min = 1, max = 500, message = "La frase deve avere da 1 a 500 caratteri"))]
+    #[schema(min_length = 1, max_length = 500, example = "Ogni mattina alle 7 mandami un riepilogo in 3 righe")]
     pub text: String,
     /// Account the rule is about; defaults to the active account.
     pub account_id: Option<Uuid>,
 }
 
 /// A validated automation the person can save as it is (`POST /agent/automations` with these fields).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AutomationDraft)]
 pub struct DraftDto {
     pub name: String,
     pub account_id: Option<Uuid>,
     /// The sentence, kept as the automation's prompt.
     pub prompt: String,
+    #[schema(value_type = TriggerSpec)]
     pub trigger: Value,
+    #[schema(value_type = ActionSpec)]
     pub action: Value,
+    #[schema(value_type = NotifySpec)]
     pub notify: Value,
     /// Italian labels of the QUANDO / FA / AVVISA blocks.
+    #[schema(value_type = RuleSummary)]
     pub summary: Value,
+    /// What understanding the sentence cost (0 when the keyword rules answered).
     pub cost_eur: rust_decimal::Decimal,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Rule changes; absent fields are kept. The blocks are validated again as a whole.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateAutomation {
     #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
+    #[schema(min_length = 1, max_length = 80)]
     pub name: Option<String>,
     #[validate(length(max = 2000, message = "La richiesta può avere al massimo 2000 caratteri"))]
+    #[schema(max_length = 2000)]
     pub prompt: Option<String>,
+    #[schema(value_type = Option<TriggerSpec>)]
     pub trigger: Option<Value>,
+    #[schema(value_type = Option<ActionSpec>)]
     pub action: Option<Value>,
+    #[schema(value_type = Option<NotifySpec>)]
     pub notify: Option<Value>,
     pub enabled: Option<bool>,
 }
 
 // ---------- handlers ----------
 
+/// The household's automations the caller can see (household-wide ones and those on accounts with `agent.use`).
+#[utoipa::path(
+    get,
+    path = "/agent/automations",
+    operation_id = "listAutomations",
+    tag = "agent",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Automazioni visibili", body = [AutomationDto]),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<AutomationDto>>> {
     let scope = shared::scope(&state.db, &user).await?;
     let rows = automations::Entity::find()
@@ -145,6 +215,23 @@ async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<V
     Ok(Json(rows.into_iter().map(to_dto).collect()))
 }
 
+/// Create an automation owned by the caller.
+#[utoipa::path(
+    post,
+    path = "/agent/automations",
+    operation_id = "createAutomation",
+    tag = "agent",
+    security(("bearer" = [])),
+    request_body = CreateAutomation,
+    responses(
+        (status = 201, description = "Automazione creata", body = AutomationDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `agent.use` mancante sul conto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il conto è chiuso", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Regola non valida, azione che muove denaro o strumento sconosciuto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn create(
     State(state): State<AppState>,
     user: AuthUser,
@@ -190,11 +277,41 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
+#[utoipa::path(
+    get,
+    path = "/agent/automations/{id}",
+    operation_id = "getAutomation",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Automazione")),
+    responses(
+        (status = 200, description = "Automazione", body = AutomationDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Automazione non trovata", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<AutomationDto>> {
     let scope = shared::scope(&state.db, &user).await?;
     Ok(Json(to_dto(find(&state.db, &scope, id).await?)))
 }
 
+/// Edit an automation: its owner or a household admin.
+#[utoipa::path(
+    patch,
+    path = "/agent/automations/{id}",
+    operation_id = "updateAutomation",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Automazione")),
+    request_body = UpdateAutomation,
+    responses(
+        (status = 200, description = "Automazione aggiornata", body = AutomationDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`automation.owner`: solo chi l'ha creata o un titolare", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Automazione non trovata", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Regola non valida, azione che muove denaro o strumento sconosciuto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn update(
     State(state): State<AppState>,
     user: AuthUser,
@@ -234,6 +351,21 @@ async fn update(
     Ok(Json(dto))
 }
 
+/// Delete an automation: its owner or a household admin.
+#[utoipa::path(
+    delete,
+    path = "/agent/automations/{id}",
+    operation_id = "deleteAutomation",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Automazione")),
+    responses(
+        (status = 204, description = "Automazione eliminata"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`automation.owner`: solo chi l'ha creata o un titolare", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Automazione non trovata", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn remove(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let scope = shared::scope(&state.db, &user).await?;
     let current = find(&state.db, &scope, id).await?;
@@ -246,6 +378,21 @@ async fn remove(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uu
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Switch an automation on or off: its owner or a household admin.
+#[utoipa::path(
+    post,
+    path = "/agent/automations/{id}/toggle",
+    operation_id = "toggleAutomation",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Automazione")),
+    responses(
+        (status = 200, description = "Automazione accesa o spenta", body = AutomationDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`automation.owner`: solo chi l'ha creata o un titolare", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Automazione non trovata", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn toggle(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<AutomationDto>> {
     let scope = shared::scope(&state.db, &user).await?;
     let current = find(&state.db, &scope, id).await?;
@@ -262,6 +409,22 @@ async fn toggle(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uu
 }
 
 /// "Prova ora": run the automation once through the engine, with the caller's permissions.
+#[utoipa::path(
+    post,
+    path = "/agent/automations/{id}/run",
+    operation_id = "runAutomation",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Automazione")),
+    responses(
+        (status = 201, description = "Esecuzione completata", body = RunDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `agent.use` mancante sul conto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Automazione non trovata", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Agente in pausa o budget AI del mese esaurito", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "La regola salvata non è più valida", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn run_now(
     State(state): State<AppState>,
     user: AuthUser,
@@ -293,6 +456,22 @@ async fn run_now(
 
 /// 7.11 "Sto capendo cosa vuoi…": turn a sentence into a validated draft. Nothing is saved; the person reviews
 /// the blocks and saves them with `POST /agent/automations`.
+#[utoipa::path(
+    post,
+    path = "/agent/automations/parse",
+    operation_id = "parseAutomation",
+    tag = "agent",
+    security(("bearer" = [])),
+    request_body = ParseAutomation,
+    responses(
+        (status = 200, description = "Bozza da rivedere e salvare", body = DraftDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `agent.use` mancante sul conto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Budget AI del mese esaurito", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Frase vuota, troppo lunga o non compresa", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn parse_text(
     State(state): State<AppState>,
     user: AuthUser,

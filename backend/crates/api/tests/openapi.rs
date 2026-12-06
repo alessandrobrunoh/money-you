@@ -276,6 +276,125 @@ async fn budget_routes_are_documented() {
     }
 }
 
+#[tokio::test]
+async fn agent_routes_are_documented() {
+    let doc = openapi_doc().await;
+    assert_documented(
+        &doc,
+        &[
+            ("/agent/settings", "get"),
+            ("/agent/settings", "put"),
+            ("/agent/pause", "post"),
+            ("/agent/resume", "post"),
+            ("/agent/hub", "get"),
+            ("/agent/usage", "get"),
+            ("/agent/automations", "get"),
+            ("/agent/automations", "post"),
+            ("/agent/automations/parse", "post"),
+            ("/agent/automations/{id}", "get"),
+            ("/agent/automations/{id}", "patch"),
+            ("/agent/automations/{id}", "delete"),
+            ("/agent/automations/{id}/toggle", "post"),
+            ("/agent/automations/{id}/run", "post"),
+            ("/agent/wakes", "get"),
+            ("/agent/wakes", "post"),
+            ("/agent/wakes/{id}", "patch"),
+            ("/agent/wakes/{id}", "delete"),
+            ("/agent/runs", "get"),
+            ("/agent/runs", "post"),
+            ("/agent/runs/{id}", "get"),
+            ("/agent/reports", "get"),
+            ("/agent/reports/{id}", "get"),
+            ("/agent/reports/{id}/read", "post"),
+            ("/agent/predictions", "get"),
+            ("/agent/predictions/{id}/outcome", "post"),
+            ("/agent/news", "get"),
+            ("/agent/memory", "get"),
+            ("/agent/memory", "post"),
+            ("/agent/memory/{id}", "patch"),
+            ("/agent/memory/{id}", "delete"),
+            ("/agent/suggestions", "get"),
+            ("/agent/suggestions/{id}/ignore", "post"),
+            ("/agent/suggestions/{id}/apply", "post"),
+            ("/agent/threads", "get"),
+            ("/agent/threads", "post"),
+            ("/agent/threads/{id}", "delete"),
+            ("/agent/threads/{id}/messages", "get"),
+            ("/agent/threads/{id}/messages", "post"),
+        ],
+    );
+    let agent_paths = doc["paths"].as_object().expect("paths").keys().filter(|p| p.starts_with("/agent/")).count();
+    assert_eq!(agent_paths, 28, "every agent path is listed above");
+    // Pausing, a manual run, ignoring a proposal and opening a thread all work without a body.
+    for (path, method) in [
+        ("/agent/pause", "post"),
+        ("/agent/runs", "post"),
+        ("/agent/suggestions/{id}/ignore", "post"),
+        ("/agent/threads", "post"),
+    ] {
+        assert_ne!(doc["paths"][path][method]["requestBody"]["required"], true, "{method} {path} body is optional");
+    }
+    let schemas = &doc["components"]["schemas"];
+    for name in [
+        "AgentSettings",
+        "AgentHub",
+        "AgentUsageMonth",
+        "Automation",
+        "AutomationDraft",
+        "AutomationTrigger",
+        "AutomationAction",
+        "AutomationNotify",
+        "AutomationSummary",
+        "AgentWake",
+        "AgentRun",
+        "AgentRunDetail",
+        "AgentReport",
+        "AgentReportDetail",
+        "AgentPredictions",
+        "AgentNewsArticle",
+        "AgentMemoryEntry",
+        "AgentSuggestion",
+        "AgentSuggestionApplied",
+        "AgentThread",
+        "AgentMessage",
+        "AgentExchange",
+    ] {
+        assert!(schemas[name].is_object(), "schema {name}");
+    }
+}
+
+/// The rule blocks are tagged by `type` with camelCase fields (`rename_all_fields`), as the API reads and writes them.
+#[tokio::test]
+async fn automation_rule_schemas_use_camel_case_fields() {
+    let doc = openapi_doc().await;
+    let schemas = &doc["components"]["schemas"];
+    let variant = |schema: &str, tag: &str| -> Value {
+        schemas[schema]["oneOf"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{schema} is a oneOf"))
+            .iter()
+            .find(|v| v["properties"]["type"]["enum"][0] == tag)
+            .unwrap_or_else(|| panic!("{schema} has a `{tag}` variant"))
+            .clone()
+    };
+    for (schema, tag, field) in [
+        ("AutomationTrigger", "price", "instrumentId"),
+        ("AutomationTrigger", "price", "windowHours"),
+        ("AutomationTrigger", "weight_drift", "thresholdPts"),
+        ("AutomationTrigger", "weight_drift", "categoryKey"),
+        ("AutomationTrigger", "news", "minImpact"),
+        ("AutomationTrigger", "news", "instrumentIds"),
+        ("AutomationAction", "report", "maxLines"),
+        ("AutomationAction", "notify", "maxLines"),
+    ] {
+        let props = &variant(schema, tag)["properties"];
+        assert!(props[field].is_object(), "{schema} `{tag}` has `{field}`: {props}");
+    }
+    variant("AutomationAction", "suggest_rebalance");
+    let notify = &schemas["AutomationNotify"]["properties"];
+    assert!(notify["quietHoursFallback"].is_object() && notify["maxLines"].is_object(), "{notify}");
+}
+
 /// Handlers share names across modules (`list`, `create`…); their operation ids must not collide.
 #[tokio::test]
 async fn operation_ids_are_unique() {

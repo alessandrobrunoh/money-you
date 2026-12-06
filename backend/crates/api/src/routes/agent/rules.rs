@@ -22,6 +22,7 @@ use chrono::NaiveTime;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
@@ -29,8 +30,9 @@ use crate::{
     error::{ApiError, ApiResult},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
+#[schema(as = AutomationWeekday)]
 pub enum Weekday {
     Mon,
     Tue,
@@ -55,8 +57,9 @@ impl Weekday {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = AutomationPriceCondition)]
 pub enum PriceCondition {
     Move,
     Above,
@@ -73,8 +76,9 @@ impl PriceCondition {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = AutomationNewsImpact)]
 pub enum Impact {
     Medium,
     High,
@@ -89,35 +93,54 @@ impl Impact {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+// utoipa ignores serde's `rename_all_fields`, so each variant with fields repeats it as `#[schema(rename_all)]` for
+// the OpenAPI document (here and in `ActionSpec`); the wire format comes from serde alone.
+
+/// QUANDO: what wakes the automation, tagged by `type`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
+#[schema(as = AutomationTrigger)]
 pub enum TriggerSpec {
+    #[schema(rename_all = "camelCase")]
     Schedule {
+        /// `HH:MM`, household time.
+        #[schema(example = "07:00")]
         time: String,
+        /// Empty: every day.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         days: Vec<Weekday>,
     },
+    #[schema(rename_all = "camelCase")]
     Price {
         instrument_id: Uuid,
         condition: PriceCondition,
+        /// A percentage up to 100 for `move`, a price in EUR for `above` / `below`.
         value: Decimal,
+        /// `move` only: 1–168 (default 24).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window_hours: Option<u32>,
     },
+    /// Needs an account.
+    #[schema(rename_all = "camelCase")]
     WeightDrift {
+        /// Percentage points from the target, greater than 0 and at most 100.
         threshold_pts: Decimal,
+        /// Absent: any category.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         category_key: Option<String>,
     },
+    #[schema(rename_all = "camelCase")]
     News {
         min_impact: Impact,
+        /// At most 50; empty: the instruments held.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         instrument_ids: Vec<Uuid>,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = AgentReportKind)]
 pub enum ReportKind {
     Morning,
     Weekly,
@@ -145,23 +168,31 @@ impl ReportKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// FA: what the automation produces, tagged by `type`. Never a money movement.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
+#[schema(as = AutomationAction)]
 pub enum ActionSpec {
+    #[schema(rename_all = "camelCase")]
     Report {
         kind: ReportKind,
+        /// 1–20.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_lines: Option<u8>,
     },
+    /// Needs an account.
     SuggestRebalance {},
+    #[schema(rename_all = "camelCase")]
     Notify {
+        /// 1–10.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_lines: Option<u8>,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = AutomationNotifyChannel)]
 pub enum NotifyChannel {
     #[default]
     Push,
@@ -169,23 +200,45 @@ pub enum NotifyChannel {
     ReportOnly,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = AutomationQuietFallback)]
 pub enum QuietFallback {
     #[default]
     MorningReport,
     Drop,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+/// AVVISA: how the person hears about it. Every field has a default.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = AutomationNotify)]
 pub struct NotifySpec {
     #[serde(default)]
     pub channel: NotifyChannel,
+    /// 1–10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_lines: Option<u8>,
     #[serde(default)]
     pub quiet_hours_fallback: QuietFallback,
+}
+
+// Documentation mirror of what `Rule::describe` returns.
+/// Italian labels of the QUANDO / FA / AVVISA blocks.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(as = AutomationSummary)]
+#[allow(dead_code)]
+pub struct RuleSummary {
+    #[schema(example = "Ogni giorno alle 07:00")]
+    when: String,
+    #[serde(rename = "do")]
+    #[schema(example = "Scrive il report del mattino · sola lettura")]
+    action: String,
+    #[schema(example = "Push di 3 righe")]
+    notify: String,
+    #[schema(example = "Di notte va nel report del mattino")]
+    notify_detail: String,
 }
 
 /// A validated rule, ready to be stored in normalised form.

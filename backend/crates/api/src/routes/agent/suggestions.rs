@@ -15,6 +15,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 use super::shared::{self, AgentScope, validation};
@@ -33,16 +34,33 @@ pub fn router() -> Router<AppState> {
         .route("/agent/suggestions/{id}/apply", post(apply))
 }
 
-#[derive(Debug, Serialize)]
+pub(super) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(OpenApi)]
+    #[openapi(paths(list, ignore, apply), components(schemas(SuggestionDto, NextStep, ApplyResponse, IgnoreRequest)))]
+    struct Doc;
+    Doc::openapi()
+}
+
+/// A proposal from the agent (D9): applying it never executes anything.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentSuggestion)]
 pub struct SuggestionDto {
     pub id: Uuid,
+    /// `null` for household-wide proposals.
     pub account_id: Option<Uuid>,
     pub run_id: Option<Uuid>,
+    /// `rebalance`, `pause_category_buys`, `move_contribution`, `target_change`, `sync_connection`,
+    /// `cash_options`…
+    #[schema(example = "rebalance")]
     pub kind: String,
     pub title: String,
     pub body: String,
+    /// Kind-specific details of the proposal.
+    #[schema(value_type = Object)]
     pub payload: Value,
+    /// `open`, `ignored`, `applied` or `expired`.
+    #[schema(example = "open")]
     pub status: String,
     pub resolved_by: Option<Uuid>,
     pub resolved_at: Option<DateTime<FixedOffset>>,
@@ -70,32 +88,41 @@ impl From<suggestions::Model> for SuggestionDto {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentSuggestionNextStep)]
 pub struct NextStep {
     pub title: String,
     pub description: String,
     /// App route where the person completes the change.
+    #[schema(example = "/plans/rebalance")]
     pub link: String,
 }
 
-#[derive(Debug, Serialize)]
+/// The recorded decision and where the person makes the change themselves.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentSuggestionApplied)]
 pub struct ApplyResponse {
     pub suggestion: SuggestionDto,
     pub next_step: NextStep,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
+    /// `open`, `ignored`, `applied` or `expired`.
+    #[param(example = "open")]
     pub status: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = IgnoreAgentSuggestion)]
 pub struct IgnoreRequest {
     /// `month` ("non te lo ripropongo questo mese": until the 1st of next month, household time) or `forever`.
     /// Absent: dismiss this card only; the agent may propose the same kind again.
+    #[schema(example = "month")]
     pub snooze: Option<String>,
 }
 
@@ -106,6 +133,20 @@ fn forever() -> DateTime<FixedOffset> {
 
 const STATUSES: &[&str] = &["open", "ignored", "applied", "expired"];
 
+/// The proposals the caller sees, newest first.
+#[utoipa::path(
+    get,
+    path = "/agent/suggestions",
+    operation_id = "listAgentSuggestions",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(ListQuery),
+    responses(
+        (status = 200, description = "Proposte dell'agente", body = [SuggestionDto]),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Stato non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list(
     State(state): State<AppState>,
     user: AuthUser,
@@ -146,6 +187,23 @@ fn ensure_open(s: &suggestions::Model) -> ApiResult<()> {
 }
 
 /// "Ignora": anyone who may use the agent on the account can dismiss a proposal, optionally snoozing the kind.
+/// The body is optional.
+#[utoipa::path(
+    post,
+    path = "/agent/suggestions/{id}/ignore",
+    operation_id = "ignoreAgentSuggestion",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Proposta")),
+    request_body = Option<IgnoreRequest>,
+    responses(
+        (status = 200, description = "Proposta ignorata", body = SuggestionDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Proposta non trovata", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "La proposta non è più aperta", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Rinvio non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn ignore(
     State(state): State<AppState>,
     user: AuthUser,
@@ -188,6 +246,21 @@ async fn ignore(
 
 /// "Applica": needs `agent.approve` on the suggestion's account (household admin for household-wide ones) and a
 /// recent strong authentication. Records the decision and returns where to make the change.
+#[utoipa::path(
+    post,
+    path = "/agent/suggestions/{id}/apply",
+    operation_id = "applyAgentSuggestion",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Proposta")),
+    responses(
+        (status = 200, description = "Decisione registrata, con il passo successivo", body = ApplyResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `agent.approve` mancante, non titolare (proposte di famiglia) o `strong_auth_required`: serve `POST /auth/strong-auth`", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Proposta non trovata", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Proposta non più aperta o conto chiuso", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn apply(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<ApplyResponse>> {
     let scope = shared::scope(&state.db, &user).await?;
     let s = find(&state.db, &scope, id).await?;

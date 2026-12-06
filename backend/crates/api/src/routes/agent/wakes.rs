@@ -21,6 +21,7 @@ use sea_orm::{
     QueryOrder, Set, SqlErr, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -37,15 +38,26 @@ pub fn router() -> Router<AppState> {
         .route("/agent/wakes/{id}", axum::routing::patch(update).delete(cancel))
 }
 
-#[derive(Debug, Serialize)]
+pub(super) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(OpenApi)]
+    #[openapi(paths(list, create, update, cancel), components(schemas(WakeDto, CreateWake, UpdateWake)))]
+    struct Doc;
+    Doc::openapi()
+}
+
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentWake)]
 pub struct WakeDto {
     pub id: Uuid,
     pub automation_id: Option<Uuid>,
     /// `scheduled` (REGOLA), `market`, `autonomous` (AGENTE) or `manual`.
+    #[schema(example = "manual")]
     pub kind: String,
     pub label: String,
     pub scheduled_at: DateTime<FixedOffset>,
+    /// `pending`, `running`, `done`, `skipped` or `cancelled`.
+    #[schema(example = "pending")]
     pub status: String,
     /// Why the scheduler did not run a `skipped` wake: `paused`, `quiet_hours`, `daily_limit`, `budget`, `missed`,
     /// `automation_disabled`, `invalid_rule`, `no_person`, `no_access`, `stale` or `error`.
@@ -68,33 +80,59 @@ impl From<wakes::Model> for WakeDto {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct RangeQuery {
+    /// RFC 3339 instant or `YYYY-MM-DD`; defaults to now.
+    #[param(example = "2026-12-07")]
     pub from: Option<String>,
+    /// RFC 3339 instant or `YYYY-MM-DD`, after `from` and at most 92 days later; defaults to `from` + 7 days.
+    #[param(example = "2026-12-14")]
     pub to: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = CreateAgentWake)]
 pub struct CreateWake {
     #[validate(length(min = 1, max = 120, message = "Il nome deve avere da 1 a 120 caratteri"))]
+    #[schema(min_length = 1, max_length = 120, example = "Controllo dopo la BCE")]
     pub label: String,
+    /// In the future and outside the household's quiet hours.
     pub scheduled_at: DateTime<FixedOffset>,
     /// `manual` (default) or `scheduled` (needs `automationId`).
+    #[schema(example = "manual")]
     pub kind: Option<String>,
     pub automation_id: Option<Uuid>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Pass `label`, `scheduledAt` or both.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = UpdateAgentWake)]
 pub struct UpdateWake {
     #[validate(length(min = 1, max = 120, message = "Il nome deve avere da 1 a 120 caratteri"))]
+    #[schema(min_length = 1, max_length = 120)]
     pub label: Option<String>,
+    /// Also accepted as `scheduledFor`. In the future and outside the household's quiet hours.
     #[serde(alias = "scheduledFor")]
     pub scheduled_at: Option<DateTime<FixedOffset>>,
 }
 
 /// Wakes in `[from, to)`; default from now for 7 days.
+#[utoipa::path(
+    get,
+    path = "/agent/wakes",
+    operation_id = "listAgentWakes",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(RangeQuery),
+    responses(
+        (status = 200, description = "Sveglie nell'intervallo, in ordine di orario", body = [WakeDto]),
+        (status = 400, description = "Data non valida o intervallo vuoto o più lungo di 92 giorni", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list(
     State(state): State<AppState>,
     user: AuthUser,
@@ -125,6 +163,22 @@ async fn list(
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
+/// Schedule a wake. It must fall outside quiet hours and within the daily limit of the household's time zone.
+#[utoipa::path(
+    post,
+    path = "/agent/wakes",
+    operation_id = "createAgentWake",
+    tag = "agent",
+    security(("bearer" = [])),
+    request_body = CreateWake,
+    responses(
+        (status = 201, description = "Sveglia programmata", body = WakeDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Automazione non trovata", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Limite di sveglie del giorno raggiunto, o l'automazione ha già una sveglia in programma", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi, momento passato o nelle ore di silenzio", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn create(
     State(state): State<AppState>,
     user: AuthUser,
@@ -173,6 +227,23 @@ async fn create(
 }
 
 /// Move or rename a pending wake. A wake that already ran, was skipped or cancelled is history: 409.
+#[utoipa::path(
+    patch,
+    path = "/agent/wakes/{id}",
+    operation_id = "updateAgentWake",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Sveglia")),
+    request_body = UpdateWake,
+    responses(
+        (status = 200, description = "Sveglia spostata o rinominata", body = WakeDto),
+        (status = 400, description = "Né `label` né `scheduledAt`", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Sveglia o automazione non trovata", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Sveglia non più in programma o limite di sveglie del giorno raggiunto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi, momento passato o nelle ore di silenzio", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn update(
     State(state): State<AppState>,
     user: AuthUser,
@@ -232,6 +303,20 @@ async fn update(
 }
 
 /// Cancel a pending wake. Wakes that already ran (or were skipped) are history: 409.
+#[utoipa::path(
+    delete,
+    path = "/agent/wakes/{id}",
+    operation_id = "cancelAgentWake",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Sveglia")),
+    responses(
+        (status = 204, description = "Sveglia annullata"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Sveglia non trovata", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "La sveglia non è più in programma", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn cancel(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let scope = shared::scope(&state.db, &user).await?;
     let wake = find_wake(&state.db, &scope, id).await?;

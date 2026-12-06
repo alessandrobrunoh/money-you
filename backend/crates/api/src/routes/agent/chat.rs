@@ -16,6 +16,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -36,10 +37,21 @@ pub fn router() -> Router<AppState> {
         .route("/agent/threads/{id}/messages", get(messages).post(send))
 }
 
+pub(super) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(OpenApi)]
+    #[openapi(
+        paths(list, create, remove, messages, send),
+        components(schemas(ThreadDto, MessageDto, ExchangeDto, CreateThread, SendMessage))
+    )]
+    struct Doc;
+    Doc::openapi()
+}
+
 const DEFAULT_TITLE: &str = "Nuova conversazione";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentThread)]
 pub struct ThreadDto {
     pub id: Uuid,
     pub title: String,
@@ -53,14 +65,17 @@ impl From<chat_threads::Model> for ThreadDto {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentMessage)]
 pub struct MessageDto {
     pub id: Uuid,
     /// `user` or `agent`.
+    #[schema(example = "agent")]
     pub role: String,
     pub content: String,
     /// Rich answer for agent messages: `{ kind: text | allocation | impact, ... }`.
+    #[schema(value_type = Option<Object>)]
     pub rich: Option<Value>,
     pub created_at: DateTime<FixedOffset>,
 }
@@ -71,8 +86,10 @@ impl From<chat_messages::Model> for MessageDto {
     }
 }
 
-#[derive(Debug, Serialize)]
+/// The question, the answer and the thread after both.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentExchange)]
 pub struct ExchangeDto {
     pub thread: ThreadDto,
     pub message: MessageDto,
@@ -87,22 +104,39 @@ const UNAVAILABLE: &str = "In questo momento non riesco a ragionare sui tuoi dat
                            risponde. Riprova tra qualche minuto. Nel frattempo i numeri del portafoglio e del piano \
                            sono sempre aggiornati nelle loro pagine.";
 
-#[derive(Debug, Default, Deserialize, Validate)]
+#[derive(Debug, Default, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = CreateAgentThread)]
 pub struct CreateThread {
+    /// Defaults to `Nuova conversazione`, replaced by the start of the first message.
     #[validate(length(min = 1, max = 120, message = "Il titolo deve avere da 1 a 120 caratteri"))]
+    #[schema(min_length = 1, max_length = 120)]
     pub title: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = SendAgentMessage)]
 pub struct SendMessage {
     #[validate(length(min = 1, max = 4000, message = "Il messaggio deve avere da 1 a 4000 caratteri"))]
+    #[schema(min_length = 1, max_length = 4000, example = "Come sta andando il mio portafoglio?")]
     pub content: String,
     /// Account the question is about; defaults to the active account.
     pub account_id: Option<Uuid>,
 }
 
+/// The caller's conversations, most recently active first.
+#[utoipa::path(
+    get,
+    path = "/agent/threads",
+    operation_id = "listAgentThreads",
+    tag = "agent",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Conversazioni", body = [ThreadDto]),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<ThreadDto>>> {
     let scope = shared::scope(&state.db, &user).await?;
     let rows = chat_threads::Entity::find()
@@ -114,6 +148,20 @@ async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<V
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
+/// Open a conversation; the body is optional.
+#[utoipa::path(
+    post,
+    path = "/agent/threads",
+    operation_id = "createAgentThread",
+    tag = "agent",
+    security(("bearer" = [])),
+    request_body = Option<CreateThread>,
+    responses(
+        (status = 201, description = "Conversazione aperta", body = ThreadDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Titolo non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn create(
     State(state): State<AppState>,
     user: AuthUser,
@@ -145,6 +193,20 @@ async fn find(db: &impl ConnectionTrait, scope: &AgentScope, id: Uuid) -> ApiRes
         .ok_or(ApiError::NotFound("thread"))
 }
 
+/// The conversation's messages, oldest first.
+#[utoipa::path(
+    get,
+    path = "/agent/threads/{id}/messages",
+    operation_id = "listAgentMessages",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Conversazione")),
+    responses(
+        (status = 200, description = "Messaggi, dal più vecchio", body = [MessageDto]),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conversazione non trovata (o di un'altra persona)", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn messages(
     State(state): State<AppState>,
     user: AuthUser,
@@ -161,7 +223,25 @@ async fn messages(
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
-/// Store the question, ask the engine (with the caller's permissions), store the answer and bill the month.
+/// Store the question, ask the engine (with the caller's permissions), store the answer and bill the month. When
+/// the model is unavailable the answer says so and nothing is billed.
+#[utoipa::path(
+    post,
+    path = "/agent/threads/{id}/messages",
+    operation_id = "sendAgentMessage",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Conversazione")),
+    request_body = SendMessage,
+    responses(
+        (status = 201, description = "Domanda e risposta salvate", body = ExchangeDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `agent.use` mancante sul conto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conversazione o conto non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Budget AI del mese esaurito", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Messaggio vuoto o troppo lungo", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn send(
     State(state): State<AppState>,
     user: AuthUser,
@@ -265,6 +345,20 @@ async fn send(
     ))
 }
 
+/// Delete a conversation with all its messages.
+#[utoipa::path(
+    delete,
+    path = "/agent/threads/{id}",
+    operation_id = "deleteAgentThread",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Conversazione")),
+    responses(
+        (status = 204, description = "Conversazione eliminata"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conversazione non trovata (o di un'altra persona)", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn remove(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let scope = shared::scope(&state.db, &user).await?;
     let thread = find(&state.db, &scope, id).await?;

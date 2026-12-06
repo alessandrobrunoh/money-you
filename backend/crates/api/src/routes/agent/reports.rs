@@ -16,6 +16,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 use super::shared::{self, AgentScope, validation};
@@ -35,13 +36,27 @@ pub fn router() -> Router<AppState> {
         .route("/agent/predictions/{id}/outcome", post(set_outcome))
 }
 
+pub(super) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(OpenApi)]
+    #[openapi(
+        paths(list, detail, mark_read, list_predictions, set_outcome),
+        components(schemas(ReportSummary, ReportDetail, PredictionDto, Accuracy, PredictionsDto, OutcomeRequest))
+    )]
+    struct Doc;
+    Doc::openapi()
+}
+
 const KINDS: &[&str] = &["morning", "weekly", "special", "briefing"];
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentReport)]
 pub struct ReportSummary {
     pub id: Uuid,
+    /// `morning`, `weekly`, `special` or `briefing`.
+    #[schema(example = "morning")]
     pub kind: String,
+    /// Progressive number within the kind.
     pub number: i32,
     pub title: String,
     pub account_id: Option<Uuid>,
@@ -71,23 +86,31 @@ impl From<&reports::Model> for ReportSummary {
     }
 }
 
-#[derive(Debug, Serialize)]
+/// A report with its content and the predictions it made.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentReportDetail)]
 pub struct ReportDetail {
     #[serde(flatten)]
     pub report: ReportSummary,
+    /// The report's sections, as the engine wrote them.
+    #[schema(value_type = Object)]
     pub body: Value,
     pub predictions: Vec<PredictionDto>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentPrediction)]
 pub struct PredictionDto {
     pub id: Uuid,
     pub report_id: Option<Uuid>,
     pub statement: String,
+    /// 0–1.
     pub confidence: Decimal,
     pub check_by: NaiveDate,
+    /// `pending`, `right` or `wrong`.
+    #[schema(example = "pending")]
     pub outcome: String,
     pub checked_at: Option<DateTime<FixedOffset>>,
 }
@@ -106,8 +129,9 @@ impl From<predictions::Model> for PredictionDto {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentPredictionAccuracy)]
 pub struct Accuracy {
     pub right: usize,
     pub wrong: usize,
@@ -116,30 +140,57 @@ pub struct Accuracy {
     pub pct: Option<Decimal>,
 }
 
-#[derive(Debug, Serialize)]
+/// Predictions with the agent's track record over all the visible ones.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentPredictions)]
 pub struct PredictionsDto {
     pub items: Vec<PredictionDto>,
     pub accuracy: Accuracy,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ReportsQuery {
+    /// `morning`, `weekly`, `special` or `briefing`.
+    #[param(example = "weekly")]
     pub kind: Option<String>,
+    /// 1–200 (default 50).
+    #[param(minimum = 1, maximum = 200)]
     pub limit: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PredictionsQuery {
+    /// `pending`, `right` or `wrong`; the accuracy always counts every visible prediction.
+    #[param(example = "pending")]
     pub outcome: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(as = AgentPredictionOutcome)]
 pub struct OutcomeRequest {
+    /// `right` or `wrong`.
+    #[schema(example = "right")]
     pub outcome: String,
 }
 
+/// The reports the caller sees, newest first.
+#[utoipa::path(
+    get,
+    path = "/agent/reports",
+    operation_id = "listAgentReports",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(ReportsQuery),
+    responses(
+        (status = 200, description = "Report, dal più recente", body = [ReportSummary]),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Tipo di report non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list(
     State(state): State<AppState>,
     user: AuthUser,
@@ -172,6 +223,19 @@ async fn find(db: &impl ConnectionTrait, scope: &AgentScope, id: Uuid) -> ApiRes
         .ok_or(ApiError::NotFound("report"))
 }
 
+#[utoipa::path(
+    get,
+    path = "/agent/reports/{id}",
+    operation_id = "getAgentReport",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Report")),
+    responses(
+        (status = 200, description = "Report con contenuto e previsioni", body = ReportDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Report non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<ReportDetail>> {
     let scope = shared::scope(&state.db, &user).await?;
     let report = find(&state.db, &scope, id).await?;
@@ -187,6 +251,20 @@ async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uu
     }))
 }
 
+/// Mark a report as read; a report already read keeps its first reading time.
+#[utoipa::path(
+    post,
+    path = "/agent/reports/{id}/read",
+    operation_id = "markAgentReportRead",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Report")),
+    responses(
+        (status = 200, description = "Report letto", body = ReportSummary),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Report non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn mark_read(
     State(state): State<AppState>,
     user: AuthUser,
@@ -234,6 +312,20 @@ pub fn accuracy(items: &[predictions::Model]) -> Accuracy {
     Accuracy { right, wrong, pending, pct: pct_value }
 }
 
+/// The predictions the caller sees, latest check date first, with the agent's accuracy.
+#[utoipa::path(
+    get,
+    path = "/agent/predictions",
+    operation_id = "listAgentPredictions",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(PredictionsQuery),
+    responses(
+        (status = 200, description = "Previsioni e precisione dell'agente", body = PredictionsDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Esito non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list_predictions(
     State(state): State<AppState>,
     user: AuthUser,
@@ -252,6 +344,23 @@ async fn list_predictions(
     Ok(Json(PredictionsDto { items, accuracy }))
 }
 
+/// Mark a pending prediction as right or wrong; once marked it cannot change.
+#[utoipa::path(
+    post,
+    path = "/agent/predictions/{id}/outcome",
+    operation_id = "setAgentPredictionOutcome",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Previsione")),
+    request_body = OutcomeRequest,
+    responses(
+        (status = 200, description = "Esito registrato", body = PredictionDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Previsione non trovata", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "La previsione ha già un esito", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Esito non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn set_outcome(
     State(state): State<AppState>,
     user: AuthUser,

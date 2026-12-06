@@ -20,6 +20,7 @@ use sea_orm::{
     sea_query::Condition,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -36,38 +37,61 @@ pub fn router() -> Router<AppState> {
         .route("/agent/memory/{id}", patch(update).delete(remove))
 }
 
-#[derive(Debug, Serialize)]
+pub(super) fn openapi() -> utoipa::openapi::OpenApi {
+    #[derive(OpenApi)]
+    #[openapi(paths(list, create, update, remove), components(schemas(MemoryDto, CreateMemory, UpdateMemory)))]
+    struct Doc;
+    Doc::openapi()
+}
+
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AgentMemoryEntry)]
 pub struct MemoryDto {
     pub id: Uuid,
     /// `preference`, `pattern` or `fact`.
+    #[schema(example = "preference")]
     pub kind: String,
     pub text: String,
     /// `personal` or `household`.
+    #[schema(value_type = String, example = "personal")]
     pub scope: &'static str,
+    /// `user` when a person wrote it, otherwise what the agent inferred it from.
+    #[schema(example = "user")]
     pub source: String,
     /// The person who wrote the entry (unknown for entries the agent inferred or that predate the column).
     pub created_by: Option<Uuid>,
+    /// 0–1.
     pub confidence: Decimal,
+    /// Whether the caller may edit and delete it.
     pub deletable: bool,
     pub created_at: DateTime<FixedOffset>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = CreateAgentMemoryEntry)]
 pub struct CreateMemory {
+    /// `preference`, `pattern` or `fact`.
+    #[schema(example = "preference")]
     pub kind: String,
     #[validate(length(min = 1, max = 500, message = "Il ricordo deve avere da 1 a 500 caratteri"))]
+    #[schema(min_length = 1, max_length = 500, example = "Preferisco report brevi")]
     pub text: String,
     /// `personal` (default) or `household`.
+    #[schema(example = "personal")]
     pub scope: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Pass `text`, `kind` or both.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = UpdateAgentMemoryEntry)]
 pub struct UpdateMemory {
+    /// `preference`, `pattern` or `fact`.
     pub kind: Option<String>,
     #[validate(length(min = 1, max = 500, message = "Il ricordo deve avere da 1 a 500 caratteri"))]
+    #[schema(min_length = 1, max_length = 500)]
     pub text: Option<String>,
 }
 
@@ -114,6 +138,18 @@ fn to_dto(scope: &AgentScope, m: memory_entries::Model) -> MemoryDto {
     }
 }
 
+/// The caller's personal entries and the household-wide ones, newest first.
+#[utoipa::path(
+    get,
+    path = "/agent/memory",
+    operation_id = "listAgentMemory",
+    tag = "agent",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Cosa ricorda l'agente", body = [MemoryDto]),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<MemoryDto>>> {
     let scope = shared::scope(&state.db, &user).await?;
     let rows = memory_entries::Entity::find()
@@ -129,6 +165,20 @@ async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<V
     Ok(Json(rows.into_iter().map(|m| to_dto(&scope, m)).collect()))
 }
 
+/// Tell the agent something to remember, for the caller only or for the whole household.
+#[utoipa::path(
+    post,
+    path = "/agent/memory",
+    operation_id = "createAgentMemoryEntry",
+    tag = "agent",
+    security(("bearer" = [])),
+    request_body = CreateMemory,
+    responses(
+        (status = 201, description = "Ricordo salvato", body = MemoryDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Tipo, testo o ambito non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn create(
     State(state): State<AppState>,
     user: AuthUser,
@@ -178,6 +228,23 @@ async fn editable_entry(state: &AppState, scope: &AgentScope, id: Uuid) -> ApiRe
 }
 
 /// Correct an entry in place (`text`, `kind`); its scope, source and author stay.
+#[utoipa::path(
+    patch,
+    path = "/agent/memory/{id}",
+    operation_id = "updateAgentMemoryEntry",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Ricordo")),
+    request_body = UpdateMemory,
+    responses(
+        (status = 200, description = "Ricordo corretto", body = MemoryDto),
+        (status = 400, description = "Né `text` né `kind`", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`memory.author`: solo chi l'ha scritto o un titolare", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Ricordo non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Tipo o testo non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn update(
     State(state): State<AppState>,
     user: AuthUser,
@@ -212,6 +279,21 @@ async fn update(
     Ok(Json(to_dto(&scope, saved)))
 }
 
+/// Forget an entry; its text is not kept anywhere, the audit trail included.
+#[utoipa::path(
+    delete,
+    path = "/agent/memory/{id}",
+    operation_id = "deleteAgentMemoryEntry",
+    tag = "agent",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Ricordo")),
+    responses(
+        (status = 204, description = "Ricordo eliminato"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`memory.author`: solo chi l'ha scritto o un titolare", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Ricordo non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn remove(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let scope = shared::scope(&state.db, &user).await?;
     let entry = editable_entry(&state, &scope, id).await?;

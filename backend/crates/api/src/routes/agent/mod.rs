@@ -40,7 +40,21 @@ pub fn router() -> Router<AppState> {
         .merge(chat::router())
 }
 
-/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]): each submodule documents its
+/// own handlers and DTOs.
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    utoipa::openapi::OpenApi::default()
+    let mut doc = settings::openapi();
+    for part in [
+        automations::openapi(),
+        wakes::openapi(),
+        runs::openapi(),
+        reports::openapi(),
+        news::openapi(),
+        memory::openapi(),
+        suggestions::openapi(),
+        chat::openapi(),
+    ] {
+        doc.merge(part);
+    }
+    doc
 }
