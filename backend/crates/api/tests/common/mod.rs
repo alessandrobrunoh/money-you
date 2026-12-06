@@ -48,7 +48,13 @@ impl TestApp {
     }
 
     /// Send a request; returns the status and the JSON body (`Null` when empty).
-    pub async fn send(&self, method: Method, path: &str, token: Option<&str>, body: Option<Value>) -> (StatusCode, Value) {
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         let mut req = Request::builder().method(method).uri(format!("/api/v1{path}"));
         if let Some(token) = token {
             req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
@@ -71,7 +77,10 @@ impl TestApp {
 
     /// Register a brand-new user (and household) and return a signed-in client.
     pub async fn register(&self, display_name: &str) -> Client<'_> {
-        let email = format!("{}-{}@test.local", display_name.to_lowercase().replace(' ', "."), Uuid::now_v7());
+        // Display names may be non-ASCII ("Papà"); the email's local part must not be.
+        let local: String =
+            display_name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '.' }).collect();
+        let email = format!("{local}-{}@test.local", Uuid::now_v7());
         let (status, tokens) = self
             .send(
                 Method::POST,
