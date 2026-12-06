@@ -9,6 +9,7 @@ import {
   signal,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { ApiError, errorMessage } from '../../../../core/api/api-error';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { AssetCategory, CategoryId } from '../../../../core/models/finance';
 import { ChartSegment, DonutChart, ProgressBar } from '../../../../shared/charts';
@@ -28,10 +29,20 @@ import { SectionHeader } from '../../../../shared/ui/section-header/section-head
 import { StatGrid } from '../../../../shared/ui/stat-tile/stat-grid';
 import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { CATEGORY_DETAILS } from '../../data/allocation-detail.mock';
+import { StrongAuthSheet } from '../../components/strong-auth-sheet/strong-auth-sheet';
+import { AllocationDetailApi } from '../../data/allocation-detail';
+import { SuggestionDto } from '../../data/home.dto';
+import { SuggestionsApi, appliedLabel, applyLabel } from '../../data/suggestions-api';
 
-/** Drift (in points) from which a category counts as out of target. */
-const TOLERANCE = 2;
+const EMPTY_CATEGORY: AssetCategory = {
+  id: 'liquidita',
+  label: '',
+  color: 'var(--mu-outline)',
+  value: 0,
+  actualPct: 0,
+  targetPct: 0,
+  positions: 0,
+};
 
 /** 2.2 Dettaglio allocazione — one asset category: weight vs target, positions, costs, other categories. */
 @Component({
@@ -55,23 +66,27 @@ const TOLERANCE = 2;
     SectionHeader,
     StatGrid,
     StatTile,
+    StrongAuthSheet,
     TopAppBar,
   ],
+  providers: [AllocationDetailApi, SuggestionsApi],
   templateUrl: './allocation-detail-page.html',
   styleUrl: './allocation-detail-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AllocationDetailPage {
   private readonly portfolio = inject(PortfolioStore);
+  private readonly api = inject(AllocationDetailApi);
+  private readonly suggestions = inject(SuggestionsApi);
   private readonly router = inject(Router);
 
-  /** Route param `:category` (component input binding). */
+  /** Route param `:category`: the category key (`liquidita`, `etf-core`…), bound by the router. */
   readonly category = input<string>('liquidita');
 
   protected readonly cat = computed<AssetCategory>(
-    () => this.portfolio.category(this.category()) ?? this.portfolio.categories()[0],
+    () => this.portfolio.category(this.category()) ?? this.portfolio.categories()[0] ?? EMPTY_CATEGORY,
   );
-  protected readonly detail = computed(() => CATEGORY_DETAILS[this.cat().id]);
+  protected readonly detail = computed(() => this.api.detail(this.cat().id, this.cat().label, this.cat().value));
 
   protected readonly chips = computed<ChipOption<CategoryId>[]>(() =>
     this.portfolio.categories().map((c) => ({ value: c.id, label: c.label })),
@@ -105,7 +120,9 @@ export class AllocationDetailPage {
 
   protected readonly costsTotal = computed(() => this.detail().costs.reduce((s, c) => s + c.amount, 0));
   protected readonly net = computed(() => round2(this.detail().grossIncome - this.costsTotal()));
-  protected readonly netPct = computed(() => (this.net() / this.cat().value) * 100);
+  protected readonly netPct = computed(() => (this.cat().value > 0 ? (this.net() / this.cat().value) * 100 : 0));
+
+  private readonly offTarget = computed(() => new Set(this.portfolio.outOfTarget().map((c) => c.id)));
 
   protected readonly others = computed(() =>
     this.portfolio
@@ -119,13 +136,40 @@ export class AllocationDetailPage {
           color: c.color,
           supporting: `${formatPercent(c.actualPct)} · ${formatEuro(c.value)}`,
           delta: formatPoints(d),
-          off: Math.abs(d) >= TOLERANCE,
+          off: this.offTarget().has(c.id),
         };
       }),
   );
 
-  private readonly applied = signal<ReadonlySet<CategoryId>>(new Set());
+  // ----- Agent banner -----
+  /** Suggestions applied on this visit, by category: they keep showing as done after the list reloads. */
+  private readonly applied = signal<ReadonlyMap<string, SuggestionDto>>(new Map());
   protected readonly isApplied = computed(() => this.applied().has(this.cat().id));
+  private readonly suggestion = computed(() => this.applied().get(this.cat().id) ?? this.suggestions.forCategory(this.cat().id));
+
+  protected readonly banner = computed(() => {
+    const s = this.suggestion();
+    if (s) {
+      return {
+        text: s.title,
+        action: this.suggestions.canApply(s) ? applyLabel(s.kind) : undefined,
+        doneLabel: appliedLabel(s.kind),
+      };
+    }
+    const c = this.cat();
+    const d = this.driftPts();
+    const pts = formatPoints(d);
+    if (this.offTarget().has(c.id)) {
+      return {
+        text: `${c.label} ${d > 0 ? 'sopra' : 'sotto'} il target (${pts}): ${d > 0 ? 'rallenta gli acquisti' : 'aumenta i prossimi versamenti'} o apri Ribilancia.`,
+      };
+    }
+    return { text: `${c.label} entro la tolleranza (${pts}): nessuna azione necessaria questo mese.` };
+  });
+
+  protected readonly busy = signal(false);
+  protected readonly error = signal('');
+  protected readonly authOpen = signal(false);
 
   constructor() {
     // Keep the selected chip visible when the page opens on a category at the end of the row.
@@ -140,12 +184,43 @@ export class AllocationDetailPage {
 
   protected selectCategory(id: CategoryId): void {
     if (id !== this.cat().id) {
+      this.error.set('');
       void this.router.navigate(['/home/allocation', id], { replaceUrl: true });
     }
   }
 
-  protected applySuggestion(): void {
-    this.applied.update((s) => new Set(s).add(this.cat().id));
+  protected async applySuggestion(): Promise<void> {
+    if (this.busy()) return;
+    this.error.set('');
+    this.busy.set(true);
+    try {
+      await this.apply();
+    } catch (err) {
+      if (err instanceof ApiError && err.needsStrongAuth) this.authOpen.set(true);
+      else this.error.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** After the password sheet: retry once. */
+  protected async retryApply(): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.apply();
+    } catch (err) {
+      this.error.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private async apply(): Promise<void> {
+    const s = this.suggestion();
+    const key = this.cat().id;
+    if (!s || this.applied().has(key)) return;
+    await this.suggestions.apply(s);
+    this.applied.update((m) => new Map(m).set(key, s));
   }
 
   protected openMenuItem(item: MenuItem<string>): void {

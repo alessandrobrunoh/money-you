@@ -4,7 +4,10 @@ import { formatEuro, formatNumber } from '../../../../shared/format';
 import { Card } from '../../../../shared/ui/card/card';
 import { MenuItem } from '../../../../shared/ui/menu/menu';
 import { SplitButton } from '../../../../shared/ui/split-button/split-button';
-import { HOME_PLAN_ACTIONS, HomePlanSummary, PlanAction } from '../../data/home.mock';
+import { HOME_PLAN_ACTIONS, HomePlanSummary, PlanAction } from '../../data/home.models';
+
+/** Menu for people who can't edit the plan (viewer, beneficiary). */
+const READ_ONLY_ACTIONS: MenuItem<PlanAction>[] = [{ value: 'open', label: 'Vedi le voci del mese', icon: 'visibility' }];
 import { maskAmount } from '../mask';
 
 /** 2.1 "Plan Card": what is left of this month's plan, wavy progress and the "Apri il piano" split button. */
@@ -28,7 +31,7 @@ import { maskAmount } from '../mask';
         label="Apri il piano"
         icon="event_available"
         menuLabel="Altre azioni sul piano"
-        [items]="actions"
+        [items]="actions()"
         (primaryClick)="action.emit('open')"
         (itemSelect)="onItem($event)"
       />
@@ -71,10 +74,12 @@ import { maskAmount } from '../mask';
 export class PlanCard {
   readonly plan = input.required<HomePlanSummary>();
   readonly hidden = input(false);
+  /** Without `plan.edit` the menu only offers to look at the month. */
+  readonly canEdit = input(true);
   readonly action = output<PlanAction>();
 
-  protected readonly actions = HOME_PLAN_ACTIONS;
-  protected readonly pct = computed(() => Math.round((this.plan().paid / this.plan().amount) * 100));
+  protected readonly actions = computed(() => (this.canEdit() ? HOME_PLAN_ACTIONS : READ_ONLY_ACTIONS));
+  protected readonly pct = computed(() => Math.round(this.plan().pct));
   protected readonly missingText = computed(() => {
     const left = Math.max(0, this.plan().amount - this.plan().paid);
     return left === 0 ? 'Piano completato' : maskAmount(`Mancano ${formatNumber(left)} €`, this.hidden());
