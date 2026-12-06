@@ -1,0 +1,8 @@
+<div class="frame">
+  <main class="screen">
+    <router-outlet />
+  </main>
+  @if (shell().nav) {
+    <mu-navigation-bar class="bottom-nav" [items]="tabs" [active]="shell().tab" />
+  }
+</div>

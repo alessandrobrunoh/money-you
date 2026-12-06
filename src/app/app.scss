@@ -1,0 +1,37 @@
+:host {
+  display: block;
+  min-height: 100dvh;
+}
+
+.frame {
+  position: relative;
+  max-width: var(--mu-frame-width);
+  min-height: 100dvh;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--mu-surface);
+}
+
+.screen {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+
+  > :not(router-outlet) {
+    flex: 1 0 auto;
+  }
+}
+
+.bottom-nav {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+}
+
+/* On wide screens show the app as a phone-sized column. */
+@media (min-width: 600px) {
+  .frame {
+    box-shadow: var(--mu-elevation-2);
+  }
+}

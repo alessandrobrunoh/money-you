@@ -1,0 +1,44 @@
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterOutlet } from '@angular/router';
+import { filter, map } from 'rxjs';
+import { NavigationBar, NavigationBarItem } from './shared/ui/navigation-bar/navigation-bar';
+import { NavTab } from './core/navigation/screens';
+
+interface ShellState {
+  nav: boolean;
+  tab?: NavTab;
+}
+
+/** App shell: a phone-width frame with the routed screen and the bottom navigation bar. */
+@Component({
+  selector: 'mu-root',
+  imports: [RouterOutlet, NavigationBar],
+  templateUrl: './app.html',
+  styleUrl: './app.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class App {
+  private readonly router = inject(Router);
+
+  protected readonly tabs: NavigationBarItem[] = [
+    { id: 'home', label: 'Home', icon: 'home', link: '/home' },
+    { id: 'positions', label: 'Posizioni', icon: 'account_balance_wallet', link: '/positions' },
+    { id: 'agent', label: 'Agente', icon: 'stars', link: '/agent' },
+    { id: 'goals', label: 'Obiettivi', icon: 'flag', link: '/goals' },
+  ];
+
+  protected readonly shell = toSignal(
+    this.router.events.pipe(
+      filter((e) => e instanceof NavigationEnd),
+      map(() => this.readState(this.router.routerState.snapshot.root)),
+    ),
+    { initialValue: { nav: false } as ShellState },
+  );
+
+  private readState(route: ActivatedRouteSnapshot): ShellState {
+    let r = route;
+    while (r.firstChild) r = r.firstChild;
+    return { nav: !!r.data['nav'], tab: r.data['tab'] };
+  }
+}

@@ -1,0 +1,217 @@
+/*
+ * Money You — global theme (Material 3 Expressive, baseline purple).
+ * All colours, type and shape values come from the mockups (material-you.html).
+ * Components and pages must use these tokens instead of hard-coded values.
+ */
+
+:root {
+  /* ---------- Colour roles ---------- */
+  --mu-primary: #6750a4;
+  --mu-on-primary: #ffffff;
+  --mu-primary-container: #eaddff;
+  --mu-on-primary-container: #21005d;
+  --mu-primary-fixed-dim: #d0bcff;
+  --mu-primary-light: #b69df8;
+
+  --mu-secondary: #625b71;
+  --mu-on-secondary: #ffffff;
+  --mu-secondary-container: #e8def8;
+  --mu-on-secondary-container: #1d192b;
+
+  --mu-tertiary: #7d5260;
+  --mu-on-tertiary: #ffffff;
+  --mu-tertiary-container: #ffd8e4;
+  --mu-on-tertiary-container: #31111d;
+
+  --mu-error: #b3261e;
+  --mu-on-error: #ffffff;
+  --mu-error-container: #f9dedc;
+  --mu-on-error-container: #410e0b;
+
+  /* custom roles used by the mockups */
+  --mu-success: #2e6b30;
+  --mu-on-success: #ffffff;
+  --mu-success-container: #c8efc0;
+  --mu-on-success-container: #0a2e0d;
+  --mu-success-light: #9ed39a;
+
+  --mu-warning: #8b5000;
+  --mu-on-warning: #ffffff;
+  --mu-warning-container: #ffddb8;
+  --mu-on-warning-container: #2c1600;
+  --mu-amber: #e8a33d;
+  --mu-gold: #c9a227;
+
+  --mu-surface: #fef7ff;
+  --mu-on-surface: #1d1b20;
+  --mu-on-surface-variant: #49454f;
+  --mu-surface-container-lowest: #ffffff;
+  --mu-surface-container-low: #f7f2fa;
+  --mu-surface-container: #f3edf7;
+  --mu-surface-container-high: #ece6f0;
+  --mu-surface-container-highest: #e6e0e9;
+  --mu-outline: #79747e;
+  --mu-outline-variant: #cac4d0;
+  --mu-inverse-surface: #322f35;
+  --mu-inverse-on-surface: #f5eff7;
+  --mu-inverse-primary: #d0bcff;
+  --mu-scrim: rgb(0 0 0 / 32%);
+  --mu-neutral-chart: #958da5;
+
+  /* Asset-category palette (allocation charts, legends, category bars) */
+  --mu-cat-cash: #b69df8; /* Liquidità */
+  --mu-cat-etf: #6750a4; /* ETF core */
+  --mu-cat-thematic: #7d5260; /* Tematici */
+  --mu-cat-crypto: #e8a33d; /* Crypto */
+  --mu-cat-trading: #958da5; /* Trading */
+
+  /* State layers */
+  --mu-state-hover: 8%;
+  --mu-state-focus: 10%;
+  --mu-state-pressed: 10%;
+
+  /* ---------- Shape ---------- */
+  --mu-radius-xs: 4px;
+  --mu-radius-s: 8px;
+  --mu-radius-m: 12px;
+  --mu-radius-l: 16px;
+  --mu-radius-xl: 24px;
+  --mu-radius-xxl: 28px;
+  --mu-radius-xxxl: 36px;
+  --mu-radius-full: 999px;
+  /* grouped list segments (first / middle / last) */
+  --mu-radius-group-outer: 20px;
+  --mu-radius-group-inner: 4px;
+
+  /* ---------- Spacing ---------- */
+  --mu-space-1: 4px;
+  --mu-space-2: 8px;
+  --mu-space-3: 12px;
+  --mu-space-4: 16px;
+  --mu-space-5: 20px;
+  --mu-space-6: 24px;
+  --mu-space-8: 32px;
+  --mu-page-gutter: 16px;
+
+  /* ---------- Typography ---------- */
+  --mu-font: 'Roboto Flex', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* ---------- Motion (M3 expressive springs approximated) ---------- */
+  --mu-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --mu-ease-emphasized: cubic-bezier(0.3, 0, 0, 1);
+  --mu-ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --mu-dur-short: 150ms;
+  --mu-dur-medium: 300ms;
+  --mu-dur-long: 500ms;
+
+  /* ---------- Elevation ---------- */
+  --mu-elevation-1: 0 1px 2px rgb(0 0 0 / 30%), 0 1px 3px 1px rgb(0 0 0 / 15%);
+  --mu-elevation-2: 0 1px 2px rgb(0 0 0 / 30%), 0 2px 6px 2px rgb(0 0 0 / 15%);
+  --mu-elevation-3: 0 4px 8px 3px rgb(0 0 0 / 15%), 0 1px 3px rgb(0 0 0 / 30%);
+
+  /* ---------- Layout ---------- */
+  --mu-frame-width: 430px;
+  --mu-nav-height: 80px;
+
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  font-family: var(--mu-font);
+  font-size: 14px;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface);
+  background: var(--mu-surface-container-high);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-variant-numeric: tabular-nums;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+img,
+svg {
+  display: block;
+}
+
+:focus-visible {
+  outline: 3px solid var(--mu-primary);
+  outline-offset: 2px;
+}
+
+/* ---------- Type scale (from the mockups) ----------
+ * Use these classes in templates, e.g. <h1 class="mu-headline-m">.
+ */
+.mu-display-l { font-size: 44px; line-height: 1.1; font-weight: 700; letter-spacing: -1px; }
+.mu-display-m { font-size: 40px; line-height: 1.1; font-weight: 700; letter-spacing: -1px; }
+.mu-display-s { font-size: 36px; line-height: 1.12; font-weight: 700; letter-spacing: -0.5px; }
+.mu-headline-l { font-size: 32px; line-height: 1.2; font-weight: 600; letter-spacing: -0.5px; }
+.mu-headline-m { font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -0.3px; }
+.mu-headline-s { font-size: 24px; line-height: 1.25; font-weight: 600; letter-spacing: -0.2px; }
+.mu-title-l { font-size: 22px; line-height: 1.3; font-weight: 600; letter-spacing: 0; }
+.mu-title-m { font-size: 16px; line-height: 1.4; font-weight: 600; letter-spacing: 0.1px; }
+.mu-title-s { font-size: 14px; line-height: 1.4; font-weight: 600; letter-spacing: 0.1px; }
+.mu-body-l { font-size: 16px; line-height: 1.45; font-weight: 400; letter-spacing: 0.2px; }
+.mu-body-m { font-size: 14px; line-height: 1.43; font-weight: 400; letter-spacing: 0.2px; }
+.mu-body-s { font-size: 12px; line-height: 1.35; font-weight: 400; letter-spacing: 0.3px; }
+.mu-label-l { font-size: 14px; line-height: 1.43; font-weight: 600; letter-spacing: 0.1px; }
+.mu-label-m { font-size: 12px; line-height: 1.33; font-weight: 600; letter-spacing: 0.4px; }
+.mu-label-s { font-size: 11px; line-height: 1.3; font-weight: 600; letter-spacing: 0.4px; }
+.mu-overline { font-size: 11px; line-height: 1.3; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; }
+
+/* colour helpers */
+.mu-text-variant { color: var(--mu-on-surface-variant); }
+.mu-text-primary { color: var(--mu-primary); }
+.mu-text-success { color: var(--mu-success); }
+.mu-text-error { color: var(--mu-error); }
+.mu-text-warning { color: var(--mu-warning); }
+
+.mu-visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}
