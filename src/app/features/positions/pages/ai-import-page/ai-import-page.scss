@@ -1,9 +1,61 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
 
-.placeholder {
-  padding: 48px 16px;
+.thumb {
+  flex: none;
   display: grid;
-  gap: 8px;
+  place-items: center;
+  width: 72px;
+  height: 96px;
+  border-radius: 16px;
+  background: var(--mu-surface-container-highest);
+  color: var(--mu-on-surface-variant);
+}
+
+.preview {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.local {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: 0;
+}
+
+.ring-text {
+  color: var(--mu-on-surface);
+}
+
+/* 12px caption under the headline (list-item supporting is 14px) */
+.caption {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--mu-on-surface-variant);
+}
+
+/* full warning container (list-item tone="warning" is the 60% soft variant) */
+.low {
+  --mu-list-bg: var(--mu-warning-container);
+  cursor: pointer;
+}
+
+.low-text {
+  color: var(--mu-on-warning-container);
+}
+
+.edit {
+  color: var(--mu-warning);
+}
+
+.sheet-text {
+  margin: 0;
 }

@@ -1,9 +1,18 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--mu-surface-container-low);
+
+  a {
+    color: var(--mu-primary);
+    font-weight: 600;
+  }
 }

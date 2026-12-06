@@ -1,4 +1,54 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">3.6</p>
-  <h1 class="mu-headline-m">Nuova posizione</h1>
-</section>
+<mu-top-app-bar title="Nuova posizione" leading="close" backLink="/positions" />
+
+<mu-page [gap]="14">
+  <div class="stepper">
+    <span class="mu-label-m mu-text-primary">Passo 3 di 3</span>
+    <mu-progress-bar [value]="100" wavy ariaLabel="Avanzamento" valueText="Passo 3 di 3" />
+  </div>
+
+  <mu-card tone="primary" [radius]="32" [gap]="12">
+    <mu-media [title]="instrument().name" [subtitle]="caption()" titleSize="m">
+      <mu-avatar leading [initials]="instrument().initials" shape="cookie" tone="primary" filled [size]="52" [fontSize]="16" />
+    </mu-media>
+    <mu-callout tone="glass" size="s" icon="stars">{{ instrument().aiNote }}</mu-callout>
+  </mu-card>
+
+  <mu-list>
+    <button mu-list-item type="button" [headline]="venue().name" [supporting]="venue().detail" chevron (click)="venueMenu.toggle()">
+      <mu-platform-avatar leading [mark]="venue().mark" [label]="venue().name" />
+      <span overline class="overline">Comprato su</span>
+    </button>
+  </mu-list>
+  <mu-menu #venueMenu [items]="venueItems" [selected]="venueId()" label="Comprato su" (itemSelect)="venueId.set($event.value)" />
+
+  <mu-button-group label="Tipo di operazione" [options]="operationOptions" [(value)]="operation" />
+
+  <div class="fields">
+    <mu-text-field label="Quantità" inputmode="decimal" suffix="pz" [error]="qtyError()" [(value)]="quantity" />
+    <mu-text-field label="Prezzo" inputmode="decimal" suffix="€" [error]="priceError()" [(value)]="price" />
+    <mu-text-field label="Data" inputmode="numeric" trailingIcon="calendar_month" [error]="dateError()" [(value)]="date" />
+    <mu-text-field label="Commissioni" inputmode="decimal" suffix="€" [error]="feeError()" [(value)]="commission" />
+  </div>
+
+  <mu-section-header title="Tasse e costi dell'operazione" />
+  <mu-list>
+    <mu-list-item headline="Imposta di bollo" supporting="0,20% annuo · stimata" [value]="stampText()" valueSize="s">
+      <mu-list-icon leading icon="receipt_long" tone="warning" />
+    </mu-list-item>
+    <mu-list-item headline="Tassazione plusvalenze" [supporting]="capitalGains().rate">
+      <mu-list-icon leading icon="percent" shape="square" />
+      <span trailing class="mu-body-m">{{ capitalGains().value }}</span>
+    </mu-list-item>
+    <mu-list-item headline="Tobin tax" [supporting]="tobin().note" [value]="tobinText()" valueSize="s">
+      <mu-list-icon leading icon="block" shape="flower" />
+    </mu-list-item>
+  </mu-list>
+
+  <mu-card tone="secondary" [radius]="28" direction="row" align="center">
+    <mu-key-value class="total" size="total" [label]="totalLabel()" [value]="totalText()" />
+  </mu-card>
+</mu-page>
+
+<mu-bottom-actions>
+  <button mu-button size="l" full icon="check" [disabled]="!valid()" (click)="save()">Salva posizione</button>
+</mu-bottom-actions>

@@ -1,9 +1,26 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
+/* mockup permission rows keep the regular 12px padding with the 14px dense headline */
+.permissions {
+  --mu-list-item-padding: 12px 16px;
+}
+
+.consent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.consent-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 8px;
+}
+
+.on-warning {
+  color: var(--mu-on-warning-container);
 }

@@ -1,4 +1,41 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">3.2</p>
-  <h1 class="mu-headline-m">Scegli piattaforma</h1>
-</section>
+<mu-top-app-bar variant="large" titleSize="m" title="Da dove arrivano?" subtitle="Oltre 400 istituti integrati" />
+
+<mu-page [gap]="12">
+  <mu-search-bar placeholder="Cerca banca, broker, exchange…" [(value)]="query" />
+  <mu-chip-set label="Tipo di istituto" bleed [options]="filterOptions" [(value)]="filter" />
+
+  @if (connected().length) {
+    <mu-section-header title="Collegati" [count]="connected().length" />
+    <mu-list>
+      @for (p of connected(); track p.id) {
+        <a mu-list-item routerLink="/connections" [headline]="p.name" [supporting]="p.detail">
+          <mu-platform-avatar leading [mark]="p.mark" [label]="p.name" />
+          <mu-badge trailing tone="success">Attivo</mu-badge>
+        </a>
+      }
+    </mu-list>
+  }
+
+  @for (s of sections(); track s.id) {
+    <mu-section-header [title]="s.title" />
+    <mu-list>
+      @for (p of s.items; track p.id) {
+        <a mu-list-item routerLink="/connections" [headline]="p.name" [supporting]="p.detail" chevron>
+          <mu-platform-avatar leading [mark]="p.mark" [label]="p.name" />
+        </a>
+      }
+    </mu-list>
+  }
+
+  @if (empty()) {
+    <p class="empty mu-body-m mu-text-variant" role="status">Nessun istituto trovato per “{{ query() }}”.</p>
+  }
+
+  <a class="not-found" routerLink="/positions/new">
+    <mu-list-icon icon="add" tone="primary" [size]="44" [iconSize]="22" />
+    <span class="not-found-text">
+      <span class="mu-title-m">Non trovi la tua?</span>
+      <span class="mu-body-s mu-text-variant">Aggiungila a mano: nome, tipo, valuta</span>
+    </span>
+  </a>
+</mu-page>

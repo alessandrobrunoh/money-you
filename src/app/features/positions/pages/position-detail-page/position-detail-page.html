@@ -1,4 +1,111 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">3.4</p>
-  <h1 class="mu-headline-m">Dettaglio posizione</h1>
-</section>
+@if (position(); as p) {
+  <mu-top-app-bar [title]="p.name" backLink="/positions">
+    <button mu-icon-button icon="edit" label="Aggiorna valore" (click)="openUpdate()"></button>
+    <button mu-icon-button icon="more_vert" label="Altre opzioni" (click)="menu.toggle()"></button>
+    <mu-menu #menu [items]="menuItems" align="end" label="Altre opzioni" />
+  </mu-top-app-bar>
+
+  <mu-page [gap]="14">
+    <mu-card tone="primary" [radius]="36" [padding]="22" [gap]="8">
+      <span class="mu-body-s">{{ p.heroLine }}</span>
+      <mu-amount [value]="value()" size="xl" decimals="inline" />
+      <div class="gain-row">
+        <mu-badge
+          [tone]="gain().amount >= 0 ? 'success' : 'error'"
+          filled
+          [icon]="gain().amount >= 0 ? 'trending_up' : 'trending_down'"
+          [radius]="10"
+        >
+          {{ gainText() }}
+        </mu-badge>
+        <span class="mu-body-s">{{ gain().label }}</span>
+      </div>
+      <mu-line-chart class="chart" [height]="120" [series]="series()" dotRing="var(--mu-surface)" />
+      <mu-legend orientation="horizontal" marker="line" [items]="legend()" textColor="var(--mu-on-primary-container)" />
+      <mu-button-group
+        class="ranges"
+        label="Periodo del grafico"
+        size="s"
+        tone="glass"
+        [check]="false"
+        [options]="rangeOptions"
+        [(value)]="range"
+      />
+    </mu-card>
+
+    <div class="metrics">
+      @for (m of p.metrics; track m.label) {
+        <mu-card class="metric" [radius]="24" [padding]="16" [gap]="4">
+          <span class="mu-label-m mu-text-variant">{{ m.label }}</span>
+          <span class="mu-title-m">{{ m.value }}</span>
+        </mu-card>
+      }
+    </div>
+
+    <mu-card [tone]="weight().tone" [radius]="28" direction="row" align="center">
+      <mu-progress-ring
+        [value]="weight().pct"
+        [max]="weight().max"
+        [size]="72"
+        [color]="weight().color"
+        trackColor="var(--mu-surface-container-lowest)"
+        ariaLabel="Peso nel portafoglio"
+        [valueText]="weight().text"
+      >
+        <span class="mu-title-s ring-text">{{ weight().text }}</span>
+      </mu-progress-ring>
+      <span class="weight-text">
+        <span class="mu-title-s">{{ weight().title }}</span>
+        <span class="mu-body-s">{{ weight().sub }}</span>
+      </span>
+    </mu-card>
+
+    <mu-section-header title="Storico inserimenti" />
+    <mu-list>
+      @for (e of events(); track $index) {
+        <mu-list-item
+          [headline]="e.title"
+          [supporting]="e.detail"
+          [value]="e.amount === null ? '—' : (e.amount | euro: { decimals: 2 })"
+        >
+          <mu-list-icon leading [icon]="eventIcon[e.kind].icon" [shape]="eventIcon[e.kind].shape" [tone]="eventIcon[e.kind].tone" />
+        </mu-list-item>
+      }
+    </mu-list>
+  </mu-page>
+
+  <mu-bottom-actions row>
+    <button mu-button="tonal" size="m" (click)="openUpdate()">Aggiorna valore</button>
+    <a mu-button size="m" icon="add" routerLink="/positions/new" [queryParams]="newPurchaseQuery()">
+      {{ p.cash ? 'Nuovo movimento' : 'Nuovo acquisto' }}
+    </a>
+  </mu-bottom-actions>
+
+  <mu-bottom-sheet [(open)]="sheetOpen" title="Aggiorna valore">
+    <p class="mu-body-m mu-text-variant sheet-text">
+      Inserisci il valore che vedi oggi su {{ p.heroLine.split(' · ').at(-1) }}: lo storico terrà traccia della modifica.
+    </p>
+    <mu-text-field
+      label="Valore attuale"
+      inputmode="decimal"
+      suffix="€"
+      strong
+      [error]="draftError()"
+      [(value)]="draft"
+      (enter)="saveUpdate()"
+    />
+    <ng-container actions>
+      <button mu-button="outlined" size="m" (click)="sheetOpen.set(false)">Annulla</button>
+      <button mu-button size="m" [disabled]="!(draftValue() >= 0)" (click)="saveUpdate()">Salva</button>
+    </ng-container>
+  </mu-bottom-sheet>
+} @else {
+  <mu-top-app-bar title="Posizione" backLink="/positions" />
+  <mu-page>
+    <mu-card tone="high">
+      <span class="mu-title-m">Posizione non trovata</span>
+      <span class="mu-body-m mu-text-variant">Potrebbe essere stata eliminata o spostata.</span>
+      <a mu-button="tonal" routerLink="/positions">Torna alle posizioni</a>
+    </mu-card>
+  </mu-page>
+}

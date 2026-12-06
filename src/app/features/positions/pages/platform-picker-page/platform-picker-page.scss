@@ -1,9 +1,37 @@
+@use '../../../../shared/ui/state-layer/state-layer' as sl;
+
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.empty {
+  margin: 0;
+  padding: 8px 4px;
+}
+
+/* "Non trovi la tua?" outlined card */
+.not-found {
+  @include sl.state-layer;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 20px;
+  border-radius: 28px;
+  background: var(--mu-surface);
+  box-shadow: inset 0 0 0 1px var(--mu-outline-variant);
+  color: var(--mu-on-surface);
+  text-decoration: none;
+
+  &:focus-visible {
+    outline: 3px solid var(--mu-primary);
+    outline-offset: 2px;
+  }
+}
+
+.not-found-text {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }

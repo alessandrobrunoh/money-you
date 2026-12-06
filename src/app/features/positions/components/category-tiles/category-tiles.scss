@@ -1,0 +1,71 @@
+@use '../../../../shared/ui/state-layer/state-layer' as sl;
+
+:host {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.tile {
+  @include sl.state-layer;
+  @include sl.button-reset;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 24px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-radius var(--mu-dur-medium) var(--mu-ease-spring);
+
+  &:active {
+    border-radius: 16px;
+  }
+
+  &:focus-visible {
+    outline: 3px solid var(--mu-primary);
+    outline-offset: 2px;
+  }
+
+  &[data-tone='warning'] {
+    background: var(--mu-warning-container);
+    color: var(--mu-on-warning-container);
+  }
+  &[data-tone='secondary'] {
+    background: var(--mu-secondary-container);
+    color: var(--mu-on-secondary-container);
+  }
+  &[data-tone='tertiary'] {
+    background: var(--mu-tertiary-container);
+    color: var(--mu-on-tertiary-container);
+  }
+  &[data-tone='success'] {
+    background: var(--mu-success-container);
+    color: var(--mu-on-success-container);
+  }
+  &[data-tone='primary'] {
+    background: var(--mu-primary-container);
+    color: var(--mu-on-primary-container);
+  }
+  &[data-tone='error'] {
+    background: var(--mu-error-container);
+    color: var(--mu-on-error-container);
+  }
+}
+
+/* glass shape: icon takes the tile's on-container colour */
+.tile mu-list-icon {
+  color: inherit;
+}
+
+.title {
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 600;
+}
+
+.text {
+  font-size: 12px;
+  line-height: 1.35;
+}

@@ -1,4 +1,95 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">3.7</p>
-  <h1 class="mu-headline-m">Importa con AI</h1>
-</section>
+<mu-top-app-bar title="Importa da screenshot" leading="close" backLink="/positions" />
+
+<mu-page [gap]="14">
+  <mu-card [radius]="32" direction="row" align="center">
+    <div class="thumb" aria-hidden="true"><mu-icon name="image" [size]="28" /></div>
+    <div class="preview">
+      <span class="mu-title-m">{{ file.name }}</span>
+      <mu-badge class="recognised" tone="success" icon="check">{{ file.platform }} · {{ rows().length }} asset</mu-badge>
+      <span class="local mu-body-s mu-text-variant">
+        <mu-icon name="memory" [size]="16" />
+        Elaborato sul dispositivo, poi eliminato
+      </span>
+    </div>
+  </mu-card>
+
+  <mu-section-header title="Controlla prima di salvare" />
+  <mu-list aria-label="Righe riconosciute">
+    @for (r of rows(); track r.id) {
+      @let low = r.confidence < threshold && !r.corrected;
+      <mu-list-item
+        [headline]="r.name"
+        [value]="rowValue(r)"
+        valueSize="s"
+        [class.low]="low"
+        (click)="low && edit(r)"
+      >
+        <mu-progress-ring
+          leading
+          [value]="r.corrected ? 100 : r.confidence"
+          [size]="44"
+          [thickness]="4.4"
+          [color]="low ? 'var(--mu-warning)' : 'var(--mu-success)'"
+          [trackColor]="low ? 'var(--mu-surface-container-lowest)' : 'var(--mu-success-container)'"
+          ariaLabel="Affidabilità della lettura"
+          [valueText]="(r.corrected ? 100 : r.confidence) + '%'"
+        >
+          <span class="mu-label-m ring-text">{{ r.corrected ? 100 : r.confidence }}</span>
+        </mu-progress-ring>
+        <span class="caption" [class.low-text]="low">{{ rowCaption(r) }}</span>
+        @if (low) {
+          <button trailing mu-icon-button icon="edit" class="edit" [label]="'Correggi ' + r.name"></button>
+        } @else {
+          <mu-checkbox trailing [checked]="r.included" (checkedChange)="toggle(r.id, $event)" [label]="'Includi ' + r.name" />
+        }
+      </mu-list-item>
+    }
+  </mu-list>
+
+  @if (needsCheck().length) {
+    <mu-callout tone="warning" icon="warning">{{ warningText() }}</mu-callout>
+  }
+
+  <mu-card [radius]="28" [gap]="12">
+    <span class="mu-title-m">Cosa cambia</span>
+    <mu-list surface="lowest" [radius]="16">
+      <mu-list-item
+        [headline]="file.platform"
+        [supporting]="totalChange()"
+        [value]="totalDeltaText()"
+        [valueTone]="totalDelta() > 0 ? 'success' : totalDelta() < 0 ? 'error' : 'variant'"
+      >
+        <mu-avatar leading initials="K" shape="cookie" tone="primary" filled [label]="file.platform" />
+      </mu-list-item>
+      <mu-list-item headline="Data aggiornamento" [supporting]="file.lastUpdate + ' → oggi'">
+        <mu-list-icon leading icon="event" />
+      </mu-list-item>
+    </mu-list>
+  </mu-card>
+</mu-page>
+
+<mu-bottom-actions>
+  <button mu-button size="l" full [disabled]="selectedCount() === 0" (click)="save()">{{ saveLabel() }}</button>
+  <button mu-button="text" size="m" full icon="add_photo_alternate" (click)="picker.click()">Importa un altro screenshot</button>
+  <input #picker type="file" accept="image/*" hidden (change)="anotherScreenshot(picker)" />
+</mu-bottom-actions>
+
+<mu-bottom-sheet [(open)]="sheetOpen" [title]="'Correggi ' + (editing()?.name ?? '')">
+  <p class="mu-body-m mu-text-variant sheet-text">
+    Nello screenshot la quantità non si legge bene. Controlla sull'app di {{ file.platform }} e scrivila qui.
+  </p>
+  <mu-text-field
+    label="Quantità"
+    inputmode="decimal"
+    [suffix]="editing()?.unit"
+    strong
+    [error]="draftError()"
+    [supportingText]="draftQty() > 0 ? 'Valore stimato ' + draftValueText() : undefined"
+    [(value)]="draft"
+    (enter)="confirmEdit()"
+  />
+  <ng-container actions>
+    <button mu-button="outlined" size="m" (click)="sheetOpen.set(false)">Annulla</button>
+    <button mu-button size="m" [disabled]="!(draftQty() > 0)" (click)="confirmEdit()">Conferma</button>
+  </ng-container>
+</mu-bottom-sheet>

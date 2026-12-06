@@ -1,4 +1,39 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">3.5</p>
-  <h1 class="mu-headline-m">Cerca strumento</h1>
-</section>
+<mu-top-app-bar title="Cosa hai comprato?" />
+
+<mu-page [gap]="12">
+  <mu-search-bar label="ISIN, ticker o nome" [(value)]="query" />
+  <mu-chip-set label="Tipo di strumento" bleed [options]="typeOptions" [(value)]="type" />
+  <mu-chip-set label="Caratteristiche ETF" bleed multiple [options]="attributeOptions" [(values)]="attributes" />
+
+  @for (s of sections(); track s.type; let first = $first) {
+    <mu-section-header [title]="s.title" [count]="first ? countLabel(count()) : undefined" />
+    <mu-list>
+      @for (r of s.rows; track r.instrument.id; let i = $index) {
+        <a
+          mu-list-item
+          routerLink="/positions/new"
+          [queryParams]="{ instrument: r.instrument.id }"
+          [headline]="r.instrument.name"
+          [supporting]="r.caption"
+          [value]="r.instrument.price | euro: { decimals: 2 }"
+          valueSize="s"
+          [valueSub]="r.terText"
+          [valueSubTone]="r.terTone"
+        >
+          <mu-list-icon leading [icon]="s.icon" [shape]="shapes[i % shapes.length]" tone="primary" />
+        </a>
+      }
+    </mu-list>
+  } @empty {
+    <div class="empty" role="status">
+      <span class="mu-title-m">Nessun risultato</span>
+      <span class="mu-body-m mu-text-variant">
+        Prova con l'ISIN o il ticker, togli qualche filtro oppure
+        <a routerLink="/positions/new">aggiungilo a mano</a>.
+      </span>
+    </div>
+  }
+
+  <mu-section-header title="Sapevi che esistono anche" />
+  <mu-category-tiles [tiles]="tiles" (pick)="pickCategory($event)" />
+</mu-page>
