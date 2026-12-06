@@ -118,13 +118,13 @@
   }
   @switch (mode()) {
     @case ('submit') {
-      <button mu-button size="l" full type="button" icon="pin" [disabled]="busy()" (click)="submit()">
+      <button mu-button size="l" full type="button" icon="verified_user"[disabled]="busy()" (click)="submit()">
         {{ canSelfSign() ? 'Firma e invia' : 'Invia per approvazione' }}
       </button>
       <a mu-button="text" size="m" full routerLink="/plans/new" [queryParams]="{ id: plan()?.id }">Torna alla bozza</a>
     }
     @case ('sign') {
-      <button mu-button size="l" full type="button" icon="pin" [disabled]="busy()" (click)="approve()">
+      <button mu-button size="l" full type="button" icon="verified_user"[disabled]="busy()" (click)="approve()">
         Approva e firma
       </button>
       <button mu-button="text" size="m" full type="button" [disabled]="busy()" (click)="reject()">Rifiuta</button>

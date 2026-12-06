@@ -20,6 +20,9 @@ export interface PlanSummaryDto {
   basedOnId: string | null;
   createdBy: string | null;
   createdAt: string;
+  /** Who sent the version for approval (`null` for drafts and versions submitted before this was tracked). */
+  submittedBy: string | null;
+  submittedAt: string | null;
 }
 
 /** `GET /accounts/{a}/plans`, newest first. */
