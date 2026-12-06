@@ -133,7 +133,8 @@ export class StatsApi {
     const kpis: [StatsKpi, StatsKpi, StatsKpi, StatsKpi] = [
       {
         icon: 'trending_up',
-        label: p === '1m' ? 'Rendimento mese' : 'Rendimento annuo',
+        // 6M shows half a year's TWR projected over 12 months: call it annualized, not yearly.
+        label: p === '1m' ? 'Rendimento mese' : p === '6m' ? 'Rendimento annualizzato' : 'Rendimento annuo',
         value: pctText(ret === null ? null : Math.round(ret * 10) / 10, true),
         sub: p === 'tutto' && start ? `CAGR da ${monthLong(start)} ${start.slice(0, 4)}` : 'TWR, al netto dei versamenti',
         valueTone: toneOf(ret),
