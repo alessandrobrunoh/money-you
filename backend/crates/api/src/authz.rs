@@ -239,7 +239,7 @@ impl AccountCtx {
     pub fn require_writable(&self) -> ApiResult<()> {
         match self.account.status.as_str() {
             "active" | "closing" => Ok(()),
-            _ => Err(ApiError::Conflict("account is read-only".into())),
+            _ => Err(ApiError::Conflict("Il conto è chiuso: si può solo consultare".into())),
         }
     }
 }

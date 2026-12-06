@@ -15,13 +15,16 @@ pub type ApiResult<T> = Result<T, ApiError>;
 pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
-    #[error("validation failed")]
+    #[error("Controlla i dati inseriti")]
     Validation(Value),
-    #[error("authentication required")]
+    #[error("Accesso richiesto")]
     Unauthorized,
+    /// The message is a machine-readable key (a permission such as `plan.approve`, `strong_auth_required`,
+    /// `invalid_credentials`) that clients match on.
     #[error("{0}")]
     Forbidden(String),
-    #[error("{0} not found")]
+    /// The payload is the resource key (`"goal"`, `"monthly run"`…); the response message is Italian.
+    #[error("{}", not_found_message(.0))]
     NotFound(&'static str),
     #[error("{0}")]
     Conflict(String),
@@ -62,6 +65,49 @@ impl ApiError {
     }
 }
 
+const INTERNAL_MESSAGE: &str = "Qualcosa è andato storto. Riprova tra poco.";
+
+/// Italian "not found" message for a resource key used with [`ApiError::NotFound`].
+fn not_found_message(resource: &str) -> String {
+    let what = match resource {
+        "account" => "Conto non trovato",
+        "alert" => "Avviso non trovato",
+        "approval" => "Richiesta di approvazione non trovata",
+        "automation" => "Automazione non trovata",
+        "budget category" | "category" => "Categoria non trovata",
+        "child policy" => "Regole del conto figlio non trovate",
+        "connection" => "Collegamento non trovato",
+        "expense" => "Spesa non trovata",
+        "goal" => "Obiettivo non trovato",
+        "grant" => "Accesso non trovato",
+        "holding" => "Posizione non trovata",
+        "household" => "Famiglia non trovata",
+        "import" => "Importazione non trovata",
+        "instrument" => "Strumento non trovato",
+        "invitation" => "Invito non trovato",
+        "loan" => "Finanziamento non trovato",
+        "memory entry" => "Ricordo non trovato",
+        "monthly run" => "Piano del mese non trovato",
+        "monthly run item" => "Voce del piano non trovata",
+        "notification" => "Notifica non trovata",
+        "person" => "Persona non trovata",
+        "plan" => "Piano non trovato",
+        "prediction" => "Previsione non trovata",
+        "recurring cost" => "Costo ricorrente non trovato",
+        "recurring investment" => "Investimento ricorrente non trovato",
+        "report" => "Report non trovato",
+        "run" => "Esecuzione non trovata",
+        "session" => "Sessione non trovata",
+        "suggestion" => "Proposta non trovata",
+        "thread" => "Conversazione non trovata",
+        "transaction" => "Movimento non trovato",
+        "user" => "Utente non trovato",
+        "wake" => "Sveglia non trovata",
+        _ => "Elemento non trovato",
+    };
+    what.to_owned()
+}
+
 impl From<validator::ValidationErrors> for ApiError {
     fn from(errors: validator::ValidationErrors) -> Self {
         Self::Validation(serde_json::to_value(errors).unwrap_or(Value::Null))
@@ -74,11 +120,11 @@ impl IntoResponse for ApiError {
         let (message, details) = match &self {
             Self::Database(e) => {
                 tracing::error!(error = %e, "database error");
-                ("internal server error".to_owned(), None)
+                (INTERNAL_MESSAGE.to_owned(), None)
             }
             Self::Internal(e) => {
                 tracing::error!(error = ?e, "internal error");
-                ("internal server error".to_owned(), None)
+                (INTERNAL_MESSAGE.to_owned(), None)
             }
             Self::Validation(v) => (self.to_string(), Some(v.clone())),
             other => (other.to_string(), None),
