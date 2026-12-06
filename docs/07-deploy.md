@@ -6,7 +6,7 @@ per l'uso locale e una pipeline GitHub Actions. Architettura dell'API: [06-archi
 ## Topologia
 
 ```
-browser ──► web (nginx :80)  ──/api/──►  api (money-you-api :8080)  ──►  postgres (17)
+browser ──► web (nginx :8080)  ──/api/──►  api (money-you-api :8080)  ──►  postgres (17)
               │                              │
               └─ file statici Angular        └─ migrazioni all'avvio, job in background, email, quotazioni, AI
 ```
@@ -14,7 +14,7 @@ browser ──► web (nginx :80)  ──/api/──►  api (money-you-api :808
 | Immagine | Dockerfile | Contenuto |
 |---|---|---|
 | API | [`backend/Dockerfile`](../backend/Dockerfile) | Build `rust:1.98-bookworm`, runtime `debian:bookworm-slim` con `money-you-api` e la CLI `migration`, utente non root (uid 10001), porta 8080, healthcheck su `/api/v1/health` |
-| Web | [`Dockerfile.web`](../Dockerfile.web) | Build `node:24-alpine` (`npm ci`, `ng build`), runtime `nginx:1.30-alpine` con `dist/money-you/browser` e la configurazione in [`nginx/`](../nginx) |
+| Web | [`Dockerfile.web`](../Dockerfile.web) | Build `node:24-alpine` (`npm ci`, `ng build`), runtime `nginxinc/nginx-unprivileged:1.30-alpine` (utente non root uid 101, porta 8080) con `dist/money-you/browser` e la configurazione in [`nginx/`](../nginx) |
 
 Il browser parla solo con nginx: `/api/` viene inoltrato all'API, quindi l'app e l'API hanno la stessa origine e
 il CORS non serve. L'healthcheck dell'API (`/api/v1/health`) fa anche un `SELECT 1` sul database.
