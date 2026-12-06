@@ -1,0 +1,12 @@
+DROP TABLE IF EXISTS user_preferences;
+DROP TABLE IF EXISTS audit_events;
+DROP TABLE IF EXISTS approval_decisions;
+DROP TABLE IF EXISTS approval_requests;
+DROP TABLE IF EXISTS invitations;
+DROP TABLE IF EXISTS child_account_policies;
+DROP TABLE IF EXISTS guardianships;
+DROP TABLE IF EXISTS ownership_shares;
+DROP TABLE IF EXISTS account_grants;
+DROP TABLE IF EXISTS accounts;
+DROP TABLE IF EXISTS persons;
+DROP TABLE IF EXISTS households;

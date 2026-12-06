@@ -1,0 +1,15 @@
+[package]
+name = "entity"
+description = "Money You SeaORM entities, generated from the migrated schema"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+sea-orm = { workspace = true }
+serde = { workspace = true }

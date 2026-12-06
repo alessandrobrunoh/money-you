@@ -1,0 +1,41 @@
+use anyhow::Context;
+use api::{app, config::Config, seed, state::AppState};
+use migration::{Migrator, MigratorTrait};
+use sea_orm::{ConnectOptions, Database};
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+    tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,api=debug,sea_orm=warn,sqlx=warn".into()))
+        .with(tracing_subscriber::fmt::layer())
+        .init();
+
+    let config = Config::from_env()?;
+
+    let mut options = ConnectOptions::new(&config.database_url);
+    options.max_connections(20).sqlx_logging(false);
+    let db = Database::connect(options).await.context("connecting to PostgreSQL")?;
+
+    if config.run_migrations {
+        Migrator::up(&db, None).await.context("running migrations")?;
+    }
+    if config.seed_demo {
+        seed::seed_demo_if_empty(&db).await.context("seeding demo data")?;
+    }
+
+    let addr = config.addr;
+    let state = AppState::new(db, config);
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    tracing::info!("Money You API listening on http://{addr}");
+    axum::serve(listener, app::router(state))
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("shutting down");
+}

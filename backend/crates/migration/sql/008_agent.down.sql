@@ -1,0 +1,16 @@
+DROP TABLE IF EXISTS ai_usage;
+DROP TABLE IF EXISTS notifications;
+DROP TABLE IF EXISTS chat_messages;
+DROP TABLE IF EXISTS chat_threads;
+DROP TABLE IF EXISTS suggestions;
+DROP TABLE IF EXISTS memory_entries;
+DROP TABLE IF EXISTS predictions;
+DROP TABLE IF EXISTS reports;
+DROP TABLE IF EXISTS article_impacts;
+DROP TABLE IF EXISTS articles;
+DROP TABLE IF EXISTS agent_run_sources;
+DROP TABLE IF EXISTS agent_run_steps;
+DROP TABLE IF EXISTS agent_runs;
+DROP TABLE IF EXISTS wakes;
+DROP TABLE IF EXISTS automations;
+DROP TABLE IF EXISTS agent_settings;

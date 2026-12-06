@@ -1,0 +1,55 @@
+[workspace]
+resolver = "3"
+members = ["crates/api", "crates/entity", "crates/migration"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+entity = { path = "crates/entity" }
+migration = { path = "crates/migration" }
+
+anyhow = "1"
+argon2 = "0.6"
+axum = { version = "0.8", features = ["macros"] }
+axum-extra = { version = "0.12", features = ["typed-header"] }
+chrono = { version = "0.4", features = ["serde"] }
+dotenvy = "0.15"
+base64 = "0.22"
+getrandom = "0.3"
+hex = "0.4"
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+# Amounts travel as JSON numbers; storage and arithmetic stay exact (NUMERIC + Decimal).
+rust_decimal = { version = "1", features = ["serde-float", "macros"] }
+sha2 = "0.11"
+sea-orm = { version = "2.0", default-features = false, features = [
+  "sqlx-postgres",
+  "runtime-tokio-rustls",
+  "macros",
+  "with-chrono",
+  "with-json",
+  "with-rust_decimal",
+  "with-uuid",
+] }
+sea-orm-migration = { version = "2.0", default-features = false, features = [
+  "sqlx-postgres",
+  "runtime-tokio-rustls",
+  "cli",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tower = "0.5"
+tower-http = { version = "0.7", features = ["cors", "trace", "request-id", "timeout"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+validator = { version = "0.21", features = ["derive"] }
+
+[profile.dev.package."*"]
+opt-level = 1

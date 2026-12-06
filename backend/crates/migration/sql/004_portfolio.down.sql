@@ -1,0 +1,9 @@
+DROP TABLE IF EXISTS import_rows;
+DROP TABLE IF EXISTS import_batches;
+DROP TABLE IF EXISTS price_alerts;
+DROP TABLE IF EXISTS portfolio_snapshots;
+DROP TABLE IF EXISTS recurring_investments;
+DROP TABLE IF EXISTS transactions;
+DROP TABLE IF EXISTS holdings;
+DROP TABLE IF EXISTS connections;
+DROP TABLE IF EXISTS asset_categories;

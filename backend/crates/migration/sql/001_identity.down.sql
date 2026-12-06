@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS security_events;
+DROP TABLE IF EXISTS recovery_codes;
+DROP TABLE IF EXISTS totp_factors;
+DROP TABLE IF EXISTS sessions;
+DROP TABLE IF EXISTS users;

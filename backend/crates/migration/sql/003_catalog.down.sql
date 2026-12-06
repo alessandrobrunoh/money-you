@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS quotes;
+DROP TABLE IF EXISTS price_bars;
+DROP TABLE IF EXISTS instruments;
+DROP TABLE IF EXISTS platforms;
