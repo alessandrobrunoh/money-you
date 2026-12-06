@@ -1,48 +1,53 @@
-<mu-top-app-bar
-  variant="large"
-  titleSize="m"
-  title="Ribilancia il patrimonio"
-  subtitle="Versamento di dicembre · invece del piano standard"
-/>
+<mu-top-app-bar variant="large" titleSize="m" title="Ribilancia il patrimonio" [subtitle]="subtitle" />
 
 <mu-page>
+  @if (noPlan()) {
+    <mu-callout tone="secondary" icon="info">Nessun piano attivo: i target da raggiungere vengono dal piano.</mu-callout>
+  } @else if (loadError(); as err) {
+    <mu-callout tone="error" icon="error">{{ err }}</mu-callout>
+  }
+
   <mu-card tone="primary" [radius]="36" [padding]="22" class="hero">
-    <mu-amount [value]="amount" size="xl" />
+    <mu-amount [value]="amount()" size="xl" />
 
     <mu-button-group label="Come ribilanciare" tone="glass" [options]="modeOptions" [(value)]="mode" />
 
     <div class="scores">
       <div class="score">
         <mu-progress-ring
-          [value]="scoreNow"
+          [value]="scoreNow()"
           [size]="80"
           color="var(--mu-outline)"
           trackColor="var(--mu-surface-container-lowest)"
           ariaLabel="Aderenza ora"
         >
-          <span class="score-now">{{ scoreNow }}</span>
+          <span class="score-now">{{ scoreNow() }}</span>
         </mu-progress-ring>
         <span class="mu-label-m">Ora</span>
       </div>
       <mu-list-icon icon="arrow_forward" tone="primary" filled [size]="40" aria-hidden="true" />
       <div class="score">
         <mu-progress-ring
-          [value]="scenario().after"
+          [value]="scoreAfter()"
           [size]="96"
           color="var(--mu-success)"
           trackColor="var(--mu-surface-container-lowest)"
           ariaLabel="Aderenza dopo il ribilanciamento"
         >
-          <span class="score-after">{{ scenario().after }}</span>
+          <span class="score-after">{{ scoreAfter() }}</span>
         </mu-progress-ring>
         <span class="mu-label-m">Dopo</span>
       </div>
     </div>
   </mu-card>
 
-  <mu-callout tone="primary" icon="stars">{{ scenario().note }}</mu-callout>
+  @if (note()) {
+    <mu-callout tone="primary" icon="stars">{{ note() }}</mu-callout>
+  }
 
-  <mu-section-header title="Cosa fare, piattaforma per piattaforma" />
+  @if (platforms().length) {
+    <mu-section-header title="Cosa fare, categoria per categoria" />
+  }
 
   @for (p of platforms(); track p.id) {
     <mu-card [radius]="28" [gap]="10">
@@ -63,8 +68,9 @@
             <mu-checkbox
               trailing
               [label]="a.label"
+              [disabled]="busy() || !canEdit()"
               [checked]="executed().has(a.id)"
-              (checkedChange)="setExecuted(a.id, $event)"
+              (checkedChange)="setExecuted(a, $event)"
             />
           </mu-list-item>
         }
@@ -74,7 +80,17 @@
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full [icon]="allExecuted() ? 'event_available' : 'done_all'" (click)="markAll()">
-    {{ allExecuted() ? 'Fatto · torna al piano del mese' : 'Segna tutto come eseguito' }}
+  @if (error(); as err) {
+    <mu-callout tone="error" variant="plain" icon="error">{{ err }}</mu-callout>
+  }
+  <button
+    mu-button
+    size="l"
+    full
+    [icon]="allExecuted() || !canEdit() ? 'event_available' : 'done_all'"
+    [disabled]="busy() || (canEdit() && !platforms().length)"
+    (click)="markAll()"
+  >
+    {{ allExecuted() || !canEdit() ? 'Fatto · torna al piano del mese' : 'Segna tutto come eseguito' }}
   </button>
 </mu-bottom-actions>

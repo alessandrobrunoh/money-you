@@ -13,33 +13,32 @@
 
   <a mu-button="tonal" size="m" full icon="stars" routerLink="/agent/chat">Chiedi all'agente di rivedere i target</a>
 
-  @for (g of groups; track g.category) {
-    <mu-card [radius]="28" [gap]="6" [class.secondary-slider]="g.category === 'trading'">
+  @for (g of groups(); track g.id) {
+    @let value = values()[g.id] ?? 0;
+    <mu-card [radius]="28" [gap]="6" [class.secondary-slider]="g.key === 'trading'">
       <div class="group-head">
         <mu-shape [shape]="g.shape" [size]="28" [color]="g.color" aria-hidden="true" />
         <h2 class="mu-title-m">{{ g.label }}</h2>
-        <span class="group-pct">{{ pctLabel(groupPct()[g.category]) }}</span>
+        <span class="group-pct">{{ pctLabel(value) }}</span>
       </div>
 
-      @for (item of g.items; track item.id) {
-        @let value = values()[item.id];
-        <div class="target">
-          <div class="target-row">
-            <span [id]="'t-' + item.id">{{ item.label }}</span>
-            <span class="target-value">{{ item.format(value) }}</span>
-          </div>
-          <mu-slider
-            compact
-            [labelledby]="'t-' + item.id"
-            [min]="0"
-            [max]="item.max"
-            [step]="item.step"
-            [format]="item.format"
-            [value]="value"
-            (valueChange)="setValue(item.id, $event)"
-          />
+      <div class="target">
+        <div class="target-row">
+          <span [id]="'t-' + g.id">{{ g.sliderLabel }}</span>
+          <span class="target-value">{{ pctLabel(value) }}</span>
         </div>
-      }
+        <mu-slider
+          compact
+          [labelledby]="'t-' + g.id"
+          [min]="0"
+          [max]="100"
+          [step]="0.5"
+          [format]="pctLabel"
+          [disabled]="!canEdit()"
+          [value]="value"
+          (valueChange)="setValue(g.id, $event)"
+        />
+      </div>
     </mu-card>
   }
 
@@ -55,20 +54,28 @@
       compact
       labelledby="t-tolerance"
       [min]="0"
-      [max]="toleranceConfig.max"
-      [step]="toleranceConfig.step"
+      [max]="toleranceMax()"
+      [step]="toleranceStep"
       [format]="toleranceLabel"
+      [disabled]="!canEdit()"
       [(value)]="tolerance"
     />
   </mu-card>
 </mu-page>
 
-<mu-bottom-actions>
-  <button mu-button size="l" full [disabled]="!balanced()" (click)="save()">
-    @if (balanced()) {
-      Salva target
-    } @else {
-      Totale {{ pctLabel(total()) }} · porta a 100%
+@if (canEdit()) {
+  <mu-bottom-actions>
+    @if (error(); as err) {
+      <mu-callout tone="error" variant="plain" icon="error">{{ err }}</mu-callout>
     }
-  </button>
-</mu-bottom-actions>
+    <button mu-button size="l" full [disabled]="!balanced() || busy()" (click)="save()">
+      @if (balanced()) {
+        Salva target
+      } @else {
+        Totale {{ pctLabel(total()) }} · porta a 100%
+      }
+    </button>
+  </mu-bottom-actions>
+}
+
+<mu-strong-auth-sheet />

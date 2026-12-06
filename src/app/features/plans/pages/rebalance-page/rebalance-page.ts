@@ -1,7 +1,10 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
+import { SessionService } from '../../../../core/auth/session';
+import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { ProgressRing } from '../../../../shared/charts';
-import { EuroPipe } from '../../../../shared/format';
+import { EuroPipe, formatEuro } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
@@ -16,14 +19,61 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import type { MuTone } from '../../../../shared/ui/tone/tone';
+import { categoryShape, currentMonth, monthName, pctLabel } from '../../data/plan-view';
 import {
-  REBALANCE_AMOUNT,
-  REBALANCE_SCENARIOS,
-  REBALANCE_SCORE_NOW,
-  RebalanceMode,
-} from '../../data/rebalance.mock';
+  PlansApi,
+  currentRunResource,
+  isNoActivePlan,
+  plansResource,
+  rebalancePreviewResource,
+} from '../../data/plans-api';
+import { RebalanceMoveDto, RebalancePreviewDto, RunDto, RunItemDto } from '../../data/plans.dto';
 
-/** 4.6 Ribilancia — December deposit split per platform; buy-only vs buy+sell scenarios. */
+type RebalanceMode = 'buy' | 'sell';
+
+const TONES: MuTone[] = ['primary', 'inverse', 'tertiary', 'secondary'];
+
+interface RebalanceAction {
+  id: string;
+  label: string;
+  /** Euro; negative = sale. */
+  amount: number;
+  move: RebalanceMoveDto;
+}
+
+/** The run item `apply` created for a move: same category, same side, same amount. */
+function runItemFor(run: RunDto | null, move: RebalanceMoveDto): RunItemDto | undefined {
+  return run?.items.find(
+    (i) =>
+      i.source === 'rebalance' &&
+      i.state !== 'skipped' &&
+      i.categoryId === move.categoryId &&
+      (move.side === 'buy' ? i.amount > 0 : i.amount < 0) &&
+      Math.abs(Math.abs(i.amount) - move.amount) < 0.01,
+  );
+}
+
+/** Callout text: what stays off target with buys only, what selling costs with buy + sell. */
+function scenarioNote(p: RebalancePreviewDto): string {
+  if (p.mode === 'full') {
+    const sells = p.moves.filter((m) => m.side === 'sell').map((m) => m.label);
+    if (!sells.length) return 'Con questo versamento torni al target senza vendere nulla.';
+    return `Vendendo ${formatEuro(p.sold)} di ${sells.join(', ')} torni subito al target, ma sulle plusvalenze paghi le tasse.`;
+  }
+  const over = p.categories
+    .map((c) => ({ c, gap: c.afterPct - c.targetPct }))
+    .filter((x) => x.gap > 0.5)
+    .sort((a, b) => b.gap - a.gap)[0];
+  if (!over) return 'Con questo versamento torni al target: niente vendite, niente tasse.';
+  return `${over.c.label} resta al ${pctLabel(over.c.afterPct)} finché i nuovi versamenti non la diluiscono: niente vendite, niente tasse.`;
+}
+
+/**
+ * 4.6 Ribilancia — this month's deposit split by category from the server preview (buy-only vs buy + sell).
+ * Moves are recorded as `rebalance` items of this month's run ("invece del piano standard": the plan items still to
+ * do are skipped); checking a move marks that item done. The app never trades (D2).
+ */
 @Component({
   selector: 'mu-rebalance-page',
   imports: [
@@ -50,9 +100,18 @@ import {
 })
 export class RebalancePage {
   private readonly router = inject(Router);
+  private readonly session = inject(SessionService);
+  private readonly portfolio = inject(PortfolioStore);
+  private readonly api = inject(PlansApi);
 
-  protected readonly amount = REBALANCE_AMOUNT;
-  protected readonly scoreNow = REBALANCE_SCORE_NOW;
+  private readonly plansRes = plansResource();
+  private readonly runRes = currentRunResource();
+
+  /** This month's deposit: the active plan's monthly amount. */
+  protected readonly amount = linkedSignal(() => {
+    const plans = this.plansRes.hasValue() ? this.plansRes.value() : [];
+    return plans.find((p) => p.status === 'active')?.monthlyAmount ?? 0;
+  });
 
   protected readonly modeOptions: ButtonGroupOption<RebalanceMode>[] = [
     { value: 'buy', label: 'Solo acquisti' },
@@ -60,35 +119,114 @@ export class RebalancePage {
   ];
   protected readonly mode = signal<RebalanceMode>('buy');
 
-  protected readonly scenario = computed(() => REBALANCE_SCENARIOS[this.mode()]);
-
-  protected readonly platforms = computed(() =>
-    this.scenario().platforms.map((p) => ({ ...p, total: p.actions.reduce((sum, a) => sum + a.amount, 0) })),
+  private readonly previewRes = rebalancePreviewResource(() =>
+    this.plansRes.hasValue() ? { amount: this.amount(), mode: this.mode() === 'buy' ? 'contributions' : 'full' } : null,
   );
+  private readonly preview = computed(() => (this.previewRes.hasValue() ? this.previewRes.value() : null));
+  private readonly run = computed(() => (this.runRes.hasValue() ? this.runRes.value() : null));
 
-  /** Ids of actions marked as executed (shared across scenarios: same id = same order). */
-  protected readonly executed = signal<ReadonlySet<string>>(new Set(['tr-ftse']));
-
-  protected readonly allExecuted = computed(() => {
-    const done = this.executed();
-    return this.scenario().platforms.every((p) => p.actions.every((a) => done.has(a.id)));
+  protected readonly subtitle = `Versamento di ${monthName(currentMonth())} · invece del piano standard`;
+  protected readonly canEdit = computed(() => this.session.can('plan.edit'));
+  protected readonly noPlan = computed(() => isNoActivePlan(this.previewRes.error()) || isNoActivePlan(this.runRes.error()));
+  protected readonly loadError = computed(() => {
+    const err = this.previewRes.error();
+    return err && !this.noPlan() ? errorMessage(err) : null;
   });
 
-  protected setExecuted(id: string, checked: boolean): void {
-    this.executed.update((set) => {
-      const next = new Set(set);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
+  protected readonly scoreNow = computed(() => Math.round(this.preview()?.adherenceBefore ?? this.portfolio.adherence()));
+  protected readonly scoreAfter = computed(() => Math.round(this.preview()?.adherenceAfter ?? 0));
+  protected readonly note = computed(() => {
+    const p = this.preview();
+    return p ? scenarioNote(p) : '';
+  });
+
+  /** One card per category with its move. */
+  protected readonly platforms = computed(() => {
+    const p = this.preview();
+    if (!p) return [];
+    const keys = new Map(p.categories.map((c, i) => [c.categoryId, { key: c.key, index: i }]));
+    return p.moves.map((m, i) => {
+      const cat = keys.get(m.categoryId);
+      const amount = m.side === 'buy' ? m.amount : -m.amount;
+      const action: RebalanceAction = {
+        id: `${m.categoryId}:${m.side}`,
+        label: `${m.side === 'buy' ? 'Compra' : 'Vendi'} ${m.label}`,
+        amount,
+        move: m,
+      };
+      return {
+        id: action.id,
+        name: m.label,
+        initials: m.label.charAt(0).toUpperCase(),
+        shape: categoryShape(cat?.key ?? '', cat?.index ?? i),
+        tone: TONES[i % TONES.length],
+        total: amount,
+        actions: [action],
+      };
+    });
+  });
+
+  private readonly actions = computed(() => this.platforms().flatMap((p) => p.actions));
+
+  /** Ids of the moves whose run item is done. */
+  protected readonly executed = computed<ReadonlySet<string>>(() => {
+    const run = this.run();
+    return new Set(this.actions().filter((a) => runItemFor(run, a.move)?.state === 'done').map((a) => a.id));
+  });
+
+  protected readonly allExecuted = computed(
+    () => this.actions().length > 0 && this.actions().every((a) => this.executed().has(a.id)),
+  );
+
+  protected readonly busy = signal(false);
+  protected readonly error = signal<string | null>(null);
+
+  protected async setExecuted(action: RebalanceAction, checked: boolean): Promise<void> {
+    await this.mutate(async (account) => {
+      const run = await this.ensureApplied(account);
+      const item = runItemFor(run, action.move);
+      if (!item) return run;
+      return this.api.setRunItemState(account, run.id, item.id, checked ? 'done' : 'todo');
     });
   }
 
-  protected markAll(): void {
-    if (this.allExecuted()) {
+  protected async markAll(): Promise<void> {
+    if (this.allExecuted() || !this.canEdit()) {
       void this.router.navigateByUrl('/plans/monthly');
       return;
     }
-    const ids = this.scenario().platforms.flatMap((p) => p.actions.map((a) => a.id));
-    this.executed.update((set) => new Set([...set, ...ids]));
+    await this.mutate(async (account) => {
+      let run = await this.ensureApplied(account);
+      for (const a of this.actions()) {
+        const item = runItemFor(run, a.move);
+        if (item && item.state !== 'done') run = await this.api.setRunItemState(account, run.id, item.id, 'done');
+      }
+      return run;
+    });
+  }
+
+  /** Records the current moves on this month's run unless they are already there. */
+  private async ensureApplied(account: string): Promise<RunDto> {
+    const run = this.run();
+    const p = this.preview();
+    if (run && this.actions().every((a) => runItemFor(run, a.move))) return run;
+    if (!p) throw new Error('preview not loaded');
+    const applied = await this.api.applyRebalance(account, { amount: p.amount, mode: p.mode, replacePlanItems: true });
+    return applied.run;
+  }
+
+  private async mutate(work: (account: string) => Promise<RunDto>): Promise<void> {
+    const account = this.session.activeAccountId();
+    if (!account || this.busy() || !this.canEdit()) return;
+    this.busy.set(true);
+    this.error.set(null);
+    try {
+      this.runRes.set(await work(account));
+    } catch (err) {
+      this.error.set(errorMessage(err));
+      this.runRes.reload();
+    } finally {
+      this.busy.set(false);
+    }
   }
 }

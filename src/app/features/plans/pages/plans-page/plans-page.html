@@ -1,77 +1,138 @@
 <mu-top-app-bar variant="large" title="I miei piani" subtitle="Uno attivo alla volta" />
 
 <mu-page fab>
+  @if (loadError(); as err) {
+    <mu-callout tone="error" icon="error">{{ err }}</mu-callout>
+  } @else if (empty()) {
+    <mu-callout tone="secondary" icon="info">Nessun piano attivo. Crea il primo con «Nuovo piano».</mu-callout>
+  }
+
   <!-- Active plan -->
-  <mu-card tone="primary" [radius]="36" [padding]="22" class="active">
-    <div class="head">
-      <mu-badge tone="primary" filled icon="check_circle" class="active-badge">ATTIVO</mu-badge>
-      <span class="spacer"></span>
-      <button
-        mu-icon-button
-        icon="more_vert"
-        [size]="40"
-        label="Azioni del piano"
-        class="on-hero"
-        (click)="menu.toggle()"
-      ></button>
-      <mu-menu #menu [items]="planActions" align="end" label="Azioni del piano" (itemSelect)="go($event.value)" />
-    </div>
+  @if (plan(); as plan) {
+    <mu-card tone="primary" [radius]="36" [padding]="22" class="active">
+      <div class="head">
+        <mu-badge tone="primary" filled icon="check_circle" class="active-badge">ATTIVO</mu-badge>
+        <span class="spacer"></span>
+        <button
+          mu-icon-button
+          icon="more_vert"
+          [size]="40"
+          label="Azioni del piano"
+          class="on-hero"
+          (click)="menu.toggle()"
+        ></button>
+        <mu-menu #menu [items]="planActions()" align="end" label="Azioni del piano" (itemSelect)="go($event.value)" />
+      </div>
 
-    <h2 class="plan-name">{{ plan.name }}</h2>
-    <p class="plan-meta">{{ plan.meta }}</p>
+      <h2 class="plan-name">{{ plan.name }}</h2>
+      <p class="plan-meta">{{ plan.meta }} · {{ plan.monthly | euro }}/mese</p>
 
-    <div class="allocation">
-      <mu-donut-chart [size]="110" [thickness]="16.5" [gap]="3" [segments]="segments">
-        <span class="donut-value">{{ plan.items }}</span>
-        <span class="donut-label">voci</span>
-      </mu-donut-chart>
-      <mu-plan-legend class="legend" [items]="legend" />
-    </div>
+      <div class="allocation">
+        <mu-donut-chart [size]="110" [thickness]="16.5" [gap]="3" [segments]="plan.segments">
+          <span class="donut-value">{{ plan.items }}</span>
+          <span class="donut-label">voci</span>
+        </mu-donut-chart>
+        <mu-plan-legend class="legend" [items]="plan.legend" />
+      </div>
 
-    <div class="actions">
-      <a mu-button routerLink="/plans/targets">Vedi tutto</a>
-      <a mu-button="outlined" icon="content_copy" routerLink="/plans/new">Duplica come bozza</a>
-    </div>
-  </mu-card>
+      <div class="actions">
+        <a mu-button routerLink="/plans/targets">Vedi tutto</a>
+        @if (canEdit()) {
+          <button mu-button="outlined" type="button" icon="content_copy" [disabled]="busy()" (click)="duplicate()">
+            Duplica come bozza
+          </button>
+        }
+      </div>
+      @if (actionError(); as err) {
+        <mu-callout tone="error" variant="plain" icon="error">{{ err }}</mu-callout>
+      }
+    </mu-card>
+  }
 
   <!-- Draft awaiting approval -->
-  <mu-section-header title="In attesa di approvazione" />
+  @if (draft(); as draft) {
+    <mu-section-header [title]="draft.pending ? 'In attesa di approvazione' : 'Bozza'" />
 
-  <mu-card tone="tertiary" [radius]="32" [padding]="20" [gap]="12">
-    <mu-media [title]="draft.name" [subtitle]="draft.meta" titleSize="l" [gap]="0">
-      <mu-badge trailing tone="glass">BOZZA</mu-badge>
-    </mu-media>
+    <mu-card tone="tertiary" [radius]="32" [padding]="20" [gap]="12">
+      <mu-media [title]="draft.name" [subtitle]="draft.meta" titleSize="l" [gap]="0">
+        <mu-badge trailing tone="glass">BOZZA</mu-badge>
+      </mu-media>
 
-    <mu-scroll-row [gap]="6" [bleed]="20" class="diffs">
-      @for (d of draft.diffs; track d.label) {
-        <mu-badge [tone]="d.tone" class="diff">{{ d.label }}</mu-badge>
+      @if (draft.diffs.length) {
+        <mu-scroll-row [gap]="6" [bleed]="20" class="diffs">
+          @for (d of draft.diffs; track d.label) {
+            <mu-badge [tone]="d.tone" class="diff">{{ d.label }}</mu-badge>
+          }
+        </mu-scroll-row>
       }
-    </mu-scroll-row>
 
-    <p class="cosign">
-      <mu-icon name="group" [size]="18" />
-      <span>{{ draft.cosign }}</span>
-    </p>
+      @if (draft.cosign) {
+        <p class="cosign">
+          <mu-icon name="group" [size]="18" />
+          <span>{{ draft.cosign }}</span>
+        </p>
+      }
 
-    <a mu-button size="m" full icon="rate_review" routerLink="/plans/approve">Rivedi e approva</a>
-  </mu-card>
+      @if (draft.pending) {
+        <a mu-button size="m" full icon="rate_review" routerLink="/plans/approve" [queryParams]="{ id: draft.id }">
+          Rivedi e approva
+        </a>
+      } @else if (canEdit()) {
+        <a mu-button size="m" full icon="edit" routerLink="/plans/new" [queryParams]="{ id: draft.id }">
+          Continua la bozza
+        </a>
+      }
+    </mu-card>
+  }
+
+  @if (draftRows().length) {
+    <mu-section-header title="Bozze" />
+
+    <mu-list>
+      @for (d of draftRows(); track d.id) {
+        <a
+          mu-list-item
+          [headline]="d.title"
+          [supporting]="d.period"
+          [value]="d.monthly | euro"
+          valueSub="al mese"
+          routerLink="/plans/new"
+          [queryParams]="{ id: d.id }"
+        >
+          <mu-list-icon leading icon="edit_note" shape="square" />
+        </a>
+      }
+    </mu-list>
+  }
+
+  <!-- Scheduled -->
+  @if (scheduledRows().length) {
+    <mu-section-header title="Programmato" />
+
+    <mu-list>
+      @for (s of scheduledRows(); track s.id) {
+        <mu-list-item [headline]="s.title" [supporting]="s.period" [value]="s.monthly | euro" valueSub="al mese">
+          <mu-list-icon leading icon="event" shape="cookie" />
+        </mu-list-item>
+      }
+    </mu-list>
+  }
 
   <!-- History -->
-  <mu-section-header title="Storico" />
+  @if (history().length) {
+    <mu-section-header title="Storico" />
 
-  <mu-list>
-    @for (h of history; track h.id) {
-      <mu-list-item
-        [headline]="h.title"
-        [supporting]="h.period"
-        [value]="h.returnPct | pct: { signed: true }"
-        valueTone="success"
-        valueSub="all'anno"
-      >
-        <mu-list-icon leading icon="history" [shape]="h.shape" />
-      </mu-list-item>
-    }
-  </mu-list>
+    <mu-list>
+      @for (h of history(); track h.id) {
+        <!-- The annualised return per version has no endpoint yet: the monthly amount is shown instead. -->
+        <mu-list-item [headline]="h.title" [supporting]="h.period" [value]="h.monthly | euro" valueSub="al mese">
+          <mu-list-icon leading icon="history" [shape]="h.shape" />
+        </mu-list-item>
+      }
+    </mu-list>
+  }
 </mu-page>
 
-<a mu-fab icon="add" label="Nuovo piano" float="above-nav" routerLink="/plans/new"></a>
+@if (canEdit()) {
+  <a mu-fab icon="add" label="Nuovo piano" float="above-nav" routerLink="/plans/new"></a>
+}

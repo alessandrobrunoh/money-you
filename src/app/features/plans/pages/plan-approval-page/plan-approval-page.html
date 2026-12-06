@@ -1,69 +1,150 @@
 <mu-top-app-bar variant="large" titleSize="m" eyebrow="PASSO 3 DI 3" title="Approva il nuovo piano" />
 
 <mu-page>
-  <div class="compare">
-    <div class="version current">
-      <span class="mu-label-m">V3 ATTIVO</span>
-      <span class="mu-title-m version-name">Crescita 2026</span>
+  @if (loadError(); as err) {
+    <mu-callout tone="error" icon="error">{{ err }}</mu-callout>
+  } @else if (empty()) {
+    <mu-callout tone="secondary" icon="info">Nessun piano in attesa di approvazione.</mu-callout>
+  }
+
+  @if (plan()) {
+    <div class="compare">
+      <div class="version current">
+        <span class="mu-label-m">{{ compare().current.eyebrow }}</span>
+        <span class="mu-title-m version-name">{{ compare().current.name }}</span>
+      </div>
+      <mu-list-icon icon="arrow_forward" [size]="40" aria-hidden="true" />
+      <div class="version next">
+        <span class="mu-label-m version-eyebrow">{{ compare().next.eyebrow }}</span>
+        <span class="mu-title-m version-name">{{ compare().next.name }}</span>
+      </div>
     </div>
-    <mu-list-icon icon="arrow_forward" [size]="40" aria-hidden="true" />
-    <div class="version next">
-      <span class="mu-label-m version-eyebrow">V4 NUOVO</span>
-      <span class="mu-title-m version-name">Globale + Nasdaq</span>
-    </div>
-  </div>
 
-  <mu-section-header title="Cosa cambia" />
+    @if (changes().length) {
+      <mu-section-header title="Cosa cambia" />
 
-  <mu-list>
-    @for (c of changes; track c.label) {
-      <mu-list-item [headline]="c.label" headlineStyle="dense" [value]="c.pct | pct: { decimals: 0 }" valueSize="s">
-        <mu-badge trailing [tone]="c.delta > 0 ? 'success' : 'error'" class="delta">
-          {{ c.delta | num: { signed: true } }}
-        </mu-badge>
-      </mu-list-item>
-    }
-  </mu-list>
-
-  <mu-section-header title="Effetti stimati" />
-
-  <mu-stat-grid>
-    @for (e of effects; track e.label) {
-      <mu-stat-tile tone="success" [label]="e.label" [sub]="e.was">
-        <span value class="effect-value">{{ e.value }}</span>
-      </mu-stat-tile>
-    }
-  </mu-stat-grid>
-
-  <mu-list class="notes">
-    @for (n of notes; track n.icon) {
-      <mu-list-item [headline]="n.text" headlineStyle="dense">
-        <mu-list-icon leading [icon]="n.icon" [size]="32" />
-      </mu-list-item>
-    }
-  </mu-list>
-
-  <mu-section-header title="Approvazioni" [count]="approvedCount" />
-
-  <mu-list>
-    @for (a of approvers; track a.name) {
-      <mu-list-item
-        [headline]="a.name"
-        [supporting]="a.note"
-        [supportingTone]="a.approved ? 'success' : 'variant'"
-      >
-        <mu-avatar leading [initials]="a.initials" [label]="a.name" [shape]="a.shape" [tone]="a.tone" filled />
-        @if (a.approved) {
-          <mu-badge trailing tone="success" class="status" aria-label="Approvato">✓</mu-badge>
-        } @else {
-          <mu-badge trailing tone="warning" class="status">In attesa</mu-badge>
+      <mu-list>
+        @for (c of changes(); track c.label) {
+          <mu-list-item
+            [headline]="c.label"
+            headlineStyle="dense"
+            [value]="c.pct | pct: { decimals: c.pct % 1 ? 1 : 0 }"
+            valueSize="s"
+          >
+            <mu-badge trailing [tone]="c.delta > 0 ? 'success' : 'error'" class="delta">
+              {{ c.delta | num: { signed: true, decimals: c.delta % 1 ? 1 : 0 } }}
+            </mu-badge>
+          </mu-list-item>
         }
-      </mu-list-item>
+      </mu-list>
     }
-  </mu-list>
+
+    @if (targetChanges().length) {
+      <mu-section-header title="Target del patrimonio" />
+
+      <mu-list>
+        @for (t of targetChanges(); track t.label) {
+          <mu-list-item
+            [headline]="t.label"
+            headlineStyle="dense"
+            [value]="t.pct | pct: { decimals: t.pct % 1 ? 1 : 0 }"
+            valueSize="s"
+          >
+            <mu-badge trailing [tone]="t.delta > 0 ? 'success' : 'error'" class="delta">
+              {{ t.delta | num: { signed: true, decimals: t.delta % 1 ? 1 : 0 } }}
+            </mu-badge>
+          </mu-list-item>
+        }
+      </mu-list>
+    }
+
+    @if (effects().length) {
+      <mu-section-header title="Effetti stimati" />
+
+      <!-- Annual cost and risk score have no endpoint yet: monthly amount and item count are shown instead. -->
+      <mu-stat-grid>
+        @for (e of effects(); track e.label) {
+          <mu-stat-tile tone="success" [label]="e.label" [sub]="e.was">
+            <span value class="effect-value">{{ e.value }}</span>
+          </mu-stat-tile>
+        }
+      </mu-stat-grid>
+    }
+
+    <mu-list class="notes">
+      @for (n of notes(); track n.icon) {
+        <mu-list-item [headline]="n.text" headlineStyle="dense">
+          <mu-list-icon leading [icon]="n.icon" [size]="32" />
+        </mu-list-item>
+      }
+    </mu-list>
+
+    @if (approvers().length) {
+      <mu-section-header title="Approvazioni" [count]="approvedCount()" />
+
+      <mu-list>
+        @for (a of approvers(); track a.id) {
+          <mu-list-item
+            [headline]="a.name"
+            [supporting]="a.note"
+            [supportingTone]="a.approved ? 'success' : 'variant'"
+          >
+            <mu-avatar leading [initials]="a.initials" [label]="a.name" [shape]="a.shape" [tone]="a.tone" filled />
+            @if (a.approved) {
+              <mu-badge trailing tone="success" class="status" aria-label="Approvato">✓</mu-badge>
+            } @else if (a.rejected) {
+              <mu-badge trailing tone="error" class="status">Rifiutato</mu-badge>
+            } @else {
+              <mu-badge trailing tone="warning" class="status">In attesa</mu-badge>
+            }
+          </mu-list-item>
+        }
+      </mu-list>
+    }
+
+    @if (signed() && waitingFor().length) {
+      <mu-callout tone="success" icon="verified_user">
+        Firma registrata. In attesa di approvazione da {{ waitingFor().join(', ') }}.
+      </mu-callout>
+    } @else if (statusNote(); as note) {
+      <mu-callout tone="secondary" icon="info">{{ note }}</mu-callout>
+    }
+  }
 </mu-page>
 
 <mu-bottom-actions>
-  <a mu-button size="l" full icon="pin" routerLink="/unlock">Approva con PIN</a>
-  <a mu-button="text" size="m" full routerLink="/plans/new">Torna alla bozza</a>
+  @if (error(); as err) {
+    <mu-callout tone="error" variant="plain" icon="error">{{ err }}</mu-callout>
+  }
+  @switch (mode()) {
+    @case ('submit') {
+      <button mu-button size="l" full type="button" icon="pin" [disabled]="busy()" (click)="submit()">
+        {{ canSelfSign() ? 'Firma e invia' : 'Invia per approvazione' }}
+      </button>
+      <a mu-button="text" size="m" full routerLink="/plans/new" [queryParams]="{ id: plan()?.id }">Torna alla bozza</a>
+    }
+    @case ('sign') {
+      <button mu-button size="l" full type="button" icon="pin" [disabled]="busy()" (click)="approve()">
+        Approva e firma
+      </button>
+      <button mu-button="text" size="m" full type="button" [disabled]="busy()" (click)="reject()">Rifiuta</button>
+    }
+    @case ('waiting') {
+      <button mu-button size="l" full type="button" icon="hourglass_top" disabled>
+        {{ waitingFor().length ? 'In attesa di ' + waitingFor().join(', ') : 'In attesa delle firme' }}
+      </button>
+      @if (canWithdraw()) {
+        <button mu-button="text" size="m" full type="button" [disabled]="busy()" (click)="withdraw()">
+          Ritira la proposta
+        </button>
+      } @else {
+        <a mu-button="text" size="m" full routerLink="/plans">Torna ai piani</a>
+      }
+    }
+    @default {
+      <a mu-button size="l" full routerLink="/plans">Torna ai piani</a>
+    }
+  }
 </mu-bottom-actions>
+
+<mu-strong-auth-sheet />
