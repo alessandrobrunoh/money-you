@@ -10,48 +10,92 @@ conti di prova per simulare senza soldi veri.
 Problemi che risolve:
 
 - **Vista unica del patrimonio familiare** (8.2) senza rinunciare alla privacy: "Ognuno vede solo i conti a
-  cui è stato invitato. I conti personali restano privati se non li condividi."
-- **Contesto attivo**: tutta l'app (Home, piano, allocazione, agente) lavora su *un* conto alla volta; 8.1 è
-  il selettore di quel contesto.
-- **Collaborazione controllata**: inviti via email con ruolo e scadenza (8.5), permessi granulari per
-  persona e quote di proprietà con effetti fiscali (8.4).
-- **Risparmio per i figli** (8.6): proiezione a 18 anni, percorso di rischio automatico (glide path),
-  contributi di parenti tramite link regalo, regole dei tutori (due firme, visibilità a 14 anni,
-  passaggio a 18 anni).
+  cui è stato invitato. I conti personali restano privati se non li condividi." Il backend lo applica davvero:
+  nessun conto è visibile senza un grant attivo (default deny, D7).
+- **Contesto attivo**: tutta l'app (Home, piano, allocazione, budget, agente) lavora su *un* conto alla volta;
+  8.1 è il selettore di quel contesto, persistito in `/me/preferences`.
+- **Collaborazione controllata**: inviti con ruolo e scadenza (8.5), permessi per persona e quote di proprietà
+  (8.4); le modifiche che toccano un altro titolare diventano richieste di approvazione (HTTP 202).
+- **Risparmio per i figli** (8.6): proiezione a 18 anni, percorso di rischio (glide path), contributi dell'anno,
+  regole dei tutori.
 
 Nota terminologica importante: nell'app un **"conto" non è un conto bancario**, è un *contenitore logico di
-patrimonio* che aggrega posizioni su più piattaforme (il conto "Personale" ha `detail: 'Fineco · Binance ·
-Illimity'`). Questo ha conseguenze forti su permessi come "versare" e "prelevare" (vedi lacune).
+patrimonio* che aggrega posizioni su più piattaforme. L'app non muove denaro (D2): "versare" e "comprare"
+significano *registrare* (permesso `portfolio.write`).
 
 Sorgenti principali:
 
-- `src/app/core/data/household-store.ts` — persone, conti, conto attivo, totale famiglia, toggle "nascondi importi"
-- `src/app/core/models/finance.ts` — tipi `Person`, `Account`, `AccountKind`
-- `src/app/features/accounts/data/accounts.mock.ts` — dati e tipi di 8.1–8.6
+- `src/app/core/data/household-store.ts` — persone, conti, conto attivo, totale famiglia, "nascondi importi"
+- `src/app/core/auth/session.ts` — `/auth/me`, conto attivo, `can(permission, accountId?)`
+- `src/app/core/api/models.ts` — `Permission`, `Role`, `AccountDto`, `PersonDto`, `PreferencesDto`, `ROLE_LABEL`
+- `src/app/core/models/finance.ts` — tipi di presentazione `Person`, `Account`, `AccountKind`
+- `src/app/features/accounts/data/accounts-api.ts` — letture e scritture di 8.1–8.6 (`AccountsApi`)
+- `src/app/features/accounts/data/accounts.dto.ts` — DTO di membri, quote, inviti, approvazioni, policy figlio
+- `src/app/features/accounts/data/accounts.config.ts` — solo presentazione (forme, toni, etichette, ruoli
+  assegnabili, messaggi d'errore dei conflitti, `yearToDate`)
+- `src/app/features/accounts/data/child-projection.ts` — proiezione e glide path del conto figlio (calcolati nel client)
 - `src/app/features/accounts/pages/*` — le sei pagine
-- `src/app/features/home/pages/home-page/*`, `src/app/features/home/components/account-cards/account-cards.ts`,
-  `src/app/features/home/data/home.mock.ts` — uso in Home 2.1
-- Collegamenti esterni all'area: `src/app/features/onboarding/data/auth-session.ts` (profili 1.6/1.7),
-  `src/app/features/settings/pages/security-page/*` (1.8 "Nascondi importi"), `src/app/features/goals/data/*`
-  (obiettivo "Giappone 2027" condiviso).
+- `src/app/shared/ui/strong-auth-sheet/strong-auth-sheet.ts` — conferma password/TOTP per le azioni sensibili (D8)
+- Uso in Home: `src/app/features/home/pages/home-page/*`, `src/app/features/home/components/account-cards/account-cards.ts`,
+  `src/app/features/home/data/home.models.ts`
+- Collegamenti esterni all'area: `src/app/features/onboarding/pages/profile-picker-page/*` (1.6 "Aggiungi persona"),
+  `src/app/features/settings/pages/security-page/*` (1.8 "Nascondi importi").
 
 ## Stato condiviso: `HouseholdStore`
 
-| Campo | Tipo | Valore mock | Usato da |
-|---|---|---|---|
-| `me` | `Person` | Papà, "Proprietario" | Home (saluto), 1.6 (profilo predefinito) |
-| `people` | `Person[]` | Papà, Mamma ("Co-titolare"), Ethan ("Figlio · 6 anni"), Carol ("Figlia") | 8.2 ("Di chi è"), 1.6 |
-| `accounts` | `Account[]` | personale 12.480, cointestato 8.210, ethan 3.150, mamma 6.000, carol 1.240, prova 0 | 2.1, 8.1, 8.2, 8.4, 8.5, 8.6, 1.6 |
-| `activeAccountId` | `string` | `'personale'` | 2.1 (chip), 8.1 (radio) |
-| `activeAccount` | computed | primo match o `accounts[0]` | 2.1, 8.1 |
-| `familyTotal` | `signal(29840)` | **costante**, non calcolata | 2.1, 8.1, 8.2 |
-| `hideAmounts` | `signal(false)` | — | 2.1, 8.2, 1.8 |
+`HouseholdStore` (root) legge tre `httpResource` appena c'è una sessione e si ricarica quando cambia l'utente:
+`GET /household`, `GET /accounts`, `GET /me/preferences`.
 
-Azioni: `switchTo(id)` imposta il conto attivo; `toggleHideAmounts()` inverte la maschera degli importi.
+| Campo | Fonte | Usato da |
+|---|---|---|
+| `me` | `/auth/me` (persona) + ruolo sul conto attivo | Home (saluto), 8.1 (sfondo) |
+| `people` / `personRows` | `GET /household` → `persons` | 8.2 ("Di chi è"), 8.3 (figli), 8.6 |
+| `accounts` / `accountRows` | `GET /accounts`: solo i conti con grant attivo; `totalValue` è `null` senza `balance.view` | 2.1, 8.1, 8.2, 8.4, 8.5, 8.6 |
+| `activeAccountId` / `activeAccount` | `SessionService.activeAccountId` (da `/auth/me`, poi dalla scelta dell'utente) | 2.1 (chip), 8.1 (radio), tutte le aree |
+| `familyTotal` | **calcolato**: `Σ totalValue` dei conti della famiglia attiva, simulazioni escluse | 2.1, 8.1, 8.2 |
+| `hideAmounts` | `GET /me/preferences`, salvato con `PATCH /me/preferences` | 2.1, 8.2, 1.8 |
 
-Il campo `Account.owners: string[]` è l'unica relazione persona–conto del modello: non distingue proprietario,
-co-titolare, tutore, beneficiario o lettore. Per i conti figlio `owners` contiene il *figlio* (`['ethan']`),
-mentre il tutore compare solo come testo (`detail: 'Sei tutore'`).
+Azioni: `switchTo(id)` → `SessionService.switchAccount()` (cambio immediato in locale, poi
+`PATCH /me/preferences { activeAccountId }`: gli altri dispositivi si aprono sullo stesso conto; se la PATCH
+fallisce resta la scelta locale); `toggleHideAmounts()` (ottimistico, ripristinato se la PATCH fallisce);
+`reload()` dopo una creazione o chiusura (ricarica household, conti e `/auth/me`).
+
+Cambiare conto attivo cambia davvero i dati: `PortfolioStore`, `BudgetApi` e le altre risorse per conto sono chiavate su
+`activeAccountId` e si ricaricano da sole.
+
+## Dati dell'area: `AccountsApi`
+
+`AccountsApi` (root) offre fabbriche di `httpResource` (da chiamare nel costruttore/campi della pagina) e scritture
+promise-based. Le scritture che possono richiedere la firma degli altri titolari restituiscono un `Outcome<T>`:
+`{ applied: true, value }` oppure `{ applied: false, approval }`. `ApiClient` non espone lo status, quindi il 202 si
+riconosce dal corpo (le richieste di approvazione hanno `minApprovals` e `action`).
+
+| Metodo | Endpoint | Note |
+|---|---|---|
+| `membersResource` | `GET /accounts/{id}/members` | grant vivi con ruolo, permessi effettivi, override, quota, scadenza |
+| `sharesResource` | `GET /accounts/{id}/shares` | quote in punti base + eventuale modifica in attesa |
+| `invitationsResource` | `GET /accounts/{id}/invitations` | inviti pendenti non scaduti |
+| `childPolicyResource` | `GET /accounts/{id}/child-policy` | età, tutori, regole, obiettivo e PAC |
+| `accountGoalsResource` | `GET /accounts/{id}/goals` | obiettivo del conto figlio |
+| `portfolioResource` / `historyResource` | `GET /accounts/{id}/portfolio`, `/portfolio/history?range=1y` | 8.6 (quota azionaria, delta anno) |
+| `transactionsResource` | `GET /accounts/{id}/transactions?from=AAAA-01-01&limit=200` | contributi dell'anno (8.6) |
+| `approvalsResource` | `GET /approvals` | richieste multi-firma visibili al chiamante |
+| `familyGoalsResource` | `GET /goals` | obiettivi di tutti i conti visibili (8.2) |
+| `familyExtrasResource` | `GET /accounts/{id}/shares` + `/portfolio/history?range=1y` per ogni conto | un conto che fallisce (es. senza `balance.view`) dà `null` invece di far fallire tutto |
+| `createAccount` | `POST /accounts` | strong auth se richiesta |
+| `addPerson` | `POST /household/persons` | figlio senza login |
+| `updateGrant` | `PATCH /accounts/{id}/grants/{grantId}` | `Outcome`: restringere un altro titolare → 202 |
+| `revokeGrant` | `DELETE /accounts/{id}/grants/{grantId}` | |
+| `putShares` | `PUT /accounts/{id}/shares` | `Outcome`: con più titolari → 202 |
+| `closeAccount` | `POST /accounts/{id}/close` | `Outcome`: conto condiviso → 202 |
+| `createInvitation` / `revokeInvitation` | `POST` / `DELETE /accounts/{id}/invitations[/{id}]` | il token in chiaro torna solo alla creazione |
+| `decide` | `POST /approvals/{id}/decide` | `{ decision: 'approved' \| 'rejected' }`, strong auth |
+
+Strong auth (D8): le pagine 8.3, 8.4 e 8.5 contengono uno `<mu-strong-auth-sheet>` e avvolgono le scritture in
+`auth().run(...)`. Se il server risponde `403 strong_auth_required` lo sheet chiede la password (o il codice TOTP se la
+verifica in due passaggi è attiva), chiama `POST /auth/strong-auth` e ripete l'azione una volta; se l'utente annulla,
+`run()` restituisce `undefined` e la pagina non fa nulla. I conflitti del backend (frasi in inglese) sono tradotti da
+`accountErrorMessage()`.
 
 ## Schermate
 
@@ -60,68 +104,66 @@ mentre il tutore compare solo come testo (`detail: 'Sei tutore'`).
 - **A cosa serve**: punto d'ingresso; mostra il conto attivo e dà accesso a cambio conto e vista famiglia.
 - **Cosa mostra**
   - Chip in alto a sinistra con avatar e nome di `activeAccount()` e freccia a tendina.
-  - Icona occhio per nascondere gli importi (`hideAmounts`).
-  - Saluto `Buongiorno|Buon pomeriggio|Buonasera, ${me().name}` (fasce orarie 5–13, 13–18, resto).
-  - Sezione "I tuoi conti" con azione testuale `Famiglia € 29.840` (mascherata con `maskAmount`) e la fila di
-    card `mu-account-cards`: solo tre conti, definiti da `HOME_ACCOUNT_CARDS` (personale, cointestato, ethan).
-    La card attiva è evidenziata (sfondo primary container, avatar pieno, larghezza fissa 130px).
-  - Hero patrimonio, piano, allocazione: leggono `PortfolioStore`, **non** il conto attivo.
+  - Icona occhio per nascondere gli importi (`hideAmounts`, persistito).
+  - Saluto `Buongiorno|Buon pomeriggio|Buonasera, ${me().name}` con il nome reale della persona.
+  - Sezione "I tuoi conti" con azione testuale `Famiglia € …` (mascherata con `maskAmount`) e la fila di card
+    `mu-account-cards`: i conti reali della famiglia attiva in ordine API, al massimo tre, includendo sempre quello attivo.
+  - Hero patrimonio, piano, allocazione: leggono `PortfolioStore`, quindi **il conto attivo**.
 - **Azioni**
 
 | Elemento | Effetto / destinazione |
 |---|---|
 | Chip conto | `/accounts/switch` (8.1) |
 | Icona occhio | `household.toggleHideAmounts()`; maschera hero, piano, card conti e "Famiglia €" |
-| "Famiglia € 29.840" | `/family` (8.2) |
-| Card Personale | `/accounts/switch` (apre il selettore, **non** attiva il conto) |
-| Card Cointestato | `/accounts/switch` (idem) |
-| Card Conto Ethan | `/accounts/child/ethan` (8.6) |
-
-- **Logica e regole**
-  - `account-cards.ts`: `value = maskAmount(formatEuro(a.value), hidden)`; `tone = active ? 'primary' : a.tone`.
-  - `maskAmount` sostituisce ogni numero con `••••` (`home/components/mask.ts`).
-  - Cambiare conto attivo cambia solo chip e card evidenziata: l'hero continua a mostrare 12.480,35 di
-    `PortfolioStore` (unico portafoglio mock).
+| "Famiglia € …" | `/family` (8.2) |
+| Card di un conto personale o cointestato | `/accounts/switch` (apre il selettore, **non** attiva il conto) |
+| Card di un conto figlio | `/accounts/child/{id}` (8.6) |
 
 ### 8.1 Cambia conto — `/accounts/switch`
 
+Sorgenti: `pages/account-switcher-page/*`; dati `HouseholdStore`, `PortfolioStore`.
+
 - **A cosa serve**: scegliere il conto su cui lavora l'app, oppure passare alla vista famiglia.
-- **Cosa mostra**: un bottom sheet sopra una copia attenuata e inerte della Home (`inert`, `aria-hidden`).
-  - Card "Vista famiglia · Tutti i conti insieme" con `familyTotal` (29.840).
-  - Gruppo **I MIEI CONTI** (`personale`, `prova`) con saldo visibile.
-  - Gruppo **CONDIVISI** (`cointestato`, `ethan`) senza saldo (`showValue: false`).
-  - Ogni riga è un radio (`role="radio"`, `aria-checked`); visual da `SWITCHER_VISUALS`.
+- **Cosa mostra**: un bottom sheet sopra una copia attenuata e inerte della Home (`inert`, `aria-hidden`) con
+  "Ciao, {nome}", nome e valore del conto attivo, delta del mese e aderenza dal `PortfolioStore`.
+  - Card "Vista famiglia · Tutti i conti insieme" con `familyTotal`.
+  - Gruppo **I MIEI CONTI**: personali e simulazioni di cui si è `owner`, con saldo visibile.
+  - Gruppo **CONDIVISI**: tutto il resto (cointestati, figli, conti altrui in lettura), senza saldo.
+  - I conti chiusi non compaiono. Ogni riga è un radio (`role="radio"`, `aria-checked`); visual da `switcherVisual()`.
 - **Azioni**
 
 | Elemento | Effetto / destinazione |
 |---|---|
-| Riga conto | `household.switchTo(id)` **immediato** (anche senza confermare) |
+| Riga conto | `household.switchTo(id)` **immediato** (anche senza confermare), persistito in `/me/preferences` |
 | Card "Vista famiglia" | chiude lo sheet, poi `/family` |
-| "Gestisci" | chiude lo sheet, poi `/family` (stessa destinazione della card) |
+| "Gestisci" | chiude lo sheet, poi `/family` |
 | "Cambia conto" | chiude lo sheet, poi `/home` |
 | Chiusura sheet (trascinamento, scrim, Esc) | `location.back()` se c'è cronologia, altrimenti `/home` |
 
 - **Logica e regole** (`account-switcher-page.ts`)
   - Navigazione differita: `go(url)` salva `pendingUrl`, chiude lo sheet e naviga solo in `onClosed()`, così lo
     sheet rilascia il blocco dello scroll.
-  - Il conto selezionato viene attivato al tap: "Cambia conto" non conferma nulla, si limita a tornare in Home.
-    Chiudere lo sheet dopo aver toccato una riga **non annulla** la selezione.
-  - Lo sfondo finto mostra `activeAccount().value` ma con valori fissi (avanzamento 63, mese +312, piano 94%) e
-    titolo "Ciao, Marco".
+  - Chiudere lo sheet dopo aver toccato una riga **non annulla** la selezione.
+  - La barra di avanzamento dello sfondo è fissa (63%).
   - Gli importi **non** rispettano `hideAmounts` (saldi e totale famiglia sempre visibili).
-  - I conti `mamma` e `carol` non compaiono nel selettore pur essendo nello store.
 
 ### 8.2 Patrimonio famiglia — `/family`
 
-- **A cosa serve**: vista aggregata di tutti i conti visibili all'utente, ripartizione per persona e obiettivi condivisi.
+Sorgenti: `pages/family-page/*`; dati `HouseholdStore`, `familyExtrasResource`, `familyGoalsResource`.
+
+- **A cosa serve**: vista aggregata dei conti reali della famiglia attiva visibili all'utente, ripartizione per persona e
+  obiettivi condivisi.
 - **Cosa mostra**
-  - Hero scuro: donut per conto con al centro `rows().length` "conti" (5); caption fissa "4 conti · 3 persone";
-    totale `familyTotal`; badge "▲ € 1.920 · +6,9%" da inizio anno (costanti in `FAMILY_HERO`).
-  - Lista **Conti** (`FAMILY_ROWS`): Papà/Personale, Cointestato (Papà e Mamma), Mamma (Personale · sola lettura),
-    Conto Ethan (Tutore: tu), Conto Carol (Figlia); per ognuno importo e quota percentuale sul totale.
-  - Card **Di chi è**: barra impilata e legenda con il patrimonio attribuito a ogni persona; etichetta fissa
-    "cointestato 50/50".
-  - **Obiettivi condivisi**: tre anelli (Giappone 2027, Università Ethan, Anticipo casa).
+  - Hero scuro: donut per conto, caption "N conti · M persone" (derivata dai dati), totale `familyTotal`, badge
+    "▲ € … · +x%" = guadagno di mercato da inizio anno (versamenti esclusi), sommato sui conti dallo storico a 1 anno
+    (`yearToDate()`).
+  - Lista **Conti** (simulazioni e conti chiusi esclusi), per ognuno importo e quota sul totale:
+    - personale: intitolato al proprietario (dalle quote, o "tu"), "Personale" o "Personale · sola lettura";
+    - cointestato: nome del conto, sottotitolo con i titolari dalle quote ("Papà e Mamma");
+    - figlio: nome del conto, "Tutore: tu", "Sola lettura" o "Conto figlio".
+  - Card **Di chi è**: ogni conto diviso secondo le sue quote (`/shares`); un conto figlio senza quote va al beneficiario;
+    etichetta "cointestato 50/50" dalle quote del primo cointestato.
+  - **Obiettivi condivisi**: fino a tre anelli con gli obiettivi non archiviati dei conti cointestati e figli (`/goals`).
   - Callout privacy (testo citato in Scopo).
 - **Azioni**
 
@@ -130,643 +172,418 @@ mentre il tutore compare solo come testo (`detail: 'Sei tutore'`).
 | Occhio | `toggleHideAmounts()` (stesso stato di Home e 1.8) |
 | Menu ⋮ → "Nuovo conto" | `/accounts/new` (8.3) |
 | Menu ⋮ → "Cambia conto" | `/accounts/switch` (8.1) |
-| Riga Papà | `switchTo('personale')` + `/home` |
-| Riga Cointestato | `/accounts/cointestato/members` (8.4), **non** il conto stesso |
-| Riga Mamma | nessuna (riga non cliccabile) |
-| Riga Conto Ethan / Carol | `/accounts/child/ethan` / `/accounts/child/carol` (8.6) |
-| Anello Giappone 2027 | `/goals/giappone-2027` (6.3) |
-| Anelli Università Ethan, Anticipo casa | nessuna (non esistono nello store obiettivi) |
+| Riga del mio conto personale | `switchTo(id)` + `/home` |
+| Riga cointestato | `/accounts/{id}/members` (8.4), **non** il conto stesso |
+| Riga personale di un altro (sola lettura) | nessuna (riga non cliccabile) |
+| Riga conto figlio | `/accounts/child/{id}` (8.6) |
+| Anello obiettivo | `/goals/{id}` (6.3) |
 
 - **Logica e regole** (`family-page.ts`)
-  - `share = value / familyTotal * 100` per riga. Con `familyTotal = 29.840` fisso e somma dei conti in lista
-    pari a **31.080**, le quote sommano **104,2%** (41,8 + 27,5 + 20,1 + 10,6 + 4,2). Il 29.840 corrisponde al
-    totale *senza* Carol: Carol è stata aggiunta dopo senza aggiornare totale e caption.
-  - "Di chi è": per ogni conto non sandbox con valore > 0, `value / owners.length` a ciascun owner. Risultato:
-    Papà 16.585 (12.480 + 4.105), Mamma 10.105 (6.000 + 4.105), Ethan 3.150, Carol 1.240. Ignora le quote
-    configurabili in 8.4.
-  - Obiettivi: se `goalId` è nello `GoalsStore`, `pct = round(goalProgress(goal))` (Giappone: 1.860 / 3.000 = 62%);
-    altrimenti percentuale fissa (18%, 41%).
+  - `share = value / familyTotal × 100`; totale e quote derivano dagli stessi conti, quindi sommano 100%.
   - Maschera: `money()` restituisce `€ •••` (tre punti; Home ne usa quattro).
 
 ### 8.3 Nuovo conto (passo 1 di 2) — `/accounts/new`
 
+Sorgenti: `pages/new-account-page/*`; dati `HouseholdStore`, `AccountsApi`.
+
 - **A cosa serve**: creare un conto scegliendo per chi è e dandogli un nome.
 - **Cosa mostra**: indicatore "Passo 1 di 2" (50%), titolo "Per chi è questo conto?", radio card connesse
-  (`ACCOUNT_TYPES`), campo "Nome del conto" (default "Casa e viaggi"), CTA che cambia con il tipo.
+  (`ACCOUNT_TYPES`), campo "Nome del conto" (default "Casa e viaggi"), CTA che cambia con il tipo. Per "Per un figlio"
+  compare la scelta del beneficiario tra i minori della famiglia, oppure "Un altro figlio" con nome e data di nascita.
 
-| Tipo (`AccountType`) | Descrizione | CTA | Destinazione |
+| Tipo (`AccountType`) | Conto creato (`kind`) | CTA | Passo successivo |
 |---|---|---|---|
-| `personal` | Solo per me | Crea conto | `/home` |
-| `joint` (default) | Cointestato, "con il partner, quote e permessi" | Continua · invita Mamma | `/accounts/cointestato/invite` |
-| `child` | Per un figlio, "passa a lui a 18 anni" | Continua · dati del figlio | `/accounts/child/ethan` |
-| `readonly` | Condiviso in lettura, "per commercialista o familiari" | Continua · invita | `/accounts/cointestato/invite` |
-| `sandbox` | Conto di prova, "simula senza soldi veri" | Crea conto di prova | `/home` |
+| `personal` | `personal` | Crea conto | `/home` |
+| `joint` (default) | `joint` | Continua · invita {partner} (se c'è un solo altro adulto) | `/accounts/{id}/invite` |
+| `child` | `child` con `beneficiaryPersonId` | Continua · dati del figlio | `/accounts/child/{id}` |
+| `readonly` | `personal` | Continua · invita | `/accounts/{id}/invite?role=readonly` |
+| `sandbox` | `sandbox` | Crea conto di prova | `/home` |
 
-- **Azioni**: indietro → `/family`; CTA → destinazione del tipo, bloccata solo se il nome è vuoto
-  (errore "Dai un nome al conto").
-- **Logica e regole** (`new-account-page.ts`): nessun conto viene creato; il nome non viene usato; il passo 2
-  non esiste (le destinazioni puntano a schermate di conti già esistenti).
+- **Azioni**: indietro → `/family`; CTA bloccata se il nome è vuoto ("Dai un nome al conto") o, per un nuovo figlio,
+  senza nome o data di nascita.
+- **Logica e regole** (`new-account-page.ts`)
+  - Per un nuovo figlio prima `POST /household/persons { displayName, birthDate, kind: 'minor' }`, poi il conto.
+  - `POST /accounts { name, kind, beneficiaryPersonId? }` dentro lo sheet di strong auth; poi `household.reload()`,
+    `switchTo(nuovo conto)` e navigazione al passo successivo.
+  - "Condiviso in lettura" non è un tipo di conto: crea un conto personale e apre l'invito con ruolo "Sola lettura"
+    preselezionato. Il "passo 2" è quindi l'invito (8.5) o il conto figlio (8.6), non una schermata dedicata.
 
-### 8.4 Membri e permessi — `/accounts/:id/members` (esempio `cointestato`)
+### 8.4 Membri e permessi — `/accounts/:id/members`
 
-- **A cosa serve**: vedere chi ha accesso a un conto, gestire gli inviti, i permessi di un membro e le quote.
+Sorgenti: `pages/members-page/*`; dati `membersResource`, `sharesResource`, `invitationsResource`, `approvalsResource`.
+
+- **A cosa serve**: vedere chi ha accesso a un conto, gestire inviti, ruoli, permessi e quote, chiudere il conto,
+  firmare le richieste degli altri titolari.
 - **Cosa mostra**
-  - Titolo = nome del conto dallo store, sottotitolo "N persone".
-  - Card membri: Papà (tu) Proprietario 50%, Mamma Co-titolare 50%, Commercialista Sola lettura "fino al 30 giu"
-    (avatar non pieno = esterno).
-  - Banner "Invito in attesa · mamma@email.it · scade tra 5 giorni".
-  - "Cosa può fare Mamma": sei switch.
+  - Titolo = nome del conto, sottotitolo "N persone".
+  - Card membri: nome ("(tu)" per sé), ruolo (`ROLE_LABEL`), quota "%" per i titolari oppure "fino al …" per gli accessi
+    a scadenza; avatar non pieno per viewer e beneficiario.
+  - Inviti in attesa: "email · ruolo · scade tra N giorni", con "Annulla" (con `members.manage`).
+  - Richieste da firmare su questo conto: "{titolo} · {chi} chiede la tua firma · approvazioni/minimo" con "Rifiuta" /
+    "Approva".
+  - Avvisi locali per le modifiche inviate da qui e in attesa ("Modifica dei permessi in attesa di approvazione").
+  - "Cosa può fare {persona}": switch legati ai permessi del grant (`PERMISSION_ROWS`).
 
-| Permesso | Nota | Default |
+| Switch | Permesso | Nota |
 |---|---|---|
-| Vedere il saldo | — | on |
-| Versare e comprare | — | on |
-| Vendere e prelevare | "Oltre € 500 serve la tua conferma" | on |
-| Usare l'agente AI | "Le proposte arrivano a entrambi" | on |
-| Modificare target e piano | — | off |
-| Vedere i tuoi conti personali | — | off |
+| Vedere il saldo | `balance.view` | — |
+| Versare e comprare | `portfolio.write` | "Oltre € X serve la tua conferma" se il grant ha `approvalThreshold` |
+| Usare l'agente AI | `agent.use` | "Le proposte arrivano a entrambi" |
+| Modificare target e piano | `plan.edit` | — |
+| Vedere i tuoi conti personali | grant `viewer` sul *mio* conto personale | solo per adulti, se ho un conto personale |
 
-  - Card "Quote e tasse": barra impilata 50/50; "Modifica" apre uno slider 0–100 a passi di 5 sulla quota del
-    primo titolare (il secondo prende il resto).
-  - Bottone "Chiudi o dividi il conto".
+  - Card "Quote e tasse": barra impilata dalle quote; "Modifica" apre uno slider 0–100 a passi di 5 sulla quota del primo
+    titolare (il secondo prende il resto); se c'è una modifica in attesa viene mostrata al posto dello slider.
+  - Bottone "Chiudi o dividi il conto" (con `account.manage` e conto attivo) → sheet di conferma "Chiudere il conto?".
 - **Azioni**
 
 | Elemento | Effetto / destinazione |
 |---|---|
 | Indietro | `/family` (fisso, anche se si arriva da 8.6) |
-| Icona persona+ | `/accounts/:id/invite` (8.5) |
-| "Annulla" sull'invito | nasconde il banner (stato locale) |
-| Switch permesso | aggiorna lo stato locale (`linkedSignal`), non persistito |
-| "Modifica" / "Fatto" quote | mostra/nasconde lo slider; valore locale |
-| "Chiudi o dividi il conto" | **no-op** |
+| Icona persona+ (con `members.manage`) | `/accounts/{id}/invite` (8.5) |
+| Tap su un membro | lo seleziona per gli switch; se gestibile apre lo sheet ruolo/rimozione |
+| Sheet membro → "Salva" | `PATCH /grants/{grantId} { role }` (strong auth); 202 → avviso "deve confermare" |
+| Sheet membro → "Rimuovi" | `DELETE /grants/{grantId}` (strong auth) |
+| Switch permesso | `PATCH /grants/{grantId} { permissionOverrides }` (strong auth se restringe un titolare); 202 o errore → lo switch torna com'era |
+| Switch "Vedere i tuoi conti personali" | on → apre 8.5 sul mio conto personale con ruolo sola lettura; off → `DELETE` del grant |
+| "Annulla" sull'invito | `DELETE /accounts/{id}/invitations/{invId}` |
+| "Approva" / "Rifiuta" | `POST /approvals/{id}/decide` (strong auth); chiusura approvata → `/family` |
+| "Modifica" / "Fatto" quote | `PUT /accounts/{id}/shares` (strong auth); con più titolari → 202 |
+| "Chiudi il conto" | `POST /accounts/{id}/close` (strong auth); applicata → `/family`, altrimenti avviso di attesa |
 
 - **Logica e regole** (`members-page.ts`)
-  - `ACCOUNT_MEMBERS` contiene solo `cointestato`: per qualunque altro `:id` la pagina mostra i membri del
-    cointestato con il titolo dell'altro conto (es. `/accounts/ethan/members` → "Conto Ethan" con Papà, Mamma,
-    Commercialista e quote 50/50).
-  - Quote: `shares = [first, 100 - first]`; il modello supporta **solo due titolari**.
-  - I permessi sono mostrati per un solo soggetto (`subjectName: 'Mamma'`); non si possono vedere/modificare i
-    permessi del commercialista.
+  - `canManage = session.can('members.manage', id)`; i titolari (owner, co-owner) gestiscono tutti, gli altri gestori
+    (tutori) solo i viewer. I ruoli assegnabili dipendono dal tipo di conto (`assignableRoles()`: cointestato →
+    co-titolare/sola lettura; figlio → tutore/sola lettura/beneficiario; altri → sola lettura), come nel backend.
+  - Il soggetto degli switch è, di default, il primo altro titolare; si cambia toccando un altro membro.
+  - Le quote si modificano solo tra due titolari e solo da owner/co-owner; il backend richiede `account.manage`.
+  - Si può solo chiudere, non dividere: lo split non è implementato.
 
-### 8.5 Invita persona — `/accounts/:id/invite` (esempio `cointestato`)
+### 8.5 Invita persona — `/accounts/:id/invite`
 
-- **A cosa serve**: invitare una persona a un conto via email, con ruolo e scadenza dell'accesso.
-- **Cosa mostra**: illustrazione; titolo "Chi vuoi invitare nel {nome conto}?"; campo email (precompilato
-  `mamma@email.it`, icona contatti); ruoli in tile; scadenza come button group; callout
-  "{Nome} riceverà un'email e dovrà confermare la sua identità prima di accedere".
+Sorgenti: `pages/invite-page/*`; dati `HouseholdStore`, `invitationsResource`.
 
-| Ruolo (`InviteRole`) | Descrizione |
-|---|---|
-| `co-owner` (default) | Co-titolare: stessi poteri, quote condivise |
-| `depositor` | Può versare: aggiunge soldi, non preleva |
-| `readonly` | Sola lettura: vede saldi e report |
-| `tutor` | Tutore: gestisce per un minore |
+- **A cosa serve**: invitare una persona a un conto, con ruolo e scadenza dell'accesso.
+- **Cosa mostra**: illustrazione; titolo "Chi vuoi invitare nel {nome conto}?"; campo email (con selettore contatti solo
+  se il browser ha la Contact Picker API); ruoli in tile; scadenza come button group; callout "{Nome} riceverà un'email e
+  dovrà confermare la sua identità prima di accedere"; elenco degli inviti già in attesa, revocabili.
 
-Scadenza (`InviteExpiry`): `never` (Mai, default), `30d` (30 giorni), `fiscal` (Anno fiscale).
+| Ruolo (`InviteRole`) | Grant creato all'accettazione | Conti che lo accettano |
+|---|---|---|
+| `co-owner` | `co_owner` | cointestati |
+| `depositor` ("Può versare") | `viewer` + override `portfolio.write` | tutti |
+| `readonly` | `viewer` | tutti |
+| `tutor` | `guardian` | conti figlio |
+
+Chi non è titolare può invitare solo in sola lettura. Il ruolo si può preselezionare con `?role=` (8.3 e 8.4 passano
+`readonly`). Scadenza (`InviteExpiry`): `never` (Mai, default), `30d` (30 giorni), `fiscal` (Anno fiscale).
 
 - **Azioni**
 
 | Elemento | Effetto / destinazione |
 |---|---|
 | Indietro | cronologia (fallback `/home`) |
-| Icona contatti | reimposta `mamma@email.it` (finto selettore contatti) |
-| "Invia invito" | se email valida → `/accounts/:id/members`; nessun invito creato |
+| Icona contatti | selettore contatti del sistema, se disponibile |
+| "Invia invito" (con `members.manage`, email valida) | `POST /accounts/{id}/invitations { email, role, permissionOverrides?, accessExpiry }` (strong auth) → sheet "invito creato" con il link monouso da copiare |
+| "Copia link" | copia `origin + link` negli appunti (diventa "Copiato") |
+| "Fatto" | `/accounts/{id}/members` |
+| "Annulla" su un invito in attesa | `DELETE /accounts/{id}/invitations/{invId}` |
 
 - **Logica e regole** (`invite-page.ts`)
-  - Validazione email `^[^\s@]+@[^\s@]+\.[^\s@]+$`; bottone disabilitato se non valida.
-  - Nome invitato derivato dalla parte locale dell'email: primo token prima di `.`, `_` o `-`, con iniziale
-    maiuscola ("mario.rossi@…" → "Mario").
-  - Ruolo e scadenza vengono scelti ma non usati. Tutti i ruoli sono proposti per qualunque tipo di conto
-    (si può invitare un "Tutore" nel cointestato).
+  - Validazione email `^[^\s@]+@[^\s@]+\.[^\s@]+$`; nome dell'invitato derivato dalla parte locale dell'email.
+  - Il backend rifiuta ruoli non ammessi sul tipo di conto, un secondo invito pendente per la stessa email e chi ha già
+    accesso (messaggi tradotti da `accountErrorMessage`).
+  - **Accettazione**: il link ha la forma `/invitations/{token}`. Il backend espone `GET /invitations/{token}` (anteprima
+    pubblica: famiglia, conto, ruolo, chi invita, scadenza, senza importi; l'interceptor la tratta come pubblica),
+    `POST /invitations/{token}/accept` e `.../decline` (utente autenticato con la stessa email dell'invito).
+    `app.routes.ts` mette `invitations/:token` tra le route aperte, ma **nel frontend non esiste ancora una schermata**
+    in `SCREENS`: oggi il link cade sulla route jolly (`/home`, quindi login) e l'invito non si può accettare dall'app.
 
-### 8.6 Conto figlio — `/accounts/child/:id` (esempi `ethan`, `carol`)
+### 8.6 Conto figlio — `/accounts/child/:id`
+
+Sorgenti: `pages/child-account-page/*`, `data/child-projection.ts`; dati `childPolicyResource`, `accountGoalsResource`,
+`historyResource`, `portfolioResource`, `transactionsResource`, `approvalsResource`.
 
 - **A cosa serve**: seguire il risparmio di un figlio minore fino alla maggiore età, gestito dai tutori.
 - **Cosa mostra**
-  - Hero verde: età nel badge a fiore, saldo (dallo store), "▲ € 410 quest'anno", "6 anni · 12 alla maggiore età".
-  - Card obiettivo: anello 18%, "A 18 anni · ott 2038", € 25.000, "Stima € 27.900 con PAC € 100/mese", grafico
-    a linee con due serie.
-  - Card "Percorso di rischio · automatico": una barra per anno fino ai 18 con quota azionaria/obbligazionaria
-    (`equityPath`, Ethan da 85% a 28% azionario; Carol da 90% a 33%).
-  - "Chi ha contribuito quest'anno": Tu e Mamma (PAC mensile € 1.200), Nonna Carla (regalo € 300), Zio Marco
-    (tramite link regalo € 150).
+  - Top bar con nome del conto e "Tutore: tu" / "Tutori: tu e Mamma" (dai `guardians` della policy).
+  - Hero verde: età nel badge a fiore, saldo (da `/accounts`), "▲/▼ € … quest'anno" (guadagno di mercato da inizio anno,
+    dallo storico), "N anni · M alla maggiore età".
+  - Card obiettivo: anello con il progresso dell'obiettivo del conto (o `saldo / targetAmount` della policy), "A 18 anni ·
+    ott 2038" (data di nascita + età di passaggio), importo obiettivo (link a 6.3 se è un obiettivo vero), "Stima € … con
+    PAC € …/mese", grafico con due serie: "Obiettivo" (tratteggiata, retta dal saldo di oggi all'obiettivo) e "Stima con
+    PAC".
+  - Card "Percorso di rischio · automatico": una barra per anno fino al passaggio, dalla quota azionaria di oggi (tutto
+    tranne la liquidità, da `/portfolio`) fino al 30%.
+  - "Chi ha contribuito quest'anno": dalle transazioni dell'anno, raggruppate in PAC dei tutori, regali (il nome è nella
+    nota: "Regalo di compleanno · Nonna Carla") e versamenti; storni esclusi.
   - Card "Link regalo · Parenti e amici versano senza app" con "Condividi".
-  - "Regole dei tutori": Due firme per i prelievi; {Nome} vede il conto da 14 anni; Passaggio automatico a 18
-    anni (avviso ai tutori 3 mesi prima). Ogni riga apre un bottom sheet con il dettaglio.
+  - Richieste da firmare su questo conto (link a 8.4, dove si firmano).
+  - "Regole dei tutori" dalla policy: N firme per i prelievi; {Nome} vede il conto da {età}; passaggio automatico a {età}
+    con avviso N mesi prima. Ogni riga apre un bottom sheet con il dettaglio.
 - **Azioni**
 
 | Elemento | Effetto / destinazione |
 |---|---|
 | Indietro | `/family` |
-| Menu ⋮ → "Tutori e permessi" | `/accounts/cointestato/members` (**conto sbagliato**) |
+| Menu ⋮ → "Tutori e permessi" | `/accounts/{id}/members` (8.4) dello stesso conto |
 | Menu ⋮ → "Vista famiglia" | `/family` |
-| "Condividi" (link regalo) | il bottone diventa "Copiato" con spunta; nessun link generato né copiato |
-| Riga regola | apre il bottom sheet; "Ho capito" lo chiude |
+| Importo obiettivo | `/goals/{goalId}` (6.3) |
+| Richiesta in attesa | `/accounts/{id}/members` |
+| "Condividi" (link regalo) | **fallback locale**: il bottone diventa "Copiato"; nessun link generato (non esiste un endpoint) |
+| Riga regola | apre il bottom sheet; "Ho capito" lo chiude (le regole non si modificano da qui) |
 
-- **Logica e regole** (`child-account-page.ts`, `CHILD_ACCOUNTS`)
-  - Saldo dallo store (`accounts[id].value`); tutto il resto (età, obiettivo, proiezione, contributi, regole) è
-    statico nel mock. `id` sconosciuto → fallback su Ethan.
-  - Serie del grafico: `projection.base` (fine 27.900) è etichettata "Stima con PAC"; `projection.estimate`
-    (fine 26.739, tratteggiata) è etichettata "Obiettivo", ma l'obiettivo è 25.000 (nomi dei campi invertiti
-    rispetto al significato, e la linea "obiettivo" non è l'obiettivo).
-  - Scala Y: `min = base[0]`, `max = hi + (hi - lo) / 64 * 4` per posizionare il punto finale come nel mockup.
-  - Legenda glide path: `Azionario globale ${equityPath[0]}%`, `Obbligazioni ${100 - equityPath[0]}%`.
+- **Logica e regole** (`child-account-page.ts`, `child-projection.ts`; **proiezione e glide path sono calcolati nel
+  client**, il backend non ha un endpoint)
+  - PAC mensile = `monthlyContribution` della policy, altrimenti `monthlyFunding` dell'obiettivo; rendimento =
+    `expectedReturnPct` dell'obiettivo, altrimenti 5% (`DEFAULT_RETURN_PCT`).
+  - `futureValue` con capitalizzazione mensile `r = (1 + annuo)^(1/12) − 1`; 12 punti da oggi al passaggio.
+  - Glide path lineare dalla quota azionaria attuale a `GLIDE_END_EQUITY_PCT = 30`.
+  - Scala Y: `max = hi + (hi − lo) / 64 × 4` per posizionare il punto finale come nel mockup.
 
 ## Flusso dell'area
 
 ```mermaid
 flowchart TD
   H["2.1 Home"] -->|"chip conto"| S["8.1 Cambia conto"]
-  H -->|"card Personale / Cointestato"| S
-  H -->|"card Conto Ethan"| C["8.6 Conto figlio"]
+  H -->|"card personale / cointestato"| S
+  H -->|"card conto figlio"| C["8.6 Conto figlio"]
   H -->|"Famiglia €"| F["8.2 Patrimonio famiglia"]
   S -->|"riga: attiva conto"| S
   S -->|"Cambia conto"| H
   S -->|"Vista famiglia / Gestisci"| F
-  F -->|"riga Papà (attiva personale)"| H
-  F -->|"riga Cointestato"| M["8.4 Membri e permessi"]
-  F -->|"riga Ethan / Carol"| C
+  F -->|"riga mio personale (attiva)"| H
+  F -->|"riga cointestato"| M["8.4 Membri e permessi"]
+  F -->|"riga figlio"| C
   F -->|"menu: Nuovo conto"| N["8.3 Nuovo conto"]
   F -->|"menu: Cambia conto"| S
-  F -->|"anello Giappone 2027"| G["6.3 Dettaglio obiettivo"]
-  N -->|"Cointestato / In lettura"| I["8.5 Invita persona"]
+  F -->|"anello obiettivo"| G["6.3 Dettaglio obiettivo"]
+  N -->|"Cointestato / In lettura (dopo POST /accounts)"| I["8.5 Invita persona"]
   N -->|"Per un figlio"| C
   N -->|"Solo per me / Prova"| H
-  M -->|"persona+"| I
-  I -->|"Invia invito"| M
-  C -->|"menu: Tutori e permessi"| M
+  M -->|"persona+ / conti personali"| I
+  M -->|"chiusura applicata"| F
+  I -->|"Fatto"| M
+  C -->|"menu: Tutori e permessi / richiesta"| M
   C -->|"menu: Vista famiglia"| F
-  P["1.6 Chi usa l'app"] -->|"Aggiungi persona"| I
+  C -->|"obiettivo"| G
+  P["1.6 Chi usa l'app"] -->|"Aggiungi persona (members.manage)"| I
+  E["Link /invitations/:token"] -. "schermata mancante" .-> H
 ```
 
 ## Modello dati
 
-### Modello attuale nel frontend (mock)
+### Modello nel frontend
 
 ```ts
-// core/models/finance.ts
-interface Person { id: string; name: string; initials: string; tone: Tone; role: string /* testo libero */ }
-type AccountKind = 'personal' | 'joint' | 'child' | 'sandbox';
-interface Account {
-  id: string; name: string; initials: string; kind: AccountKind;
-  value: number;      // saldo, euro
-  caption: string;    // "solo tu", "tu e Mamma", "6 anni · PAC"
-  detail: string;     // "Fineco · Binance · Illimity", "Sei tutore"
-  owners: string[];   // Person.id; unica relazione persona-conto
-  tone: Tone;
-}
-// accounts.mock.ts (solo UI)
-type AccountType = AccountKind | 'readonly';            // 8.3
-type InviteRole = 'co-owner' | 'depositor' | 'readonly' | 'tutor'; // 8.5
-type InviteExpiry = 'never' | '30d' | 'fiscal';         // 8.5
-interface Permission { id: string; headline: string; enabled: boolean }  // 8.4
-interface AccountMembers { members: Member[]; invite?: { email; expires }; permissions; shares: { name; pct }[] }
-interface ChildAccount { age; yearDelta; goal: { target; pct }; projection; equityPath: number[];
-  contributors: { name; detail; amount }[]; rules: { headline; detail }[] }
+// core/api/models.ts (DTO condivisi)
+type Permission = 'account.view' | 'balance.view' | 'reports.view' | 'portfolio.write' | 'plan.edit' | 'plan.approve'
+  | 'budget.edit' | 'goals.edit' | 'agent.use' | 'agent.approve' | 'members.manage' | 'account.manage';
+type Role = 'owner' | 'co_owner' | 'viewer' | 'guardian' | 'beneficiary';
+interface MeAccount { id; name; kind; status; color; isSimulated; role: Role; permissions: Permission[] } // /auth/me
+interface AccountDto { id; householdId; householdName; name; kind; status; color; isSimulated; baseCurrency;
+  beneficiaryPersonId; createdAt; role; permissions; totalValue: number | null }                 // GET /accounts
+interface PersonDto { id; displayName; initials; color; kind: 'adult' | 'minor';
+  householdRole: 'admin' | 'member' | 'external'; birthDate; age; hasLogin; isMe }                // GET /household
+interface PreferencesDto { activeAccountId; activeHouseholdId; hideAmounts; aiMode }              // /me/preferences
+
+// features/accounts/data/accounts.dto.ts
+interface MemberDto { grantId; personId; displayName; personKind; householdRole; hasLogin; isMe; role; isHolder;
+  permissions; permissionOverrides; approvalThreshold: number | null; expiresAt; shareBp: number | null; grantedAt }
+interface SharesResponse { shares: { personId; displayName; shareBp; validFrom }[]; pending: ApprovalDto | null }
+interface ApprovalDto { id; accountId; accountName; action; subjectId; payload; requestedBy; minApprovals; approvals;
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'withdrawn'; expiresAt; myDecision }
+interface InvitationDto { id; accountId; email; role: 'co_owner' | 'viewer' | 'guardian'; permissionOverrides; shareBp;
+  accessExpiresAt; inviteExpiresAt; status; invitedBy; createdAt }
+interface CreatedInvitation extends InvitationDto { token: string; link: string }   // solo alla creazione
+interface ChildPolicyDto { withdrawApprovals; beneficiaryViewAge; transferAge; transferNoticeDays; targetAmount;
+  monthlyContribution; beneficiary; beneficiaryAge; guardians: PersonRefDto[] }
 ```
 
-Ruoli, permessi, quote, inviti, tutori e regole esistono solo come testo o stato locale delle pagine.
+I tipi di presentazione di `core/models/finance.ts` (`Person`, `Account` con `owners: string[]`) restano per i
+componenti condivisi; `HouseholdStore` li ricava dai DTO (`owners` è sempre vuoto: la relazione persona–conto vera sta
+nei grant e nelle quote).
 
-### Modello proposto per il backend
+### Modello nel backend
 
-Gerarchia: **Household (tenant) → Person → Account**, con le relazioni persona–conto espresse da
-**grant** (accesso), **share** (proprietà) e **guardianship** (tutela), tutte separate tra loro.
+Gerarchia: **Household (tenant) → Person → Account**, con le relazioni persona–conto espresse da **grant** (accesso),
+**share** (proprietà, punti base con somma 10.000, storicizzate) e **tutela** (grant `guardian` + `ChildAccountPolicy`),
+separate tra loro. Entità e campi sono in [04-modello-dominio.md](../04-modello-dominio.md) (sezione "Famiglia e
+accessi") e lo schema in `backend/crates/migration`; le rotte in `backend/crates/api/src/routes/households/`.
 
-```mermaid
-erDiagram
-  HOUSEHOLD ||--o{ HOUSEHOLD_MEMBER : "ha"
-  USER ||--o{ HOUSEHOLD_MEMBER : "è"
-  HOUSEHOLD ||--o{ PERSON : "contiene"
-  USER |o--o| PERSON : "login di"
-  HOUSEHOLD ||--o{ ACCOUNT : "contiene"
-  ACCOUNT ||--o{ ACCOUNT_GRANT : "accesso"
-  PERSON ||--o{ ACCOUNT_GRANT : "riceve"
-  ACCOUNT ||--o{ OWNERSHIP_SHARE : "quote"
-  PERSON ||--o{ OWNERSHIP_SHARE : "detiene"
-  ACCOUNT ||--o{ GUARDIANSHIP : "tutela"
-  PERSON ||--o{ GUARDIANSHIP : "tutore"
-  ACCOUNT ||--o{ INVITATION : "inviti"
-  ACCOUNT ||--o{ APPROVAL_REQUEST : "doppia firma"
-  APPROVAL_REQUEST ||--o{ APPROVAL_DECISION : "decisioni"
-  ACCOUNT ||--o{ GIFT_LINK : "link regalo"
-  GIFT_LINK ||--o{ GIFT_CONTRIBUTION : "versamenti"
-  ACCOUNT ||--o{ GOAL : "obiettivi"
-  ACCOUNT ||--o{ AUDIT_EVENT : "storico"
-```
+Rispetto alla proposta iniziale di questa scheda:
 
-```ts
-// Identità e tenant
-interface User {               // credenziali; una per persona adulta con login
-  id: uuid; email: string; emailVerifiedAt?: timestamptz;
-  kycLevel: 'none' | 'email' | 'identity_verified';   // "dovrà confermare la sua identità"
-  createdAt: timestamptz;
-}
-interface Household { id: uuid; name: string; createdBy: uuid /* User */; createdAt: timestamptz }
-interface HouseholdMember {     // appartenenza al tenant; un User può stare in più household
-  householdId: uuid; userId: uuid; personId: uuid;
-  householdRole: 'admin' | 'member' | 'external';      // external = commercialista, consulente
-  joinedAt: timestamptz;
-}
-interface Person {              // anche senza login (figli minori)
-  id: uuid; householdId: uuid; userId?: uuid;
-  displayName: string; initials: string; color: string;
-  birthDate?: date;             // obbligatoria per i minori: età, 14 e 18 anni derivati
-  kind: 'adult' | 'minor';
-}
+- **Fatti**: tenant isolation e default deny per conto; ruoli `owner`, `co_owner`, `viewer`, `guardian`, `beneficiary`;
+  override per grant; scadenza dell'accesso; inviti con token monouso (hash in DB) legati all'email; richieste di
+  approvazione multi-firma (`/approvals`) per restringere un titolare, cambiare quote e chiudere un conto condiviso, e per
+  le modifiche alla policy figlio con più tutori; strong auth sulle azioni sensibili; audit (`GET /accounts/{id}/audit`).
+- **Non fatti**: ruolo `depositor` (sostituito da viewer + `portfolio.write`), livelli KYC, link regalo e pagamenti,
+  divisione di un conto, job dei 14 e 18 anni (da verificare in [06-architettura-backend.md](../06-architettura-backend.md)).
 
-// Conti
-interface Account {
-  id: uuid; householdId: uuid; name: string;
-  kind: 'personal' | 'joint' | 'child' | 'sandbox';    // 'readonly' NON è un tipo: è un grant viewer
-  status: 'active' | 'closing' | 'closed' | 'transferred';
-  isSimulated: boolean;          // true per sandbox: nessun ordine reale, esclusa dai totali
-  baseCurrency: 'EUR';
-  beneficiaryPersonId?: uuid;    // solo child
-  createdBy: uuid; createdAt: timestamptz;
-}
-interface ChildAccountPolicy {   // 1:1 con Account child; regole dei tutori configurabili
-  accountId: uuid;
-  withdrawApprovals: number;     // 2 = "due firme"
-  beneficiaryViewAge: number;    // 14
-  transferAge: number;           // 18
-  transferNoticeDays: number;    // 90 = "avviso 3 mesi prima"
-  glidePathId: uuid;             // percorso di rischio automatico
-  targetAmount?: numeric; monthlyContribution?: numeric;
-}
-interface OwnershipShare {       // quote di proprietà, rilevanti per le tasse
-  accountId: uuid; personId: uuid;
-  shareBp: int;                  // punti base; somma per conto = 10000
-  validFrom: date; validTo?: date;  // storicizzato: le tasse si calcolano per periodo
-}
-interface Guardianship { accountId: uuid; guardianPersonId: uuid; since: date; until?: date }
-
-// Accesso
-type Role = 'owner' | 'co_owner' | 'depositor' | 'viewer' | 'guardian' | 'beneficiary';
-interface AccountGrant {
-  id: uuid; accountId: uuid; personId: uuid; role: Role;
-  overrides: Partial<Record<Permission, boolean>>;     // gli switch di 8.4
-  approvalThresholdCents?: bigint;                     // "Oltre € 500 serve la tua conferma"
-  expiresAt?: timestamptz;                             // "fino al 30 giu"
-  status: 'active' | 'suspended' | 'revoked' | 'expired';
-  grantedBy: uuid; createdAt: timestamptz; revokedAt?: timestamptz;
-}
-interface Invitation {
-  id: uuid; householdId: uuid; accountId: uuid;
-  email: string /* normalizzata */; role: Role; overrides; shareBp?: int;
-  accessExpiresAt?: timestamptz;    // scadenza dell'accesso concesso (Mai / 30 giorni / Anno fiscale)
-  inviteExpiresAt: timestamptz;     // scadenza del link d'invito ("scade tra 5 giorni")
-  tokenHash: bytea; requiredKyc: 'email' | 'identity_verified';
-  status: 'pending' | 'accepted' | 'declined' | 'revoked' | 'expired';
-  invitedBy: uuid; acceptedByUserId?: uuid; createdAt: timestamptz;
-}
-
-// Doppia firma e conferme
-interface ApprovalRequest {
-  id: uuid; accountId: uuid;
-  action: 'withdraw' | 'sell' | 'share_change' | 'role_change' | 'close' | 'split' | 'plan_change';
-  payload: jsonb; amountCents?: bigint;
-  requestedBy: uuid; requiredApprovers: uuid[]; minApprovals: int;
-  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'executed';
-  expiresAt: timestamptz; createdAt: timestamptz;
-}
-interface ApprovalDecision { requestId: uuid; personId: uuid; decision: 'approve' | 'reject'; decidedAt: timestamptz; strongAuth: boolean }
-
-// Link regalo
-interface GiftLink {
-  id: uuid; accountId: uuid; tokenHash: bytea; createdBy: uuid;
-  status: 'active' | 'revoked' | 'expired'; expiresAt: timestamptz;
-  maxPerContributionCents: bigint; maxTotalCents?: bigint; message?: string;
-}
-interface GiftContribution {
-  id: uuid; giftLinkId: uuid; payerName: string; payerEmail: string; amountCents: bigint;
-  occasion?: string;               // "Regalo di compleanno"
-  pspPaymentId: string; status: 'pending' | 'settled' | 'refunded' | 'blocked';
-  amlCheck: 'ok' | 'review' | 'blocked'; createdAt: timestamptz;
-}
-
-interface AuditEvent { id: uuid; householdId: uuid; accountId?: uuid; actorPersonId?: uuid; actorKind: 'person' | 'agent' | 'system';
-  action: string; before?: jsonb; after?: jsonb; at: timestamptz }
-
-// Preferenze per utente (non per household)
-interface UserPreferences { userId: uuid; activeAccountId?: uuid; hideAmounts: boolean }
-```
-
-### Persistente, calcolato, configurazione
-
-| Dato | Natura | Formula / note |
+| Dato | Natura | Dove |
 |---|---|---|
-| Household, Person, Account, Grant, Share, Guardianship, Invitation, GiftLink, ApprovalRequest | persistente | — |
-| Saldo conto (`value`) | calcolato | somma valori di mercato delle posizioni del conto (area Posizioni), escluse se `isSimulated` dai totali reali |
-| Totale famiglia | calcolato **per chi guarda** | `Σ value(a)` per `a` con `can(viewer, view_balance, a)` e `!a.isSimulated` |
-| Quota sul totale (8.2) | calcolato | `value(a) / totaleFamiglia * 100` (deve sommare 100) |
-| Di chi è (8.2) | calcolato | `Σ value(a) * shareBp(a, p) / 10000` sui conti visibili; per i conti figlio la quota va al beneficiario |
-| Delta da inizio anno | calcolato | `totale(oggi) - totale(1 gen) - versamenti netti` (va definito se include i versamenti) |
-| Età, "vede da 14", "passa a 18" | calcolato | da `Person.birthDate` e `ChildAccountPolicy` |
-| Obiettivo figlio % | calcolato | `value / targetAmount * 100` |
-| Proiezione a 18 anni | calcolato | `FV = V0·(1+r)^n + PAC·12·((1+r)^n − 1)/r` con `r` dal glide path |
-| Glide path | configurazione | tabella età → % azionario |
-| Conto attivo, nascondi importi | preferenza utente | per utente/dispositivo, non per household |
+| Household, Person, Account, Grant, Share, Invitation, ApprovalRequest, ChildAccountPolicy | persistente | server |
+| Saldo conto (`totalValue`) | calcolato dalle posizioni (D4), `null` senza `balance.view` | server |
+| Permessi effettivi per conto | ruolo + override | server (`/auth/me`, `/accounts`, `/members`) |
+| Totale famiglia | `Σ totalValue` dei conti visibili, simulazioni escluse | client (`HouseholdStore`) |
+| Quota sul totale, "Di chi è" | da `totalValue` e `/shares` | client (8.2) |
+| Delta da inizio anno | `Δ (totalValue − netContributions)` sullo storico a 1 anno | client (`yearToDate`) |
+| Età, data di passaggio | da `birthDate` e policy | server (`beneficiaryAge`) + client |
+| Proiezione a 18 anni, glide path | `futureValue`, `glidePath` | client (`child-projection.ts`) |
+| Conto attivo, nascondi importi | preferenza per utente | server (`/me/preferences`) |
 
-## Modello di autorizzazione proposto (RBAC + ABAC)
+## Modello di autorizzazione
 
-### Principi
+### Principi (applicati dal backend)
 
 1. **Tenant isolation**: ogni riga di dominio ha `household_id`; nessuna query senza filtro di tenant.
-2. **Default deny per conto**: appartenere alla famiglia non dà accesso a nessun conto. L'accesso nasce solo da
-   un `AccountGrant` attivo (traduce "ognuno vede solo i conti a cui è stato invitato").
-3. **RBAC per i default, ABAC per le condizioni**: il ruolo dà un insieme di permessi; override per grant (gli
-   switch di 8.4) e attributi di contesto (importo, scadenza, età, KYC, tipo conto, simulazione) decidono il caso
-   concreto.
-4. **Proprietà ≠ accesso**: `OwnershipShare` serve a fisco e attribuzione patrimoniale; non concede permessi.
-   Un commercialista ha accesso senza quota; un figlio ha quota (100%) senza accesso fino a 14 anni.
-5. **Tre esiti, non due**: `Allow`, `Deny`, `RequiresApproval { approvers, min }` (soglia € 500, due firme).
+2. **Default deny per conto**: appartenere alla famiglia non dà accesso a nessun conto; l'accesso nasce solo da un grant
+   attivo e non scaduto.
+3. **RBAC per i default, override per grant**: il ruolo dà un insieme di permessi; gli switch di 8.4 sono override sul grant.
+4. **Proprietà ≠ accesso**: le quote servono a fisco e attribuzione patrimoniale; non concedono permessi.
+5. **Tre esiti, non due**: applicato (200/201), negato (403 con la chiave del permesso mancante, o `strong_auth_required`),
+   in attesa di approvazione (202 con la richiesta).
 
-### Permessi atomici
+### Permessi (quelli reali dell'API)
 
 | Permesso | Significato | UI che lo usa |
 |---|---|---|
 | `account.view` | vedere che il conto esiste, nome e membri | 8.1, 8.2 |
 | `balance.view` | saldo, posizioni, andamento | 2.1, 8.2, "Vedere il saldo" |
-| `reports.view` / `reports.export` | report, estratti, dati fiscali | sola lettura, commercialista |
-| `funds.deposit` | versare | "Versare e comprare", ruolo "Può versare" |
-| `orders.buy` | acquisti | "Versare e comprare" |
-| `orders.sell` | vendite | "Vendere e prelevare" |
-| `funds.withdraw` | prelievi | "Vendere e prelevare", "Due firme" |
-| `agent.use` | chiedere/eseguire proposte dell'agente sul conto | "Usare l'agente AI" |
-| `agent.approve` | approvare proposte dell'agente | "Le proposte arrivano a entrambi" |
-| `plan.edit` | target, piano, ribilanciamento | "Modificare target e piano" |
-| `members.invite` / `members.manage` | inviti, ruoli, override, revoca | 8.4, 8.5 |
-| `shares.edit` | modificare le quote | "Quote e tasse" |
-| `account.close_split` | chiudere o dividere | "Chiudi o dividi il conto" |
-| `gift_link.manage` | creare/revocare link regalo | 8.6 |
-| `goals.view` / `goals.edit` | obiettivi del conto | obiettivi condivisi |
+| `reports.view` | report e dati fiscali | sola lettura, commercialista |
+| `portfolio.write` | registrare posizioni, transazioni, versamenti | "Versare e comprare", ruolo "Può versare" |
+| `plan.edit` / `plan.approve` | bozze, target, piano del mese / firmare un piano | "Modificare target e piano", area 4 |
+| `budget.edit` | budget, ricorrenti, prestiti | area 5 |
+| `goals.edit` | obiettivi del conto | area 6 |
+| `agent.use` / `agent.approve` | usare l'agente sul conto / applicare le sue proposte | "Usare l'agente AI", area 7 |
+| `members.manage` | inviti, ruoli, override, revoca | 8.4, 8.5, 1.6 |
+| `account.manage` | quote, chiusura, policy figlio | 8.4 |
 
-"Vedere i tuoi conti personali" (switch di 8.4) **non è un permesso del cointestato**: è la concessione di un
-grant `viewer` sui conti personali del proprietario. In 8.4 deve diventare una scorciatoia che crea/revoca quei
-grant, non un flag sul conto cointestato.
+### Ruoli e permessi predefiniti (`backend/crates/api/src/authz.rs`)
 
-### Ruoli e permessi predefiniti
+| Ruolo | Permessi di default |
+|---|---|
+| `owner`, `co_owner` | tutti |
+| `guardian` | tutti (gestisce il conto del minore) |
+| `viewer`, `beneficiary` | `account.view`, `balance.view`, `reports.view` |
 
-| Permesso | owner | co_owner | depositor | viewer | guardian | beneficiary (14–17) |
-|---|---|---|---|---|---|---|
-| account.view | si | si | si | si | si | si |
-| balance.view | si | si | opz. | si | si | si |
-| reports.view / export | si | si | no | si | si | view |
-| funds.deposit | si | si | si | no | si | no |
-| orders.buy | si | si | no | no | si (vincolato al glide path) | no |
-| orders.sell | si | si (soglia) | no | no | approvazione | no |
-| funds.withdraw | si | si (soglia) | no | no | approvazione (2 tutori) | no |
-| agent.use | si | si | no | no | si | no |
-| agent.approve | si | si | no | no | si | no |
-| plan.edit | si | opz. | no | no | si | no |
-| members.invite / manage | si | si (consenso reciproco) | no | no | si (solo viewer) | no |
-| shares.edit | approvazione di tutti i titolari | idem | no | no | no | no |
-| account.close_split | approvazione di tutti i titolari | idem | no | no | approvazione 2 tutori | no |
-| gift_link.manage | si (solo child) | — | no | no | si | no |
+Regole aggiuntive: solo owner/co-owner invitano ruoli diversi da viewer e cambiano le quote; un tutore gestisce solo i
+viewer; restringere i permessi di un altro titolare richiede il suo consenso (approvazione); la chiusura di un conto
+condiviso richiede la firma di tutti i titolari; "Vedere i tuoi conti personali" è un grant `viewer` sul conto personale
+di chi condivide, non un permesso del cointestato.
 
-Note:
+## API backend usate
 
-- `owner` e `co_owner` differiscono solo per chi ha creato il conto; legalmente sono co-titolari. Restringere un
-  co-titolare (switch di 8.4) deve richiedere il suo consenso, altrimenti contraddice "Stessi poteri" di 8.5.
-- `depositor` ha senso solo se l'app muove davvero denaro (vedi lacune).
-- `viewer` deve avere `expiresAt` consigliato (commercialista: fine campagna dichiarativa).
+Tutte sotto `/api/v1`, autenticate salvo l'anteprima dell'invito.
 
-### Condizioni ABAC
+| Metodo e path | Request / Response | Chi | Schermata |
+|---|---|---|---|
+| `GET /auth/me` | → utente, persona, famiglia, conti con ruolo e permessi, conto attivo | autenticato | tutte |
+| `GET /household` | → famiglia e persone | membro | 8.2, 8.3, 8.6 |
+| `POST /household/persons` | `{ displayName, birthDate, kind: 'minor' }` → persona | admin | 8.3 |
+| `GET /accounts` | → conti con grant attivo, `totalValue` o `null` | autenticato | 2.1, 8.1–8.6 |
+| `POST /accounts` | `{ name, kind, beneficiaryPersonId? }` → `AccountDto` | membro adulto (non esterno) | 8.3 |
+| `POST /accounts/{id}/close` | → `AccountDto` o 202 | `account.manage` + strong auth | 8.4 |
+| `GET /accounts/{id}/members` | → `MemberDto[]` | `account.view` | 8.4 |
+| `PATCH /accounts/{id}/grants/{gid}` | `{ role?, permissionOverrides? }` → `MemberDto` o 202 | `members.manage` | 8.4 |
+| `DELETE /accounts/{id}/grants/{gid}` | — | `members.manage` | 8.4 |
+| `GET /accounts/{id}/shares` · `PUT` | `{ shares: [{ personId, shareBp }] }` → `SharesResponse` o 202 | `account.manage` (owner/co-owner) + strong auth | 8.2, 8.4 |
+| `GET /accounts/{id}/invitations` | → inviti pendenti | `account.view` | 8.4, 8.5 |
+| `POST /accounts/{id}/invitations` | `{ email, role, permissionOverrides?, accessExpiry }` → `CreatedInvitation` | `members.manage` | 8.5 |
+| `DELETE /accounts/{id}/invitations/{iid}` | — | `members.manage` | 8.4, 8.5 |
+| `GET /accounts/{id}/child-policy` | → `ChildPolicyDto` | `account.view` | 8.6 |
+| `GET /approvals` · `POST /approvals/{id}/decide` | `{ decision }` → `ApprovalDto` | approvatore + strong auth | 8.4, 8.6 |
+| `GET /goals` · `GET /accounts/{id}/goals` | → obiettivi | `account.view` | 8.2, 8.6 |
+| `GET /accounts/{id}/portfolio` · `/portfolio/history?range=1y` | → riepilogo, storico | `balance.view` | 8.2, 8.6 |
+| `GET /accounts/{id}/transactions?from=&limit=` | → transazioni | `balance.view` | 8.6 |
+| `GET` · `PATCH /me/preferences` | `{ activeAccountId?, hideAmounts? }` | autenticato | 2.1, 8.1, 8.2 |
 
-```text
-allow(subject, action, account, ctx) =
-     subject.household_id == account.household_id
-  && grant := active_grant(subject.person_id, account.id)
-  && grant.status == 'active' && (grant.expires_at is null || now() < grant.expires_at)
-  && effective(grant.role, grant.overrides).contains(action)
-  && kyc_ok(subject.user, action)            // azioni dispositive: identity_verified
-  && !(account.is_simulated && action.moves_real_money)   // sandbox: solo ordini simulati
-  && account.status in ('active')             // closing/transferred: sola lettura
-  && guardian_rules(account, subject, action) // vedi sotto
-  && beneficiary_rules(account, subject, ctx) // età >= beneficiaryViewAge per vedere
+Esistono nel backend ma il frontend non li usa ancora: `GET /invitations/{token}`, `POST /invitations/{token}/accept`,
+`POST /invitations/{token}/decline` (manca la schermata), `PUT /accounts/{id}/child-policy` (le regole dei tutori non si
+modificano), `PATCH /accounts/{id}` (rinomina), `PATCH /household`, `GET /approvals/{id}`, `GET /accounts/{id}/audit`,
+`GET /notifications`.
 
-requires_approval(...) se:
-  - action in (funds.withdraw, orders.sell) && ctx.amount > grant.approval_threshold
-        → approvatori = altri owner/co_owner, min 1          ("oltre € 500 serve la tua conferma")
-  - account.kind == 'child' && action in (funds.withdraw, account.close_split)
-        → approvatori = tutti i guardian attivi, min = policy.withdraw_approvals   ("due firme")
-  - action in (shares.edit, account.close_split, role_change di un co_owner)
-        → approvatori = tutti i titolari con quota > 0
-  - actor_kind == 'agent' → l'azione eredita i permessi della persona per cui agisce
-        e, se dispositiva, va sempre in ApprovalRequest verso chi ha agent.approve
-```
-
-Regole dei tutori:
-
-- Un `guardian` può operare solo **dentro** il conto figlio (versamenti, acquisti coerenti con il glide path);
-  i prelievi verso conti dei tutori richiedono tutte le firme e una causale (spese nell'interesse del minore).
-- A `beneficiaryViewAge` (14) un job crea un grant `beneficiary` in sola lettura, solo se il figlio ha un `User`
-  con identità verificata.
-- A `transferAge` (18) un job apre la transizione: notifica ai tutori a `T − transferNoticeDays`, al compimento
-  `status = 'transferred'`, il beneficiario diventa `owner` con quota 100% **dopo** il suo KYC e accettazione,
-  i grant `guardian` vengono revocati, i link regalo disattivati. Senza KYC il conto resta congelato in sola lettura.
-
-### Implementazione in Rust (Axum + SeaORM + PostgreSQL)
-
-- **Extractor `AuthContext`**: da JWT/sessione ricava `user_id`, `household_id` attivo, `person_id`, `kyc_level`,
-  `strong_auth_at`. Il cambio di household (un commercialista può servire più famiglie) emette un nuovo token.
-- **Modulo `authz`** puro e testabile:
-  `fn decide(ctx: &AuthContext, action: Action, account: &AccountFacts, grant: Option<&GrantFacts>, env: &Env) -> Decision`
-  con `Decision::{Allow, Deny(reason), RequiresApproval { approvers, min }}`. Tabella ruoli→permessi come
-  costante Rust (o tabella `role_permissions` se deve essere configurabile). In alternativa si può adottare un
-  motore di policy dichiarativo (es. Cedar), ma la logica qui è abbastanza contenuta da stare in codice.
-- **Scoping delle letture**: ogni repository riceve `AuthContext` e filtra con
-  `JOIN account_grants g ON g.account_id = a.id AND g.person_id = $person AND g.status = 'active' AND (g.expires_at IS NULL OR g.expires_at > now())`.
-  I totali di famiglia si calcolano lato server **solo** sui conti così filtrati.
-- **Difesa in profondità**: Row Level Security PostgreSQL su `household_id` e su `account_id ∈ visible_accounts(current_person)`,
-  impostando `app.person_id` / `app.household_id` per transazione (`SET LOCAL`).
-- **Azioni sensibili** (prelievi, quote, ruoli, chiusura): richiedono strong auth recente (PIN/biometria/2FA,
-  coerente con 1.7) e vanno sempre in `audit_events`.
-- **Scadenze**: job periodico che porta `expired` grant, inviti e link regalo scaduti; la verifica a runtime
-  controlla comunque `expires_at` (il job è solo pulizia).
-
-## API backend necessarie
-
-Tutte sotto `/api/v1`, autenticate; `{hid}` = household, `{aid}` = account. "Chi" indica il permesso richiesto.
-
-### Household e persone
-
-| Metodo e path | Request / Response | Chi |
-|---|---|---|
-| `GET /me` | → user, persone collegate, households, preferenze | autenticato |
-| `PATCH /me/preferences` | `{ activeAccountId?, hideAmounts? }` | autenticato |
-| `GET /households/{hid}` | → household, persone visibili | membro |
-| `POST /households/{hid}/people` | `{ displayName, birthDate, kind: 'minor' }` → Person | admin |
-| `GET /households/{hid}/overview` | → `{ total, ytdDelta, ytdPct, accounts: [{id, name, kind, value, sharePct, roleOfViewer}], byPerson: [{personId, value}], sharedGoals: [...] }` calcolato sui conti visibili (8.2, 2.1 "Famiglia €") | membro |
-
-### Conti
-
-| Metodo e path | Request / Response | Chi |
-|---|---|---|
-| `GET /households/{hid}/accounts` | → conti con grant attivo, raggruppati `mine` / `shared` (8.1), `value` omesso se manca `balance.view` | membro |
-| `POST /households/{hid}/accounts` | `{ name, kind, beneficiaryPersonId?, childPolicy?, initialShares? }` → Account (8.3); per `joint`/`child` restituisce anche il passo successivo (inviti) | adulto con KYC |
-| `GET /accounts/{aid}` | → dettaglio + `myPermissions[]` (la UI nasconde le azioni non permesse) | `account.view` |
-| `PATCH /accounts/{aid}` | `{ name }` | owner/co_owner |
-| `POST /accounts/{aid}/close` · `POST /accounts/{aid}/split` | → `ApprovalRequest` | `account.close_split` |
-| `GET /accounts/{aid}/child` | → età, obiettivo, proiezione, glide path, contributi, regole (8.6) | `balance.view` |
-| `PUT /accounts/{aid}/child-policy` | `ChildAccountPolicy` parziale | guardian (con approvazione degli altri tutori) |
-
-### Membri, permessi, quote
-
-| Metodo e path | Request / Response | Chi |
-|---|---|---|
-| `GET /accounts/{aid}/members` | → grant (persona, ruolo, scadenza, override, quota), inviti pendenti (8.4) | `account.view` |
-| `PATCH /accounts/{aid}/grants/{gid}` | `{ overrides?, approvalThresholdCents?, expiresAt? }`; su co_owner → ApprovalRequest | `members.manage` |
-| `DELETE /accounts/{aid}/grants/{gid}` | revoca; un titolare con quota non si revoca, si fa split | `members.manage` |
-| `GET /accounts/{aid}/shares` · `PUT /accounts/{aid}/shares` | `{ shares: [{personId, shareBp}], validFrom }` (somma 10000) → ApprovalRequest | `shares.edit` |
-
-### Inviti
-
-| Metodo e path | Request / Response | Chi |
-|---|---|---|
-| `POST /accounts/{aid}/invitations` | `{ email, role, overrides?, shareBp?, accessExpiry: 'never' \| '30d' \| 'fiscal' \| date }` → Invitation (8.5); valida ruolo vs tipo conto; invia email | `members.invite` |
-| `DELETE /accounts/{aid}/invitations/{iid}` | revoca ("Annulla" in 8.4) | `members.invite` |
-| `POST /accounts/{aid}/invitations/{iid}/resend` | rigenera token, nuova scadenza | `members.invite` |
-| `GET /invitations/{token}` | pubblico, → anteprima minima (chi invita, nome conto, ruolo), senza importi | chiunque col token |
-| `POST /invitations/{token}/accept` | richiede login + KYC del livello richiesto, email dell'utente = email invitata | invitato |
-| `POST /invitations/{token}/decline` | — | invitato |
-
-### Approvazioni (doppia firma, conferma oltre soglia)
-
-| Metodo e path | Request / Response | Chi |
-|---|---|---|
-| `GET /me/approvals?status=pending` | → richieste in cui sono approvatore | autenticato |
-| `POST /approvals/{rid}/decision` | `{ decision, strongAuthProof }` | approvatore designato |
-
-### Link regalo
-
-| Metodo e path | Request / Response | Chi |
-|---|---|---|
-| `POST /accounts/{aid}/gift-links` | `{ expiresAt?, maxPerContributionCents, maxTotalCents?, message? }` → `{ url }` | `gift_link.manage` |
-| `DELETE /accounts/{aid}/gift-links/{lid}` | revoca | `gift_link.manage` |
-| `GET /gift/{token}` | pubblico: nome di battesimo del figlio, messaggio; **nessun saldo** | chiunque |
-| `POST /gift/{token}/payments` | `{ payerName, payerEmail, amountCents, occasion }` → sessione di pagamento PSP | chiunque (rate limit, captcha) |
-| `POST /webhooks/psp` | conferma pagamento → `GiftContribution.settled` + movimento sul conto | PSP firmato |
-
-### Job ed eventi asincroni
-
-- `expire-access` (ogni ora): scadenza grant, inviti, link regalo; notifica all'owner "accesso del commercialista scaduto".
-- `child-milestones` (giornaliero): a 14 anni grant beneficiary; a 18 meno 90 giorni avviso tutori; a 18 anni
-  avvio transizione (vedi regole tutori).
-- `approval-expiry`: richieste non decise entro N giorni → `expired`, notifica al richiedente.
-- Eventi di dominio per notifiche e agente: `invitation.sent|accepted|expired`, `grant.changed`,
-  `shares.changed`, `approval.requested|decided`, `gift.received`, `account.transferred`.
-- Ricalcolo `overview` della famiglia dopo ogni sync delle piattaforme (area Posizioni).
+Mancano ancora: link regalo (`/accounts/{id}/gift-links`, pagina pubblica, PSP), divisione di un conto, rinvio di un invito,
+proiezione del conto figlio lato server.
 
 ## Incoerenze, lacune e domande aperte
 
-### Numeri che non tornano
+### Risolti dal backend
 
-- **8.2 / 8.1 / 2.1 — totale famiglia sbagliato**: `familyTotal` è una costante 29.840, ma i cinque conti in lista
-  sommano 31.080 (manca Carol). Le quote in 8.2 sommano 104,2%. Proposta: totale sempre calcolato lato server
-  sui conti visibili.
-- **8.2 — conteggi incoerenti**: caption "4 conti · 3 persone", donut "5 conti", store con 4 persone e 6 conti
-  (sandbox inclusa). Proposta: derivare entrambi dai dati, escludendo la sandbox.
-- **8.2 "Di chi è" ignora le quote**: divide ogni conto in parti uguali (`value / owners.length`) e l'etichetta
-  "cointestato 50/50" è fissa; se in 8.4 la quota diventa 70/30 la vista famiglia non cambia. Proposta: usare
-  `OwnershipShare`.
-- **8.6 — obiettivo 18% non coerente col saldo**: 3.150 / 25.000 = 12,6%, non 18% (Carol invece torna:
-  1.240 / 25.000 ≈ 5%). Lo stesso 18% fisso compare in 8.2 "Università Ethan".
-- **8.6 — "▲ € 410 quest'anno" vs contributi di € 1.650** (1.200 + 300 + 150): non è chiaro se 410 sia
-  rendimento, variazione netta o altro. Va definito.
-- **8.6 — rendimenti impliciti diversi**: per arrivare a 27.900 con 3.150 iniziali e 100 €/mese in 12 anni serve
-  circa 6,6% annuo; per Carol (1.240 + 60 €/mese per 15 anni → 24.300) serve circa 8,3% annuo, con un glide path
-  che scende verso il 30% azionario. Ipotesi di rendimento non dichiarate e non omogenee: rischio di comunicazione
-  ingannevole (le proiezioni devono esplicitare ipotesi e scenari).
-- **8.6 — grafico con serie scambiate**: la serie tratteggiata etichettata "Obiettivo" finisce a 26.739 mentre
-  l'obiettivo è 25.000; i campi `base`/`estimate` hanno nomi invertiti rispetto al loro uso.
-- **2.1 — conto attivo senza effetto**: cambiando conto, hero, piano e allocazione restano quelli di
-  `PortfolioStore` (12.480,35 del Personale). Il backend deve rendere ogni dato di portafoglio funzione di `accountId`.
+- **Totale famiglia e quote**: il totale è la somma dei conti visibili (simulazioni escluse) e le quote in 8.2 sommano
+  100%; caption e donut derivano dagli stessi dati.
+- **"Di chi è"** usa le quote reali (`/shares`), non più `value / owners.length`; l'etichetta "cointestato 50/50" viene
+  dalle quote.
+- **Conto attivo con effetto**: Home, allocazione, piano, budget e agente leggono i dati del conto attivo.
+- **8.3 crea davvero il conto** (anche il figlio, con la persona minore se serve) e porta al passo successivo sul conto
+  appena creato.
+- **8.4 e 8.6 usano l'id reale**: niente più membri del cointestato sotto il titolo di un altro conto; "Tutori e permessi"
+  apre i membri del conto figlio giusto.
+- **8.5 crea l'invito** con ruolo e scadenza; i ruoli proposti dipendono dal tipo di conto; il selettore contatti è quello
+  del sistema.
+- **Switch, quote, revoca inviti e chiusura** sono persistiti; le modifiche che toccano un altro titolare passano da
+  un'approvazione e restano visibili come "in attesa".
+- **8.6**: età, tutori e regole vengono dalla policy; contributi e delta dell'anno dalle transazioni e dallo storico; la
+  serie "Obiettivo" è ora la retta verso l'importo obiettivo (non più serie scambiate).
+- **Identità**: saluto e titoli usano il `displayName` reale.
+- **8.1** mostra tutti i conti visibili (anche quelli altrui in lettura), esclusi solo i chiusi.
 
-### Flussi rotti, no-op e destinazioni sbagliate
+### Ancora aperti
 
-- **8.6 menu "Tutori e permessi" → `/accounts/cointestato/members`**: porta ai membri del cointestato.
-- **8.4 per id diversi da `cointestato`** mostra i membri del cointestato col titolo dell'altro conto.
-- **8.3 "Passo 1 di 2"** senza passo 2: nessun conto viene creato, il nome è ignorato, "Per un figlio" apre il
-  conto di Ethan già esistente, "Continua · invita Mamma" è testo fisso.
-- **8.5 "Invia invito"** non crea l'invito; ruolo e scadenza ignorati; il selettore contatti reimposta sempre
-  `mamma@email.it`.
-- **8.4 "Chiudi o dividi il conto"** no-op; switch, quote e "Annulla" invito non persistiti.
-- **8.6 "Condividi" link regalo** cambia solo l'etichetta in "Copiato": niente link, niente clipboard, niente share sheet.
-- **2.1 card Personale/Cointestato** aprono il selettore invece di attivare il conto (doppio passaggio); la card
-  Ethan apre 8.6 senza attivare il conto: comportamento diverso per card simili.
-- **8.1 selezione immediata**: toccare una riga attiva il conto anche se poi si chiude lo sheet; "Cambia conto"
-  non conferma niente. Decidere: selezione con conferma, oppure selezione immediata senza bottone.
-- **8.1 conti mancanti**: `mamma` (sola lettura) e `carol` non compaiono; in 8.2 invece sì.
-- **8.2 riga Mamma non cliccabile**: un conto in sola lettura dovrebbe comunque essere consultabile (in lettura).
-  La riga Cointestato apre i membri anziché il conto.
-- **8.2 obiettivi "Università Ethan" e "Anticipo casa"** non esistono nello store obiettivi e non sono cliccabili.
-- **1.6 "Aggiungi persona" → `/accounts/cointestato/invite`**: aggiungere un profilo sul dispositivo viene
-  confuso con l'invito a un conto specifico.
+- **Accettazione degli inviti**: nessuna schermata per `/invitations/:token` (route aperta in `app.routes.ts` ma assente in
+  `SCREENS`); il link creato in 8.5 porta alla Home/login. Va aggiunta una schermata con anteprima pubblica, accetta/rifiuta
+  e, per chi non ha un account, registrazione con ritorno all'invito. Non è chiaro se il backend invii l'email: la UI
+  mostra il link da condividere a mano.
+- **Link regalo**: "Condividi" cambia solo l'etichetta; non esiste un endpoint (D2: fuori dalla v1). Il testo della card
+  promette ancora "Parenti e amici versano senza app".
+- **Proiezione del figlio nel client** con rendimento di default 5% e glide path lineare fino al 30%: ipotesi non mostrate
+  all'utente (rischio di comunicazione ingannevole), e il glide path disegnato non viene applicato a nulla.
+- **Regole dei tutori in sola lettura**: la policy si legge ma non si modifica (manca l'uso di `PUT /child-policy`).
+- **2.1 card personale/cointestato** aprono il selettore invece di attivare il conto; la card figlio apre 8.6 senza
+  attivarlo: comportamento diverso per card simili.
+- **8.1 selezione immediata**: toccare una riga attiva il conto anche se poi si chiude lo sheet; "Cambia conto" non
+  conferma niente.
+- **8.2 riga del personale altrui non cliccabile** e riga cointestato che apre i membri anziché il conto.
+- **"Nascondi importi" non rispettato ovunque**: 8.1 (saldi, totale famiglia, sfondo) e 8.6 (saldo, contributi, obiettivo)
+  mostrano sempre gli importi; maschera diversa tra Home (`••••`) e Famiglia (`•••`).
+- **"Chiudi o dividi il conto"**: si può solo chiudere.
+- **Quote con più di due titolari**: lo slider supporta solo due persone.
+- **1.6 "Aggiungi persona" → `/accounts/{id}/invite`**: aggiungere un profilo sul dispositivo resta confuso con l'invito
+  al conto attivo.
+- **Soglia di conferma** (`approvalThreshold`): esiste sul grant ed è mostrata nello switch, ma l'app non muove denaro e non
+  c'è un flusso che la applichi.
+- **Totale famiglia per chi guarda**: Papà e Mamma vedono insiemi diversi; la UI dovrebbe dire "i conti che vedi".
+- **Scadenza "Anno fiscale"**: va definita una data concreta (es. fine campagna dichiarativa) o un selettore data.
 
 ### Concetti ambigui
 
-- **Cosa è un "conto"**: aggregato di piattaforme esterne (Fineco, Binance, Illimity) o conto custodito
-  dall'app? Permessi come "Versare", "Prelevare", "Due firme per i prelievi" e il link regalo presuppongono che
-  l'app muova denaro. Se è un aggregatore (lettura via open banking e API broker), quei permessi vanno ridefiniti
-  come *autorizzazioni a proporre/eseguire ordini tramite le piattaforme collegate* o rimossi. Domanda aperta
-  bloccante per il backend.
-- **Cointestato logico vs legale**: un conto "cointestato" in app composto da conti esterni intestati a una sola
-  persona non è un cointestato legale; le quote in app non cambiano chi è il titolare presso il broker né chi
-  paga le imposte. Chiarire se le quote sono solo per la vista o hanno valore fiscale.
-- **`readonly` in 8.3 è un tipo di conto?** No: è un modo di condividere un conto esistente (grant `viewer`).
-  Va tolto da 8.3 o trasformato in "Condividi un conto esistente".
-- **Co-titolare "stessi poteri" (8.5) vs switch limitabili dall'owner (8.4)**: contraddizione. Proposta:
-  co-titolari simmetrici; le limitazioni richiedono consenso; per accessi limitati usare `depositor`/`viewer`.
-- **"Vedere i tuoi conti personali" (8.4)** è sul conto sbagliato: è una condivisione dei conti personali, non un
-  permesso del cointestato. Inoltre Papà vede il personale di Mamma in sola lettura mentre Mamma non vede quello
-  di Papà: asimmetria possibile ma da rendere esplicita e reversibile da chi condivide.
-- **Invito pendente per Mamma (8.4)** mentre Mamma risulta già co-titolare al 50%: o è membro o è invitata.
-- **Scadenza "Anno fiscale"** in Italia coincide con l'anno solare; il commercialista "fino al 30 giu" suggerisce
-  piuttosto la scadenza della dichiarazione. Definire date concrete (es. "fino al 30 settembre") o selettore data.
-- **Soglia € 500** fissa nel testo: deve essere configurabile, e va chiarito se è per singola operazione o cumulata
-  (aggirabile con più prelievi da 499 €).
-- **"Le proposte arrivano a entrambi"**: serve una regola su chi approva (uno qualsiasi o tutti) e su cosa succede
-  se i co-titolari decidono in modo opposto.
-- **Totale famiglia per chi guarda**: Papà vede 5 conti, Mamma vedrebbe un insieme diverso; "Famiglia €" non è
-  un numero unico della famiglia. La UI dovrebbe dire "i conti che vedi".
-- **Quote con più di due titolari**: la UI (slider) e il mock supportano solo due persone.
-- **Identità**: mockup "Ciao, Marco" e avatar "M" sul Personale; app "Papà" e iniziale "P". Il saluto in Home usa
-  `me().name` = "Papà". Serve un `displayName` reale distinto dal ruolo familiare.
-- **Conto figlio**: `owners: ['ethan']` mentre i tutori stanno solo nel testo; `Person.role` è testo libero
-  ("Figlio · 6 anni") anziché data di nascita. Carol non ha età nello store ma 3 anni in 8.6.
+- **Cointestato logico vs legale**: un conto "cointestato" in app composto da conti esterni intestati a una sola persona non
+  è un cointestato legale; le quote in app non cambiano chi è il titolare presso il broker né chi paga le imposte.
+  Chiarire se le quote hanno valore fiscale (oggi servono a "Di chi è").
+- **Co-titolare "stessi poteri" (8.5) vs switch limitabili (8.4)**: risolto in parte, perché restringere un titolare
+  richiede il suo consenso; resta da decidere se ha senso offrire lo switch.
+- **"Le proposte arrivano a entrambi"**: serve una regola su chi approva (uno qualsiasi o tutti) le proposte dell'agente.
 
 ### Privacy e sicurezza
 
-- **"Nascondi importi" non rispettato ovunque**: 8.1 (saldi e totale famiglia) e 8.6 (saldo, contributi,
-  obiettivo) mostrano sempre gli importi; maschera diversa tra Home (`••••`) e Famiglia (`•••`); l'icona occhio ha
-  semantica opposta tra Home (mostra l'azione) e Famiglia (mostra lo stato). La preferenza va per utente/dispositivo.
-- **Profili su dispositivo condiviso (1.6/1.7)**: più persone sullo stesso telefono con PIN per profilo. Ogni
-  profilo deve avere una sessione/token separato lato server; il PIN locale non può sostituire l'autenticazione.
-- **Commercialista ed esterni**: devono vedere solo i conti concessi, mai la vista famiglia aggregata né gli altri
-  membri oltre al necessario; accesso a scadenza con revoca immediata e log degli accessi.
-- **Inviti**: token monouso con hash in DB, scadenza breve, legato all'email; accettazione solo da utente con quella
-  email verificata; anteprima pubblica senza importi; rate limit sull'invio (evitare spam e enumerazione).
-- **Verifica identità** ("dovrà confermare la sua identità"): flusso assente. Per co-titolari e tutori serve KYC
-  completo; per i lettori almeno email verificata e 2FA.
-- **Agente AI**: deve agire con i permessi della persona per cui opera, mai con permessi propri; ogni azione
-  dispositiva in un conto condiviso passa da `ApprovalRequest`.
+- **Profili su dispositivo condiviso (1.6/1.7)**: ogni profilo ha una sessione server separata; il PIN locale (D8) non
+  sostituisce l'autenticazione.
+- **Commercialista ed esterni**: vedono solo i conti concessi, ma 8.2 e 8.1 sono comunque raggiungibili e mostrano i loro
+  conti visibili; servono log degli accessi consultabili dall'owner (l'audit c'è lato server, non in UI).
+- **Inviti**: token monouso con hash e scadenza, accettazione solo con la stessa email (fatto). Mancano verifica di identità
+  per co-titolari e tutori e un rate limit visibile sull'invio.
+- **Agente AI**: agisce con i permessi della persona per cui opera (D9); le sue proposte su un conto condiviso richiedono
+  `agent.approve`.
 
 ### Rischi regolamentari
 
-- **Minori**: in Italia i beni del minore sono amministrati da entrambi i genitori (responsabilità genitoriale);
-  gli atti di straordinaria amministrazione possono richiedere l'autorizzazione del giudice tutelare. "Tutore" ha
-  un significato giuridico specifico (diverso dal genitore); "due firme" è un buon default ma non sostituisce le
-  autorizzazioni di legge. Va previsto un caso "genitore unico/affidatario" e la revoca di un tutore (separazioni).
-- **Passaggio automatico a 18 anni**: il trasferimento richiede consenso, identificazione e onboarding del neo
-  maggiorenne; non può essere completamente automatico.
-- **Visibilità a 14 anni**: coincide con l'età del consenso digitale in Italia, ma richiede un account del minore
-  e un'informativa adatta.
-- **Link regalo**: incassare denaro da terzi "senza app" è un servizio di pagamento (PSD2, istituto di pagamento
-  o PSP terzo) con obblighi antiriciclaggio (identificazione del pagatore, limiti, segnalazioni). Proposta: PSP
-  esterno, importi massimi per versamento e per anno, nome ed email del pagatore obbligatori, link revocabile e a
-  scadenza, nessun dato del minore oltre al nome di battesimo nella pagina pubblica.
-- **Quote e tasse**: se le quote hanno effetto fiscale, la modifica deve essere consensuale, storicizzata e
-  documentata; il backend non deve permettere modifiche unilaterali o retroattive.
-- **Conti di prova**: devono essere marcati come simulati in ogni schermata, report ed esportazione, esclusi da
-  totali e da qualunque esecuzione reale (anche da parte dell'agente).
+- **Minori**: in Italia i beni del minore sono amministrati da entrambi i genitori; gli atti di straordinaria
+  amministrazione possono richiedere l'autorizzazione del giudice tutelare. "Due firme" è un buon default ma non sostituisce
+  le autorizzazioni di legge. Va previsto il caso "genitore unico/affidatario" e la revoca di un tutore.
+- **Passaggio a 18 anni** e **visibilità a 14 anni**: richiedono consenso, identificazione e un account del minore; non
+  possono essere completamente automatici.
+- **Link regalo**: incassare denaro da terzi è un servizio di pagamento (PSD2, AML); resta fuori dalla v1 (D2).
+- **Quote e tasse**: se le quote hanno effetto fiscale, la modifica deve essere consensuale, storicizzata e documentata
+  (consensuale e storicizzata già oggi).
+- **Conti di prova**: marcati come simulati ed esclusi dal totale famiglia e da 8.2; va verificato che lo siano anche in
+  report ed esportazioni.
