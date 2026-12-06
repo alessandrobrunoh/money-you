@@ -20,6 +20,7 @@ use sea_orm::{
     QueryFilter, Set, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -40,32 +41,45 @@ const NOT_ENABLED: &str = "La verifica in due passaggi non è attiva";
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TotpSetupResponse {
     /// Base32 secret, for manual entry.
     pub secret: String,
     /// `otpauth://` URI to render as a QR code.
     pub otpauth_uri: String,
+    /// Code length.
+    #[schema(example = 6)]
     pub digits: u32,
+    /// Seconds each code lasts.
+    #[schema(example = 30)]
     pub period: i64,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
+#[schema(as = TotpCodeRequest)]
 pub struct CodeRequest {
+    /// Current 6-digit code from the authenticator app.
     #[validate(length(min = 6, max = 16, message = "Codice non valido"))]
+    #[schema(example = "123456")]
     pub code: String,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Exactly one of `code` or `password`.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
+#[schema(as = TotpDisableRequest)]
 pub struct DisableRequest {
+    /// Current 6-digit code from the authenticator app.
     #[validate(length(min = 6, max = 16, message = "Codice non valido"))]
+    #[schema(example = "123456")]
     pub code: Option<String>,
+    /// The account password.
     #[validate(length(min = 1, max = 256, message = "Inserisci la password"))]
+    #[schema(format = Password)]
     pub password: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryCodesResponse {
     /// Shown once: only their hashes are stored.
@@ -76,6 +90,18 @@ pub struct RecoveryCodesResponse {
 
 /// `POST /auth/totp/setup`: start (or restart) enrolment with a fresh secret. Needs strong auth; 409 when two-step
 /// verification is already on (disable it first).
+#[utoipa::path(
+    post,
+    path = "/auth/totp/setup",
+    tag = "auth",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Nuovo segreto da aggiungere all'app di autenticazione", body = TotpSetupResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`strong_auth_required`: serve `POST /auth/strong-auth`", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Verifica in due passaggi già attiva", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn setup(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<TotpSetupResponse>> {
     user.require_strong_auth()?;
     let account = users::Entity::find_by_id(user.user_id).one(&state.db).await?.ok_or(ApiError::Unauthorized)?;
@@ -105,6 +131,21 @@ pub(super) async fn setup(State(state): State<AppState>, user: AuthUser) -> ApiR
 
 /// `POST /auth/totp/confirm {code}`: the first code from the app turns two-step verification on and returns
 /// 10 recovery codes (shown once).
+#[utoipa::path(
+    post,
+    path = "/auth/totp/confirm",
+    tag = "auth",
+    security(("bearer" = [])),
+    request_body = CodeRequest,
+    responses(
+        (status = 200, description = "Verifica attiva; codici di recupero mostrati una sola volta", body = RecoveryCodesResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`invalid_code`: codice errato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Configurazione non avviata o verifica già attiva", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+        (status = 429, description = "Troppi codici errati (`Retry-After`)", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn confirm(
     State(state): State<AppState>,
     user: AuthUser,
@@ -137,6 +178,22 @@ pub(super) async fn confirm(
 
 /// `POST /auth/totp/disable {code | password}`: turn two-step verification off. Needs strong auth plus a current
 /// code or the password; removes the secret and the recovery codes and emails a security notice.
+#[utoipa::path(
+    post,
+    path = "/auth/totp/disable",
+    tag = "auth",
+    security(("bearer" = [])),
+    request_body = DisableRequest,
+    responses(
+        (status = 204, description = "Verifica in due passaggi disattivata"),
+        (status = 400, description = "Serve `code` oppure `password`, uno solo", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`strong_auth_required`, oppure `invalid_credentials`: codice o password errati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Verifica in due passaggi non attiva", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+        (status = 429, description = "Troppi codici errati (`Retry-After`)", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn disable(
     State(state): State<AppState>,
     user: AuthUser,
@@ -172,6 +229,18 @@ pub(super) async fn disable(
 }
 
 /// `POST /auth/recovery-codes/regenerate`: replace every recovery code with 10 new ones. Needs strong auth.
+#[utoipa::path(
+    post,
+    path = "/auth/recovery-codes/regenerate",
+    tag = "auth",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Nuovi codici di recupero (i precedenti smettono di valere)", body = RecoveryCodesResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`strong_auth_required`: serve `POST /auth/strong-auth`", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Verifica in due passaggi non attiva", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn regenerate_recovery_codes(
     State(state): State<AppState>,
     user: AuthUser,

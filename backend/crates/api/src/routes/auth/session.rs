@@ -14,6 +14,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use utoipa::ToSchema;
 use validator::Validate;
 
 use super::{
@@ -37,41 +38,52 @@ const REUSE_GRACE: chrono::Duration = chrono::Duration::seconds(10);
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterRequest {
     #[validate(email(message = "Indirizzo email non valido"))]
+    #[schema(format = "email", example = "mario.rossi@example.com")]
     pub email: String,
+    /// 10 to 256 characters.
     #[validate(length(min = 10, max = 256, message = "La password deve avere da 10 a 256 caratteri"))]
+    #[schema(format = Password, min_length = 10, max_length = 256)]
     pub password: String,
     #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
+    #[schema(example = "Mario Rossi", min_length = 1, max_length = 80)]
     pub display_name: String,
+    /// Defaults to "La mia famiglia".
     #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
+    #[schema(min_length = 1, max_length = 80)]
     pub household_name: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
     pub device: DeviceInfo,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginRequest {
     #[validate(email(message = "Indirizzo email non valido"))]
+    #[schema(format = "email", example = "mario.rossi@example.com")]
     pub email: String,
     #[validate(length(min = 1, max = 256, message = "Inserisci la password"))]
+    #[schema(format = Password)]
     pub password: String,
     #[serde(flatten)]
     #[validate(nested)]
     pub device: DeviceInfo,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Second login step: the `mfaToken` plus exactly one of `code` or `recoveryCode`.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MfaLoginRequest {
+    /// From the `POST /auth/login` challenge (valid 5 minutes).
     #[validate(length(min = 1, max = 2048, message = "Accesso scaduto: inserisci di nuovo email e password"))]
     pub mfa_token: String,
     /// 6-digit code from the authenticator app.
     #[validate(length(min = 6, max = 16, message = "Codice non valido"))]
+    #[schema(example = "123456")]
     pub code: Option<String>,
     /// One of the single-use recovery codes.
     #[validate(length(min = 1, max = 32, message = "Codice di recupero non valido"))]
@@ -79,14 +91,14 @@ pub struct MfaLoginRequest {
 }
 
 /// `POST /auth/login` answers the usual tokens, or the MFA challenge when two-step verification is on.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(untagged)]
 pub enum LoginResponse {
     Tokens(TokenResponse),
     Mfa(MfaChallenge),
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MfaChallenge {
     /// Always `true`.
@@ -94,35 +106,59 @@ pub struct MfaChallenge {
     /// Pass to `POST /auth/login/mfa`.
     pub mfa_token: String,
     /// MFA-token lifetime in seconds.
+    #[schema(example = 300)]
     pub expires_in: i64,
+    /// Always `["totp", "recovery_code"]`.
+    #[schema(value_type = Vec<String>)]
     pub methods: [&'static str; 2],
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshRequest {
     pub refresh_token: String,
 }
 
-/// Exactly one of `password` or `code` (TOTP).
-#[derive(Debug, Deserialize, Validate)]
+/// Step-up: exactly one of `password` or `code` (TOTP, only when two-step verification is on). Unlocks sensitive
+/// actions on this session for 5 minutes.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 pub struct StrongAuthRequest {
+    /// The account password.
     #[validate(length(min = 1, max = 256, message = "Inserisci la password"))]
+    #[schema(format = Password)]
     pub password: Option<String>,
+    /// Current 6-digit code from the authenticator app.
     #[validate(length(min = 6, max = 16, message = "Codice non valido"))]
+    #[schema(example = "123456")]
     pub code: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangePasswordRequest {
+    /// Step-up: the password in use now.
+    #[schema(format = Password)]
     pub current_password: String,
+    /// 10 to 256 characters.
+    #[schema(format = Password, min_length = 10, max_length = 256)]
     #[validate(length(min = 10, max = 256, message = "La password deve avere da 10 a 256 caratteri"))]
     pub new_password: String,
 }
 
 // ---------- handlers ----------
 
+/// Create a user with their household and personal account, open a session and email the verification link.
+#[utoipa::path(
+    post,
+    path = "/auth/register",
+    tag = "auth",
+    request_body = RegisterRequest,
+    responses(
+        (status = 201, description = "Utente creato, sessione aperta", body = TokenResponse),
+        (status = 409, description = "Email già registrata", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -173,6 +209,20 @@ pub(super) async fn register(
 }
 
 /// Check the password. Without two-step verification this opens the session; with it, it returns an MFA token.
+///
+/// Clients tell the two answers apart by `mfaRequired`.
+#[utoipa::path(
+    post,
+    path = "/auth/login",
+    tag = "auth",
+    request_body = LoginRequest,
+    responses(
+        (status = 200, description = "Token della sessione, oppure richiesta del secondo fattore", body = LoginResponse),
+        (status = 401, description = "Credenziali errate", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+        (status = 429, description = "Troppi tentativi o account bloccato (`Retry-After`)", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn login(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -220,6 +270,19 @@ pub(super) async fn login(
 }
 
 /// Second login step: exchange the MFA token and a TOTP or recovery code for a session.
+#[utoipa::path(
+    post,
+    path = "/auth/login/mfa",
+    tag = "auth",
+    request_body = MfaLoginRequest,
+    responses(
+        (status = 200, description = "Sessione aperta", body = TokenResponse),
+        (status = 400, description = "Serve `code` oppure `recoveryCode`, uno solo", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Token MFA scaduto o codice errato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+        (status = 429, description = "Troppi tentativi o account bloccato (`Retry-After`)", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn login_mfa(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -270,6 +333,16 @@ pub(super) async fn login_mfa(
 
 /// Rotate the refresh token: the old one stops working as soon as the new one is issued. Presenting an old one
 /// later revokes the session (see [`REUSE_GRACE`]).
+#[utoipa::path(
+    post,
+    path = "/auth/refresh",
+    tag = "auth",
+    request_body = RefreshRequest,
+    responses(
+        (status = 200, description = "Nuovi token (il refresh token precedente smette di valere)", body = TokenResponse),
+        (status = 401, description = "Refresh token non valido, scaduto o revocato", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn refresh(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -301,12 +374,40 @@ pub(super) async fn refresh(
     Ok(Json(TokenResponse { access_token, refresh_token, token_type: "Bearer", expires_in, session_id }))
 }
 
+/// Sign out: revoke this session.
+#[utoipa::path(
+    post,
+    path = "/auth/logout",
+    tag = "auth",
+    security(("bearer" = [])),
+    responses(
+        (status = 204, description = "Sessione chiusa"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn logout(State(state): State<AppState>, user: AuthUser) -> ApiResult<StatusCode> {
     revoke(&state.db, user.user_id, user.session_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Re-enter the password, or a TOTP code, to unlock sensitive actions on this session for a few minutes.
+///
+/// Endpoints that need it answer 403 `strong_auth_required` until this succeeds (valid 5 minutes).
+#[utoipa::path(
+    post,
+    path = "/auth/strong-auth",
+    tag = "auth",
+    security(("bearer" = [])),
+    request_body = StrongAuthRequest,
+    responses(
+        (status = 204, description = "Autenticazione forte valida per 5 minuti"),
+        (status = 400, description = "Serve `password` oppure `code`, uno solo", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`invalid_credentials`: password o codice errati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+        (status = 429, description = "Troppi codici errati (`Retry-After`)", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn strong_auth(
     State(state): State<AppState>,
     user: AuthUser,
@@ -336,6 +437,19 @@ pub(super) async fn strong_auth(
 }
 
 /// Change the password and sign out every other device.
+#[utoipa::path(
+    post,
+    path = "/auth/password",
+    tag = "auth",
+    security(("bearer" = [])),
+    request_body = ChangePasswordRequest,
+    responses(
+        (status = 204, description = "Password cambiata, altri dispositivi disconnessi"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`invalid_credentials`: password attuale errata", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn change_password(
     State(state): State<AppState>,
     user: AuthUser,

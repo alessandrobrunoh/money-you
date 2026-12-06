@@ -48,6 +48,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use entity::{security_events, sessions, users};
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, sea_query::Expr};
 use serde::{Deserialize, Serialize};
+use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -83,23 +84,32 @@ pub fn router() -> Router<AppState> {
 
 // ---------- shared DTOs ----------
 
-#[derive(Debug, Default, Deserialize, Validate)]
+/// The device opening the session, shown in the device list.
+#[derive(Debug, Default, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceInfo {
+    /// Defaults to the `User-Agent`.
     #[validate(length(max = 120, message = "Il nome del dispositivo può avere al massimo 120 caratteri"))]
+    #[schema(example = "iPhone di Mario", max_length = 120)]
     pub device_name: Option<String>,
-    /// `web`, `ios`, `android`, `desktop`.
+    /// `web`, `ios`, `android`, `desktop`; defaults to `web`.
     #[validate(length(max = 20, message = "Piattaforma non valida"))]
+    #[schema(example = "ios", max_length = 20)]
     pub platform: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenResponse {
+    /// JWT for `Authorization: Bearer`.
     pub access_token: String,
+    /// Opaque; exchange it at `POST /auth/refresh` (single use, rotates).
     pub refresh_token: String,
+    /// Always `Bearer`.
+    #[schema(value_type = String, example = "Bearer")]
     pub token_type: &'static str,
     /// Access-token lifetime in seconds.
+    #[schema(example = 900)]
     pub expires_in: i64,
     pub session_id: Uuid,
 }
@@ -220,7 +230,59 @@ async fn security_event_with(
     Ok(())
 }
 
-/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]).
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    utoipa::openapi::OpenApi::default()
+    #[derive(OpenApi)]
+    #[openapi(
+        paths(
+            session::register,
+            session::login,
+            session::login_mfa,
+            session::refresh,
+            session::logout,
+            session::strong_auth,
+            session::change_password,
+            email::forgot_password,
+            email::reset_password,
+            email::verify_email,
+            email::resend_verification,
+            account::me,
+            account::list_sessions,
+            account::revoke_session,
+            account::revoke_other_sessions,
+            account::list_security_events,
+            two_factor::setup,
+            two_factor::confirm,
+            two_factor::disable,
+            two_factor::regenerate_recovery_codes,
+        ),
+        components(schemas(
+            DeviceInfo,
+            TokenResponse,
+            session::RegisterRequest,
+            session::LoginRequest,
+            session::MfaLoginRequest,
+            session::LoginResponse,
+            session::MfaChallenge,
+            session::RefreshRequest,
+            session::StrongAuthRequest,
+            session::ChangePasswordRequest,
+            email::TokenRequest,
+            email::ForgotPasswordRequest,
+            email::ResetPasswordRequest,
+            account::MeResponse,
+            account::UserDto,
+            account::PersonDto,
+            account::HouseholdDto,
+            account::AccountAccessDto,
+            account::SessionDto,
+            account::SecurityEventDto,
+            two_factor::TotpSetupResponse,
+            two_factor::CodeRequest,
+            two_factor::DisableRequest,
+            two_factor::RecoveryCodesResponse,
+        ))
+    )]
+    struct Doc;
+    Doc::openapi()
 }
