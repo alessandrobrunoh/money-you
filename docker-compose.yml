@@ -1,0 +1,66 @@
+# Money You, full stack: PostgreSQL 17 + API (Rust) + web (Angular on nginx, proxying /api/ to the API).
+#
+#   docker compose up --build        # then open http://localhost:8081 (demo login: papa@demo.money-you.app / demo-password)
+#   docker compose down -v           # stop and delete the database volume
+#
+# API settings: backend/.env.example gives local defaults (including a development-only JWT_SECRET and SEED_DEMO=true);
+# backend/.env, if present, overrides them. Compose itself sets the values that depend on this topology
+# (APP_ADDR, DATABASE_URL, PUBLIC_APP_URL). See docs/07-deploy.md for every variable and the production checklist.
+# Needs Docker Compose 2.24+ (optional env_file entries).
+
+name: money-you
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-money_you}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-money_you}
+      POSTGRES_DB: ${POSTGRES_DB:-money_you}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    # Not published: use `docker compose exec postgres psql -U money_you`. The dev database for `cargo run` is
+    # backend/docker-compose.yml (port 5432).
+
+  api:
+    build:
+      context: backend
+    image: money-you-api:local
+    restart: unless-stopped
+    env_file:
+      - path: backend/.env.example
+        required: true
+      - path: backend/.env
+        required: false
+    environment:
+      APP_ADDR: 0.0.0.0:8080
+      DATABASE_URL: postgres://${POSTGRES_USER:-money_you}:${POSTGRES_PASSWORD:-money_you}@postgres:5432/${POSTGRES_DB:-money_you}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:8081}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Not published: the browser reaches it through web at /api/. For direct access add
+    #   ports: ["127.0.0.1:8080:8080"]
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    image: money-you-web:local
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://api:8080
+    ports:
+      - "${WEB_PORT:-8081}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:

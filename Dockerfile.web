@@ -1,0 +1,42 @@
+# syntax=docker/dockerfile:1
+#
+# Money You web: the Angular app served by nginx, which also proxies /api/ to the API container.
+# Build from the repository root:
+#   docker build -f Dockerfile.web -t money-you-web .
+# Runtime environment: API_UPSTREAM (default http://api:8080).
+
+ARG NODE_VERSION=24
+ARG NGINX_VERSION=1.30
+
+# --- build ---------------------------------------------------------------------------------------------------------
+FROM node:${NODE_VERSION}-alpine AS build
+WORKDIR /app
+ENV NG_CLI_ANALYTICS=false
+
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+# Everything the build reads (angular.json, tsconfig*.json, ngsw-config.json, public/, src/…); .dockerignore keeps
+# out node_modules, dist, backend/, docs/ and the rest.
+COPY . .
+RUN npx ng build --configuration production
+
+# Allow index.html's inline scripts by hash in the CSP (see nginx/csp-hashes.mjs).
+RUN node nginx/csp-hashes.mjs dist/money-you/browser/index.html nginx/security-headers.conf.template \
+    > security-headers.conf
+
+# --- runtime -------------------------------------------------------------------------------------------------------
+FROM nginx:${NGINX_VERSION}-alpine AS runtime
+
+ENV API_UPSTREAM=http://api:8080 \
+    NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+
+RUN rm -f /etc/nginx/conf.d/default.conf
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=build /app/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY --from=build /app/dist/money-you/browser /usr/share/nginx/html
+
+EXPOSE 80
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1/healthz || exit 1
