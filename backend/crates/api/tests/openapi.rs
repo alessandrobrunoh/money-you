@@ -99,6 +99,77 @@ async fn catalog_routes_are_documented() {
 }
 
 #[tokio::test]
+async fn portfolio_routes_are_documented() {
+    let doc = openapi_doc().await;
+    assert_documented(
+        &doc,
+        &[
+            ("/accounts/{account_id}/portfolio", "get"),
+            ("/accounts/{account_id}/portfolio/history", "get"),
+            ("/accounts/{account_id}/portfolio/snapshots", "post"),
+            ("/accounts/{account_id}/categories", "get"),
+            ("/accounts/{account_id}/categories", "post"),
+            ("/accounts/{account_id}/categories/{id}", "patch"),
+            ("/accounts/{account_id}/categories/{id}", "delete"),
+            ("/accounts/{account_id}/connections", "get"),
+            ("/accounts/{account_id}/connections", "post"),
+            ("/accounts/{account_id}/connections/{id}", "patch"),
+            ("/accounts/{account_id}/connections/{id}", "delete"),
+            ("/accounts/{account_id}/connections/{id}/sync", "post"),
+            ("/accounts/{account_id}/holdings", "get"),
+            ("/accounts/{account_id}/holdings", "post"),
+            ("/accounts/{account_id}/holdings/{id}", "get"),
+            ("/accounts/{account_id}/holdings/{id}", "patch"),
+            ("/accounts/{account_id}/holdings/{id}", "delete"),
+            ("/accounts/{account_id}/transactions", "get"),
+            ("/accounts/{account_id}/transactions", "post"),
+            ("/accounts/{account_id}/transactions/{id}/reverse", "post"),
+            ("/accounts/{account_id}/recurring-investments", "get"),
+            ("/accounts/{account_id}/recurring-investments", "post"),
+            ("/accounts/{account_id}/recurring-investments/{id}", "patch"),
+            ("/accounts/{account_id}/recurring-investments/{id}", "delete"),
+            ("/accounts/{account_id}/alerts", "get"),
+            ("/accounts/{account_id}/alerts", "post"),
+            ("/accounts/{account_id}/alerts/{id}", "patch"),
+            ("/accounts/{account_id}/alerts/{id}", "delete"),
+            ("/accounts/{account_id}/imports", "get"),
+            ("/accounts/{account_id}/imports", "post"),
+            ("/accounts/{account_id}/imports/csv", "post"),
+            ("/accounts/{account_id}/imports/{id}", "get"),
+            ("/accounts/{account_id}/imports/{id}/confirm", "post"),
+            ("/accounts/{account_id}/imports/{id}/reject", "post"),
+            ("/accounts/{account_id}/taxes", "get"),
+        ],
+    );
+    // The reversal body is optional.
+    let reverse = &doc["paths"]["/accounts/{account_id}/transactions/{id}/reverse"]["post"];
+    assert_ne!(reverse["requestBody"]["required"], true, "the reversal body is optional");
+    let schemas = &doc["components"]["schemas"];
+    for name in [
+        "PortfolioSummary",
+        "PortfolioHistory",
+        "PortfolioSnapshot",
+        "AssetCategory",
+        "PortfolioConnection",
+        "Holding",
+        "HoldingDetail",
+        "PortfolioTransaction",
+        "TransactionPage",
+        "RecordedTransaction",
+        "RecurringInvestment",
+        "PriceAlert",
+        "PortfolioImport",
+        "ImportRow",
+        "CsvDetection",
+        "TaxReport",
+        "TaxRegime",
+        "TaxLossPool",
+    ] {
+        assert!(schemas[name].is_object(), "schema {name}");
+    }
+}
+
+#[tokio::test]
 async fn plans_routes_are_documented() {
     let doc = openapi_doc().await;
     assert_documented(

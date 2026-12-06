@@ -22,6 +22,7 @@ use sea_orm::{
     QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -53,20 +54,28 @@ pub fn router() -> Router<AppState> {
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Clone, Serialize)]
+/// One entry of a holding's history. Entries are never edited: a mistake is cancelled by a reversal.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioTransaction)]
 pub struct TransactionDto {
     pub id: Uuid,
     pub holding_id: Uuid,
     pub holding_name: Option<String>,
+    /// `buy`, `sell`, `pac`, `gift`, `deposit`, `withdrawal`, `interest`, `dividend`, `fee`, `tax`, `value_update`,
+    /// `transfer_in`, `transfer_out`.
+    #[schema(example = "buy")]
     pub kind: String,
     pub trade_date: NaiveDate,
     pub quantity: Option<Decimal>,
     pub unit_price: Option<Decimal>,
+    /// EUR.
     pub amount: Decimal,
     pub fees: Decimal,
     pub taxes: Decimal,
     pub note: Option<String>,
+    /// `manual`, `sync`, `import`, `plan` or `agent`.
+    #[schema(example = "manual")]
     pub source: String,
     pub external_id: Option<String>,
     /// Set on a reversal entry: the entry it cancels.
@@ -102,8 +111,9 @@ impl TransactionDto {
 }
 
 /// The holding fields a transaction changed.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = HoldingState)]
 pub struct HoldingStateDto {
     pub id: Uuid,
     pub quantity: Option<Decimal>,
@@ -124,14 +134,17 @@ impl From<&holdings::Model> for HoldingStateDto {
     }
 }
 
-#[derive(Debug, Serialize)]
+/// The recorded entry and the holding it changed.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RecordedTransaction)]
 pub struct RecordedDto {
     pub transaction: TransactionDto,
     pub holding: HoldingStateDto,
 }
 
-#[derive(Debug, Serialize)]
+/// A page of transactions, newest first.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TransactionPage {
     pub items: Vec<TransactionDto>,
@@ -139,21 +152,32 @@ pub struct TransactionPage {
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
+    /// Holding id.
     pub holding: Option<Uuid>,
+    /// A transaction kind (`buy`, `sell`, ...).
     pub kind: Option<String>,
+    /// Trade date from (included).
     pub from: Option<NaiveDate>,
+    /// Trade date to (included).
     pub to: Option<NaiveDate>,
+    /// 1–200, default 50.
+    #[param(minimum = 1, maximum = 200)]
     pub limit: Option<u64>,
     /// Cursor `YYYY-MM-DD_<uuid>` from `nextCursor`.
     pub before: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// A new entry on a holding. Never moves money: it records what happened elsewhere.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateTransaction {
     pub holding_id: Uuid,
+    /// `buy`, `sell`, `pac`, `gift`, `deposit`, `withdrawal`, `interest`, `dividend`, `fee`, `tax`, `value_update`,
+    /// `transfer_in`, `transfer_out`.
+    #[schema(example = "buy")]
     pub kind: String,
     /// Defaults to today; cannot be in the future.
     pub trade_date: Option<NaiveDate>,
@@ -164,15 +188,20 @@ pub struct CreateTransaction {
     pub fees: Option<Decimal>,
     pub taxes: Option<Decimal>,
     #[validate(length(max = 500, message = "La nota può avere al massimo 500 caratteri"))]
+    #[schema(max_length = 500)]
     pub note: Option<String>,
+    /// Unique on the holding; the `reversal:` prefix is reserved.
     #[validate(length(min = 1, max = 120, message = "L'identificativo esterno deve avere da 1 a 120 caratteri"))]
+    #[schema(min_length = 1, max_length = 120)]
     pub external_id: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, Validate)]
+#[derive(Debug, Default, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = ReverseTransactionRequest)]
 pub struct ReverseRequest {
     #[validate(length(max = 500, message = "La nota può avere al massimo 500 caratteri"))]
+    #[schema(max_length = 500)]
     pub note: Option<String>,
 }
 
@@ -519,7 +548,23 @@ fn parse_cursor(s: &str) -> ApiResult<(NaiveDate, Uuid)> {
     Ok((NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| bad())?, id.parse().map_err(|_| bad())?))
 }
 
-async fn list(
+/// The account's transactions, newest first, a page at a time.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/transactions",
+    operation_id = "listPortfolioTransactions",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto"), ListQuery),
+    responses(
+        (status = 200, description = "Movimenti", body = TransactionPage),
+        (status = 400, description = "Tipo di movimento o cursore non validi", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -572,7 +617,25 @@ fn non_negative(field: &str, v: Option<Decimal>) -> ApiResult<()> {
     }
 }
 
-async fn create(
+/// Record a transaction on a holding and update its quantity, average price, balance or value.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/transactions",
+    operation_id = "createPortfolioTransaction",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateTransaction,
+    responses(
+        (status = 201, description = "Movimento registrato", body = RecordedDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o posizione non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Posizione chiusa, quote insufficienti o movimento già registrato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Campi non validi o incoerenti con il tipo di posizione", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -622,7 +685,28 @@ async fn create(
     Ok((StatusCode::CREATED, Json(RecordedDto { transaction: dto, holding: (&holding).into() })))
 }
 
-async fn reverse_handler(
+/// Cancel a transaction with an opposite entry dated today; the body is optional.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/transactions/{id}/reverse",
+    operation_id = "reversePortfolioTransaction",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Movimento da stornare"),
+    ),
+    request_body = Option<ReverseRequest>,
+    responses(
+        (status = 201, description = "Storno registrato", body = RecordedDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o movimento non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Movimento già stornato, storno di uno storno, posizione chiusa o quote insufficienti", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Nota troppo lunga", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn reverse_handler(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,

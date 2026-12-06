@@ -15,6 +15,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -32,15 +33,20 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/{account_id}/recurring-investments/{id}", patch(update).delete(remove))
 }
 
-#[derive(Debug, Serialize)]
+/// A PAC: a monthly amount invested in an instrument on a day of the month.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RecurringInvestment)]
 pub struct RecurringDto {
     pub id: Uuid,
     pub instrument_id: Uuid,
     pub instrument_name: Option<String>,
     pub ticker: Option<String>,
     pub platform_id: Option<Uuid>,
+    /// EUR per month.
+    #[schema(example = 200)]
     pub amount: Decimal,
+    #[schema(example = 5)]
     pub day_of_month: i32,
     pub active: bool,
     pub created_at: DateTime<FixedOffset>,
@@ -62,24 +68,33 @@ impl RecurringDto {
     }
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = CreateRecurringInvestment)]
 pub struct CreateRecurring {
     pub instrument_id: Uuid,
     pub platform_id: Option<Uuid>,
+    /// EUR per month, > 0.
+    #[schema(example = 200)]
     pub amount: Decimal,
     #[validate(range(min = 1, max = 28, message = "Scegli un giorno tra 1 e 28"))]
+    #[schema(minimum = 1, maximum = 28, example = 5)]
     pub day_of_month: i32,
+    /// Defaults to `true`.
     pub active: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// PAC changes; absent fields are kept, `null` clears `platformId`. The instrument cannot change.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = UpdateRecurringInvestment)]
 pub struct UpdateRecurring {
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<Uuid>)]
     pub platform_id: Option<Option<Uuid>>,
     pub amount: Option<Decimal>,
     #[validate(range(min = 1, max = 28, message = "Scegli un giorno tra 1 e 28"))]
+    #[schema(minimum = 1, maximum = 28)]
     pub day_of_month: Option<i32>,
     pub active: Option<bool>,
 }
@@ -97,7 +112,22 @@ async fn dto(db: &impl ConnectionTrait, r: recurring_investments::Model) -> ApiR
     Ok(RecurringDto::new(r, instrument.as_ref()))
 }
 
-async fn list(
+/// The account's PACs, by day of the month.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/recurring-investments",
+    operation_id = "listRecurringInvestments",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Piani di accumulo", body = Vec<RecurringDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -112,7 +142,24 @@ async fn list(
     Ok(Json(rows.into_iter().map(|(r, i)| RecurringDto::new(r, i.as_ref())).collect()))
 }
 
-async fn create(
+/// Add a PAC.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/recurring-investments",
+    operation_id = "createRecurringInvestment",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateRecurring,
+    responses(
+        (status = 201, description = "Piano di accumulo creato", body = RecurringDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Importo o giorno non validi, o strumento o piattaforma non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -146,7 +193,27 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn update(
+/// Edit, pause or resume a PAC.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/recurring-investments/{id}",
+    operation_id = "updateRecurringInvestment",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Piano di accumulo"),
+    ),
+    request_body = UpdateRecurring,
+    responses(
+        (status = 200, description = "Piano di accumulo aggiornato", body = RecurringDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano di accumulo non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Importo o giorno non validi, o piattaforma non trovata", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -188,7 +255,25 @@ async fn update(
     Ok(Json(dto))
 }
 
-async fn remove(
+/// Delete a PAC; recorded `pac` transactions stay.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/recurring-investments/{id}",
+    operation_id = "deleteRecurringInvestment",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Piano di accumulo"),
+    ),
+    responses(
+        (status = 204, description = "Piano di accumulo eliminato"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano di accumulo non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn remove(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,

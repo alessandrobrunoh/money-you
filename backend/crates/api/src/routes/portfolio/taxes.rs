@@ -28,6 +28,7 @@ use entity::{holdings, instruments, transactions};
 use rust_decimal::Decimal;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::{
@@ -49,15 +50,21 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/accounts/{account_id}/taxes", get(taxes))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct TaxQuery {
+    /// From 2000 to the current year (the default).
+    #[param(example = 2026)]
     pub year: Option<i32>,
 }
 
-#[derive(Debug, Serialize)]
+/// Gains, losses and tax of one tax regime.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = TaxGainLine)]
 pub struct GainLine {
     pub regime: TaxRegime,
+    #[schema(value_type = String, example = "ETF, azioni e fondi")]
     pub label: &'static str,
     pub rate_pct: Decimal,
     pub gains: Decimal,
@@ -68,15 +75,18 @@ pub struct GainLine {
     pub tax: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = TaxGainSection)]
 pub struct GainSection {
     pub lines: Vec<GainLine>,
     pub total_tax: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+/// A sell of the year with its gain at average cost.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = TaxRealizedSell)]
 pub struct RealizedSell {
     pub transaction_id: Uuid,
     pub holding_id: Uuid,
@@ -92,12 +102,14 @@ pub struct RealizedSell {
 }
 
 /// One holding's share of the stamp duty.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = TaxStampDutyLine)]
 pub struct StampDutyLine {
     pub holding_id: Uuid,
     pub name: String,
     /// `securities`, `crypto` (IC-CRIPTO) or `bank_account` (flat duty).
+    #[schema(value_type = String, example = "securities")]
     pub kind: &'static str,
     /// End-of-year value (securities, crypto) or average balance (bank accounts).
     pub base: Decimal,
@@ -106,8 +118,10 @@ pub struct StampDutyLine {
     pub amount: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+/// Stamp duty of the year: securities, crypto and bank accounts.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = TaxStampDuty)]
 pub struct StampDuty {
     pub rate_pct: Decimal,
     /// Securities other than crypto ("Bollo / IVAFE").
@@ -116,6 +130,7 @@ pub struct StampDuty {
     pub crypto_base: Decimal,
     pub crypto: Decimal,
     /// `IC-CRIPTO`.
+    #[schema(value_type = String, example = "IC-CRIPTO")]
     pub crypto_label: &'static str,
     pub crypto_rate_pct: Decimal,
     /// Flat duty on bank accounts whose average balance is above the threshold.
@@ -128,8 +143,10 @@ pub struct StampDuty {
     pub lines: Vec<StampDutyLine>,
 }
 
-#[derive(Debug, Serialize)]
+/// Yearly cost of one fund: `value × TER`.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = TaxFundCostLine)]
 pub struct FundCostLine {
     pub holding_id: Uuid,
     pub name: String,
@@ -138,8 +155,10 @@ pub struct FundCostLine {
     pub amount: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+/// Fund costs, already inside the NAV.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = TaxFundCosts)]
 pub struct FundCosts {
     pub amount: Decimal,
     /// TER weighted on the value of the funds that have one.
@@ -147,7 +166,7 @@ pub struct FundCosts {
     pub lines: Vec<FundCostLine>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TaxTotals {
     pub portfolio_value: Decimal,
@@ -158,8 +177,9 @@ pub struct TaxTotals {
 }
 
 /// Realized gains split into *redditi di capitale* and *redditi diversi*.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = TaxIncomeSummary)]
 pub struct IncomeSummary {
     pub capital_gains: Decimal,
     pub capital_tax: Decimal,
@@ -172,8 +192,9 @@ pub struct IncomeSummary {
 }
 
 /// Losses carried forward ("minusvalenze pregresse").
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = TaxLossCarryForward)]
 pub struct LossCarryForward {
     /// How many years a loss stays usable.
     pub years: i32,
@@ -185,7 +206,8 @@ pub struct LossCarryForward {
     pub pools: Vec<LossPool>,
 }
 
-#[derive(Debug, Serialize)]
+/// Taxes and costs of a year, computed on read: indicative estimates on Italian rules.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TaxReport {
     pub year: i32,
@@ -200,6 +222,8 @@ pub struct TaxReport {
     /// "Se vendessi tutto oggi".
     pub unrealized: GainSection,
     pub totals: TaxTotals,
+    /// Italian notes on the approximations, ready to show.
+    #[schema(value_type = Vec<String>)]
     pub notes: Vec<&'static str>,
 }
 
@@ -307,7 +331,23 @@ fn bank_account_base(
     Ok(Some((money(average), (open_to - open_from).num_days() + 1)))
 }
 
-async fn taxes(
+/// Taxes and costs of a year: stamp duty, fund costs, realized and unrealized gains, losses carried forward.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/taxes",
+    operation_id = "getPortfolioTaxes",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto"), TaxQuery),
+    responses(
+        (status = 200, description = "Tasse e costi dell'anno", body = TaxReport),
+        (status = 400, description = "Anno non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn taxes(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,

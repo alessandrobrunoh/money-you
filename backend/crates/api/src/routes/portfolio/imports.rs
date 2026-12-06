@@ -25,6 +25,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -80,8 +81,9 @@ pub fn router() -> Router<AppState> {
 // ---------- DTOs ----------
 
 /// One parsed row: the operation it describes and where it goes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = ImportParsedRow)]
 pub struct ParsedRow {
     /// Existing holding of this account; otherwise matched or created from `instrumentId`.
     pub holding_id: Option<Uuid>,
@@ -91,6 +93,7 @@ pub struct ParsedRow {
     pub name: Option<String>,
     /// Transaction kind (default `buy`).
     #[serde(default = "default_kind")]
+    #[schema(default = "buy", example = "buy")]
     pub kind: String,
     pub trade_date: Option<NaiveDate>,
     pub quantity: Option<Decimal>,
@@ -104,59 +107,81 @@ fn default_kind() -> String {
     "buy".into()
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportRowInput {
     /// What was read, kept for review (e.g. `{"text": "2,8 LINK?"}`).
+    #[schema(value_type = Option<Object>, example = json!({ "text": "2,8 LINK?" }))]
     pub raw: Option<Value>,
     pub parsed: ParsedRow,
     /// 0–1.
+    #[schema(example = 0.95)]
     pub confidence: Decimal,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Rows already parsed by the client (on-device AI), to review before confirming.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateImport {
     #[validate(length(min = 1, max = 200, message = "Il nome del file deve avere da 1 a 200 caratteri"))]
+    #[schema(min_length = 1, max_length = 200, example = "estratto-conto.png")]
     pub file_name: String,
+    /// `csv` or `screenshot_ai`.
+    #[schema(example = "screenshot_ai")]
     pub source: String,
     pub platform_id: Option<Uuid>,
+    /// 1–500 rows.
     pub rows: Vec<ImportRowInput>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = ImportSelectedRow)]
 pub struct SelectedRow {
     pub id: Uuid,
     /// Corrected quantity (required for rows under the review threshold).
     pub quantity: Option<Decimal>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfirmImport {
     /// Rows to save; the others are rejected.
     pub rows: Vec<SelectedRow>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = ImportRow)]
 pub struct ImportRowDto {
     pub id: Uuid,
+    /// What was read, as sent or as the CSV line's `header → value`.
+    #[schema(value_type = Object)]
     pub raw: Value,
+    /// An `ImportParsedRow`.
+    #[schema(value_type = Object)]
     pub parsed: Value,
+    /// 0–1.
     pub confidence: Decimal,
+    /// Under the review threshold (0.9): confirm only with a corrected quantity.
     pub needs_review: bool,
+    /// `pending`, `confirmed`, `rejected`.
+    #[schema(example = "pending")]
     pub status: String,
 }
 
-#[derive(Debug, Serialize)]
+/// An import batch and its rows.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioImport)]
 pub struct ImportDto {
     pub id: Uuid,
+    /// `csv` or `screenshot_ai`.
     pub source: String,
     pub file_name: String,
     pub platform_id: Option<Uuid>,
+    /// `pending`, `confirmed`, `rejected`.
+    #[schema(example = "pending")]
     pub status: String,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<FixedOffset>,
@@ -169,10 +194,12 @@ pub struct ImportDto {
     pub csv: Option<Detection>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// A bank or broker CSV export, parsed and matched to the catalog by the server.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CsvImport {
     #[validate(length(min = 1, max = 200, message = "Il nome del file deve avere da 1 a 200 caratteri"))]
+    #[schema(min_length = 1, max_length = 200, example = "movimenti.csv")]
     pub file_name: String,
     pub platform_id: Option<Uuid>,
     /// The CSV text (at most 2 MB).
@@ -358,7 +385,22 @@ fn corrected(mut p: ParsedRow, quantity: Option<Decimal>) -> ParsedRow {
 
 // ---------- handlers ----------
 
-async fn list(
+/// The account's imports, newest first, with their rows.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/imports",
+    operation_id = "listImports",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Importazioni", body = Vec<ImportDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -376,7 +418,25 @@ async fn list(
     Ok(Json(out))
 }
 
-async fn detail(
+/// One import with its rows.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/imports/{id}",
+    operation_id = "getImport",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Importazione"),
+    ),
+    responses(
+        (status = 200, description = "Importazione", body = ImportDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o importazione non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn detail(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -386,7 +446,24 @@ async fn detail(
     Ok(Json(import_dto(&state.db, b, Vec::new()).await?))
 }
 
-async fn create(
+/// Start an import from rows parsed by the client; they wait for review.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/imports",
+    operation_id = "createImport",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateImport,
+    responses(
+        (status = 201, description = "Importazione in attesa di revisione", body = ImportDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Origine, righe, posizioni o strumenti non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -491,7 +568,23 @@ fn csv_external_id(line: &CsvLine, seen: &mut HashMap<String, usize>) -> String 
 }
 
 /// `POST /imports/csv`: parse a bank or broker export into a pending import (the same review and confirm flow).
-async fn create_csv(
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/imports/csv",
+    operation_id = "createCsvImport",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CsvImport,
+    responses(
+        (status = 201, description = "Importazione in attesa di revisione, con quanto rilevato nel file", body = ImportDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "File vuoto, troppo grande, illeggibile o con troppe operazioni", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create_csv(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -632,7 +725,28 @@ async fn create_csv(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn confirm(
+/// Save the selected rows as transactions and reject the others.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/imports/{id}/confirm",
+    operation_id = "confirmImport",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Importazione"),
+    ),
+    request_body = ConfirmImport,
+    responses(
+        (status = 200, description = "Importazione confermata, con i movimenti creati", body = ImportDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto, importazione o posizione non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Importazione già chiusa, posizione chiusa o quote insufficienti", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Nessuna riga scelta, riga estranea o quantità da correggere", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn confirm(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -703,7 +817,26 @@ async fn confirm(
     Ok(Json(dto))
 }
 
-async fn reject(
+/// Reject the whole import; nothing is saved.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/imports/{id}/reject",
+    operation_id = "rejectImport",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Importazione"),
+    ),
+    responses(
+        (status = 200, description = "Importazione scartata", body = ImportDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o importazione non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Importazione già chiusa", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn reject(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,

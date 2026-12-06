@@ -61,15 +61,21 @@ const KINDS: &[(&str, &[&str])] = &[
 const DATE_FORMATS: &[&str] = &["%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y", "%Y/%m/%d"];
 
 /// What the parser detected about the file (returned to the client for the review screen).
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = CsvDetection)]
 pub struct Detection {
+    #[schema(example = ";")]
     pub delimiter: String,
     pub decimal_comma: bool,
     /// The first date format that matched, in `strftime` notation.
+    #[schema(value_type = Option<String>, example = "%d/%m/%Y")]
     pub date_format: Option<&'static str>,
     /// 1-based line of the header.
     pub header_line: usize,
+    /// Field (`date`, `isin`, `ticker`, `name`, `quantity`, `price`, `amount`, `fees`, `kind`) → header it was read
+    /// from.
+    #[schema(value_type = Object, example = json!({ "date": "Data", "isin": "ISIN", "quantity": "Quantità" }))]
     pub columns: BTreeMap<Field, String>,
     pub unmapped_columns: Vec<String>,
 }
