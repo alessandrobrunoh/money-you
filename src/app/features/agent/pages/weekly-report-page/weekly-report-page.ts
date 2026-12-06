@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
 import { WaterfallChart } from '../../../../shared/charts';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
@@ -12,9 +13,16 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { AGENT_A_WEEKLY, EcbScenario } from '../../data/agent-a-reports.mock';
+import { AgentReportsApi } from '../../data/agent-reports-api';
+import type { WeeklyBodyDto } from '../../data/agent-reports.dto';
+import { EcbScenario, toWeeklyReport } from '../../data/agent-reports.models';
 
-/** 7.6 Report settimanale — hero, predictions check, growth waterfall, ECB scenario, next week. */
+const SCENARIO_LABELS: Record<EcbScenario, string> = { none: 'Nessun taglio', cut25: '−25 pb', cut50: '−50 pb' };
+
+/**
+ * 7.6 Report settimanale — hero, predictions check, growth waterfall, ECB scenario, next week.
+ * Shows the latest weekly report, or the report in `?id=`.
+ */
 @Component({
   selector: 'mu-weekly-report-page',
   imports: [
@@ -37,17 +45,36 @@ import { AGENT_A_WEEKLY, EcbScenario } from '../../data/agent-a-reports.mock';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WeeklyReportPage {
-  protected readonly report = AGENT_A_WEEKLY;
+  /** `?id=` query param (component input binding): a specific report instead of the latest. */
+  readonly id = input<string>();
 
-  protected readonly scenarioOptions: ButtonGroupOption<EcbScenario>[] = [
-    { value: 'none', label: 'Nessun taglio' },
-    { value: 'cut25', label: '−25 pb' },
-    { value: 'cut50', label: '−50 pb' },
-  ];
+  private readonly source = inject(AgentReportsApi).reportResource<WeeklyBodyDto>('weekly', this.id);
+  protected readonly report = computed(() => {
+    const r = this.source.report();
+    return r ? toWeeklyReport(r) : null;
+  });
+  protected readonly loading = this.source.loading;
+  protected readonly empty = this.source.empty;
+  protected readonly error = computed(() => {
+    const e = this.source.error();
+    return e ? errorMessage(e) : null;
+  });
+
+  /** Scenario options the report actually has, in the mockup order. */
+  protected readonly scenarioOptions = computed<ButtonGroupOption<EcbScenario>[]>(() => {
+    const s = this.report()?.scenarios ?? {};
+    return (Object.keys(SCENARIO_LABELS) as EcbScenario[]).filter((k) => s[k]).map((value) => ({ value, label: SCENARIO_LABELS[value] }));
+  });
   protected readonly scenario = signal<EcbScenario>('cut25');
-  protected readonly outcome = computed(() => this.report.scenarios[this.scenario()]);
+  protected readonly outcome = computed(() => {
+    const s = this.report()?.scenarios ?? {};
+    const first = this.scenarioOptions()[0];
+    return s[this.scenario()] ?? (first ? s[first.value] : undefined) ?? null;
+  });
 
   protected share(): void {
-    void navigator.share?.({ title: `Report n° ${this.report.number}`, text: this.report.title }).catch(() => undefined);
+    const r = this.report();
+    if (!r) return;
+    void navigator.share?.({ title: `Report n° ${r.number}`, text: r.title }).catch(() => undefined);
   }
 }

@@ -1,3 +1,4 @@
+@let f = funnel();
 <mu-top-app-bar variant="large" title="Notizie per te">
   <button mu-icon-button icon="tune" label="Preferenze notizie"></button>
 </mu-top-app-bar>
@@ -6,10 +7,10 @@
   <mu-card tone="secondary" [radius]="32" direction="row" align="center">
     <div class="summary-text">
       <span class="summary-label">Ultime 24 ore</span>
-      <span class="summary-title">{{ funnel.read }} articoli letti, {{ funnel.kept }} tenuti per te</span>
+      <span class="summary-title">{{ f.read }} articoli letti, {{ f.kept }} tenuti per te</span>
     </div>
-    <div class="funnel" role="img" [attr.aria-label]="funnel.read + ' letti, ' + funnel.relevant + ' sui tuoi asset, ' + funnel.kept + ' tenuti'">
-      @for (s of steps; track s.label) {
+    <div class="funnel" role="img" [attr.aria-label]="f.read + ' letti, ' + f.relevant + ' sui tuoi asset, ' + f.kept + ' tenuti'">
+      @for (s of steps(); track s.label) {
         <div class="step">
           <span class="bar" [style.height.px]="s.height" [style.background]="s.color"></span>
           <span class="step-value">{{ s.value }}</span>
@@ -20,13 +21,15 @@
 
   <mu-chip-set label="Filtra per impatto" bleed [options]="filters" [(value)]="filter" />
 
-  <div class="news" aria-live="polite">
+  <div class="news" aria-live="polite" [attr.aria-busy]="loading()">
     @for (n of news(); track n.id) {
       <mu-agent-b-news-card [item]="n" />
     } @empty {
-      <p class="caption">Nessuna notizia per questo filtro nelle ultime 24 ore.</p>
+      @if (!loading()) {
+        <p class="caption">{{ error() ?? 'Nessuna notizia per questo filtro nelle ultime 24 ore.' }}</p>
+      }
     }
   </div>
 
-  <p class="caption">{{ discarded }} articoli scartati: nessun impatto sul tuo piano.</p>
+  <p class="caption">{{ discarded() }} articoli scartati: nessun impatto sul tuo piano.</p>
 </mu-page>
