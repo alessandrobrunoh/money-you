@@ -23,8 +23,8 @@ use validator::Validate;
 use super::{
     approvals::{self, ACTION_CHILD_POLICY, ACTION_CLOSE, NewRequest},
     shared::{
-        AccountDto, Outcome, PersonRef, account_dto, age_on, holders, household_name, invalid, persons_by_id,
-        user_persons, validate_color,
+        AccountDto, NOT_IN_HOUSEHOLD, Outcome, PersonRef, account_dto, account_status_message, age_on, holders,
+        household_name, invalid, persons_by_id, user_persons, validate_color,
     },
 };
 use crate::{
@@ -50,7 +50,7 @@ const KINDS: &[&str] = &["personal", "joint", "child", "sandbox"];
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct NewAccountRequest {
-    #[validate(length(min = 1, max = 80))]
+    #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
     pub name: String,
     /// `personal`, `joint`, `child` or `sandbox` ("in lettura" is not a kind: it is a viewer grant).
     pub kind: String,
@@ -62,7 +62,7 @@ pub struct NewAccountRequest {
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountPatch {
-    #[validate(length(min = 1, max = 80))]
+    #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
     pub name: Option<String>,
     pub color: Option<String>,
 }
@@ -71,16 +71,16 @@ pub struct AccountPatch {
 #[serde(rename_all = "camelCase")]
 pub struct ChildPolicyDto {
     /// Guardians that must sign a withdrawal ("due firme").
-    #[validate(range(min = 1, max = 5))]
+    #[validate(range(min = 1, max = 5, message = "Servono da 1 a 5 firme"))]
     pub withdraw_approvals: i32,
     /// Age from which the child can see the account.
-    #[validate(range(min = 0, max = 18))]
+    #[validate(range(min = 0, max = 18, message = "L'età deve essere tra 0 e 18 anni"))]
     pub beneficiary_view_age: i32,
     /// Age at which the account passes to the child.
-    #[validate(range(min = 18, max = 30))]
+    #[validate(range(min = 18, max = 30, message = "L'età del trasferimento deve essere tra 18 e 30 anni"))]
     pub transfer_age: i32,
     /// Notice to the guardians before the transfer.
-    #[validate(range(min = 0, max = 365))]
+    #[validate(range(min = 0, max = 365, message = "Il preavviso deve essere tra 0 e 365 giorni"))]
     pub transfer_notice_days: i32,
     pub target_amount: Option<Decimal>,
     pub monthly_contribution: Option<Decimal>,
@@ -155,7 +155,11 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<AccountDto>)> {
     req.validate()?;
     if !KINDS.contains(&req.kind.as_str()) {
-        return Err(invalid("kind", "one_of", "must be personal, joint, child or sandbox"));
+        return Err(invalid(
+            "kind",
+            "one_of",
+            "Tipo di conto non valido: scegli personale, cointestato, figlio o prova",
+        ));
     }
     let color = req.color.as_deref().unwrap_or(match req.kind.as_str() {
         "joint" => "secondary",
@@ -175,19 +179,19 @@ async fn create(
                 .one(&state.db)
                 .await?
                 .filter(|p| p.household_id == ctx.household_id)
-                .ok_or_else(|| invalid("beneficiaryPersonId", "unknown_person", "not a person of the household"))?;
+                .ok_or_else(|| invalid("beneficiaryPersonId", "unknown_person", NOT_IN_HOUSEHOLD))?;
             let is_minor =
                 person.kind == "minor" && person.birth_date.is_none_or(|b| age_on(b, Utc::now().date_naive()) < 18);
             if !is_minor {
-                return Err(invalid("beneficiaryPersonId", "not_minor", "the beneficiary must be a minor"));
+                return Err(invalid("beneficiaryPersonId", "not_minor", "Il beneficiario deve essere minorenne"));
             }
             Some(person.id)
         }
         ("child", None) => {
-            return Err(invalid("beneficiaryPersonId", "required", "required for a child account"));
+            return Err(invalid("beneficiaryPersonId", "required", "Scegli il figlio a cui è intestato il conto"));
         }
         (_, Some(_)) => {
-            return Err(invalid("beneficiaryPersonId", "not_allowed", "only child accounts have a beneficiary"));
+            return Err(invalid("beneficiaryPersonId", "not_allowed", "Solo i conti figlio hanno un beneficiario"));
         }
         (_, None) => None,
     };
@@ -328,7 +332,7 @@ async fn close(
 pub async fn close_account(db: &impl ConnectionTrait, ctx: &authz::AccountCtx) -> ApiResult<()> {
     let account = accounts::Entity::find_by_id(ctx.account_id()).one(db).await?.ok_or(ApiError::NotFound("account"))?;
     if !matches!(account.status.as_str(), "active" | "closing") {
-        return Err(ApiError::Conflict(format!("account is {}", account.status)));
+        return Err(ApiError::Conflict(account_status_message(&account.status)));
     }
     let before = account.status.clone();
     let mut active = account.into_active_model();
@@ -420,11 +424,15 @@ async fn put_policy(
 ) -> ApiResult<Outcome<ChildPolicyResponse>> {
     req.validate()?;
     if req.beneficiary_view_age > req.transfer_age {
-        return Err(invalid("beneficiaryViewAge", "range", "cannot be after the transfer age"));
+        return Err(invalid(
+            "beneficiaryViewAge",
+            "range",
+            "L'età per vedere il conto non può superare quella del trasferimento",
+        ));
     }
     for (field, v) in [("targetAmount", req.target_amount), ("monthlyContribution", req.monthly_contribution)] {
         if v.is_some_and(|v| v < Decimal::ZERO) {
-            return Err(invalid(field, "range", "must be zero or more"));
+            return Err(invalid(field, "range", "L'importo non può essere negativo"));
         }
     }
     let txn = state.db.begin().await?;

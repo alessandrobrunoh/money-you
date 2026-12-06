@@ -78,7 +78,11 @@ async fn update_preferences(
     if let Some(mode) = &req.ai_mode
         && !AI_MODES.contains(&mode.as_str())
     {
-        return Err(invalid("aiMode", "one_of", "must be on_device, cloud_anonymized or cloud_full"));
+        return Err(invalid(
+            "aiMode",
+            "one_of",
+            "Modalità AI non valida: scegli sul dispositivo, cloud anonimizzato o cloud completo",
+        ));
     }
     let account = match req.active_account_id {
         Some(id) => Some(authz::account(&state.db, &user, id).await?.account),
