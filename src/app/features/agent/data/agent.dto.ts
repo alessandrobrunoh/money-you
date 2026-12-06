@@ -111,8 +111,23 @@ export interface WakeDto {
   label: string;
   scheduledAt: string;
   status: WakeStatusDto;
+  /** Why the scheduler did not run a `skipped` wake; see `SKIP_REASON_LABEL`. */
+  skipReason: WakeSkipReasonDto | null;
   createdAt: string;
 }
+
+export type WakeSkipReasonDto =
+  | 'paused'
+  | 'quiet_hours'
+  | 'daily_limit'
+  | 'budget'
+  | 'missed'
+  | 'automation_disabled'
+  | 'invalid_rule'
+  | 'no_person'
+  | 'no_access'
+  | 'stale'
+  | 'error';
 
 export interface CreateWakeDto {
   label: string;

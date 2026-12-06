@@ -14,6 +14,7 @@ import type {
   RunSummaryDto,
   WakeDto,
   WakeKindDto,
+  WakeSkipReasonDto,
 } from './agent.dto';
 import type {
   ActivityPeriod,
@@ -66,6 +67,26 @@ export const WAKE_KIND_LABEL: Record<WakeKindDto, string> = {
   autonomous: 'Si è programmato da solo',
   manual: 'Sveglia manuale',
 };
+
+/** Why the scheduler skipped a wake (`WakeDto.skipReason`), as shown under the wake. */
+export const SKIP_REASON_LABEL: Record<WakeSkipReasonDto, string> = {
+  paused: 'Agente sospeso',
+  quiet_hours: 'Ore di silenzio',
+  daily_limit: 'Limite di sveglie raggiunto',
+  budget: 'Budget AI esaurito',
+  missed: 'Troppo in ritardo',
+  automation_disabled: 'Automazione disattivata',
+  invalid_rule: 'Regola non valida',
+  no_person: 'Nessuno a cui riferirla',
+  no_access: 'Conto non più accessibile',
+  stale: 'Interrotta',
+  error: 'Errore',
+};
+
+/** Label of the model that ran a run: the mock engine by name, Claude by its model id. */
+export function modelLabel(model: string): string {
+  return model === 'mock' ? 'mock deterministico' : model;
+}
 
 const WAKE_KIND_TONE: Record<WakeKindDto, MuTone> = {
   scheduled: 'success',
@@ -159,11 +180,12 @@ export const RUN_STATUS: Record<AgentTodayRun['status'], { label: string; tone: 
   done: { label: 'Fatto', tone: 'success' },
   later: { label: 'Dopo', tone: 'variant' },
   failed: { label: 'Errore', tone: 'error' },
+  skipped: { label: 'Saltata', tone: 'variant' },
 };
 
 /**
- * Today's wakes (done, running, pending) plus the first one of the coming days, each linked to its run, report or
- * the alarms screen.
+ * Today's wakes (done, running, pending, and skipped with the reason) plus the first one of the coming days, each
+ * linked to its run, report or the alarms screen.
  */
 export function toTodayRuns(
   wakes: readonly WakeDto[],
@@ -171,7 +193,7 @@ export function toTodayRuns(
   automations: readonly AutomationDto[],
 ): AgentTodayRun[] {
   const live = wakes
-    .filter((w) => w.status !== 'cancelled' && w.status !== 'skipped')
+    .filter((w) => w.status !== 'cancelled')
     .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
   const today = live.filter((w) => dayOffset(new Date(w.scheduledAt)) === 0);
   const next = live.find((w) => dayOffset(new Date(w.scheduledAt)) > 0 && w.status === 'pending');
@@ -184,11 +206,20 @@ export function toTodayRuns(
     const automation = w.automationId ? autos.get(w.automationId) : undefined;
     const at = new Date(w.scheduledAt);
     const [title] = splitLabel(w.label);
-    const later = !run && w.status !== 'done';
+    const skipped = !run && w.status === 'skipped';
+    const later = !run && !skipped && w.status !== 'done';
     const failed = run?.status === 'failed';
-    const icon = automation ? automationIcon(automation) : later ? 'schedule' : WAKE_KIND_ICON[w.kind];
+    const icon = skipped
+      ? 'event_busy'
+      : automation
+        ? automationIcon(automation)
+        : later
+          ? 'schedule'
+          : WAKE_KIND_ICON[w.kind];
     let detail: string;
-    if (run) {
+    if (skipped) {
+      detail = w.skipReason ? SKIP_REASON_LABEL[w.skipReason] : 'Non eseguita';
+    } else if (run) {
       detail = failed ? 'Non riuscita' : `${WAKE_KIND_LABEL[w.kind]} · ${runDuration(durationOf(run))}`;
     } else if (w.status === 'running') {
       detail = 'In corso';
@@ -210,10 +241,10 @@ export function toTodayRuns(
       title,
       detail,
       time: dayOffset(at) === 0 ? clock(at) : `${weekdayShortCap(at)} ${clock(at)}`,
-      status: failed ? 'failed' : later ? 'later' : 'done',
+      status: failed ? 'failed' : skipped ? 'skipped' : later ? 'later' : 'done',
       icon,
       shape: shapeAt(i),
-      tone: later ? 'neutral' : failed ? 'error' : WAKE_KIND_TONE[w.kind],
+      tone: later || skipped ? 'neutral' : failed ? 'error' : WAKE_KIND_TONE[w.kind],
       link,
     };
   });
@@ -436,7 +467,7 @@ export function toAgentRun(
       title: s.title,
       meta: s.publisher ?? '',
     })),
-    cost: `Costo: ${formatEuro(run.costEur, { decimals: 2 })} · ${run.model}`,
+    cost: `Costo: ${formatEuro(run.costEur, { decimals: 2 })} · ${modelLabel(run.model)}`,
     suggestionIds: run.suggestionIds,
   };
 }
