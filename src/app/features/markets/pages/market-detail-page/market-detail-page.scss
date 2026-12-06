@@ -76,6 +76,12 @@ dd {
   padding: 0 4px;
 }
 
+.alert-error {
+  margin: 0;
+  padding: 0 4px;
+  color: var(--mu-error);
+}
+
 .back {
   align-self: flex-start;
 }

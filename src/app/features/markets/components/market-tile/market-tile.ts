@@ -3,7 +3,7 @@ import { Sparkline } from '../../../../shared/charts';
 import { formatPercent } from '../../../../shared/format';
 
 /**
- * 2.5 market index tile: name, daily change and a 78×30 sparkline.
+ * 2.5 market index tile: name, daily change and a 78×30 sparkline of the last daily closes.
  * Put it on an anchor: `<a mu-market-tile routerLink="/markets/btc" label="Bitcoin" …>`.
  */
 @Component({
@@ -12,7 +12,7 @@ import { formatPercent } from '../../../../shared/format';
   template: `
     <span class="label">{{ label() }}</span>
     <span class="change" [class.down]="change() < 0">{{ changeText() }}</span>
-    <mu-sparkline [values]="values()" [color]="color()" [ariaLabel]="'Andamento di oggi ' + label()" />
+    <mu-sparkline [values]="values()" [color]="color()" [ariaLabel]="'Andamento degli ultimi giorni ' + label()" />
   `,
   styles: `
     :host {

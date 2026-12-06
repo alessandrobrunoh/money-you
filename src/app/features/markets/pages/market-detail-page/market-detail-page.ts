@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, linkedSignal, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { LegendItem, Legend, LineChart, LineSeries, ReferenceLine } from '../../../../shared/charts';
 import { formatEuro, formatNumber, formatPercent } from '../../../../shared/format';
@@ -19,7 +20,8 @@ import { SectionHeader } from '../../../../shared/ui/section-header/section-head
 import { Switch } from '../../../../shared/ui/switch/switch';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { AlertKind, PRICE_RANGE_OPTIONS, PriceAlert, PriceRange, findAsset, priceSeries } from '../../data/markets.mock';
+import { MarketDetailApi } from '../../data/market-detail-api';
+import { AlertKind, PRICE_RANGE_OPTIONS, PriceRange, alertNote, tickerLabel } from '../../data/markets.models';
 
 type ListIconTone = 'success' | 'warning' | 'error';
 
@@ -32,7 +34,7 @@ const ALERT_LOOK: Record<AlertKind, { icon: string; shape: 'circle' | 'square' |
 /** Price in euro with the precision people expect for that magnitude ("9.120 €", "76,20 €"). */
 const price = (v: number) => formatEuro(v, { decimals: v >= 1000 ? 0 : 2, symbol: 'suffix' });
 
-/** 2.6 Mercato <asset> — price, range chart, position and price alerts. Route `/markets/:symbol`. */
+/** 2.6 Mercato <asset> — price, range chart, position and price alerts. Route `/markets/:symbol` (lower-case ticker). */
 @Component({
   selector: 'mu-market-detail-page',
   imports: [
@@ -56,27 +58,38 @@ const price = (v: number) => formatEuro(v, { decimals: v >= 1000 ? 0 : 2, symbol
     BottomSheet,
     TextField,
   ],
+  providers: [MarketDetailApi],
   templateUrl: './market-detail-page.html',
   styleUrl: './market-detail-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MarketDetailPage {
   private readonly portfolio = inject(PortfolioStore);
-  private readonly destroyRef = inject(DestroyRef);
+  protected readonly market = inject(MarketDetailApi);
 
-  /** Route param (`btc`, `eth`, `vwce`…), bound by the router. */
+  /** Route param: the lower-case ticker (`btc`, `eth`, `vwce`…), bound by the router. */
   readonly symbol = input<string>();
 
-  protected readonly asset = computed(() => findAsset(this.symbol()));
+  constructor() {
+    effect(() => this.market.symbol.set(this.symbol()));
+  }
 
+  protected readonly asset = computed(() => {
+    const i = this.market.instrument();
+    if (!i || !i.quote) return null;
+    return { name: i.name, ticker: tickerLabel(i.ticker, i.kind), price: i.quote.price, changePct: i.quote.changePctDay };
+  });
+  protected readonly notFound = computed(() => this.market.instrument() === null);
+
+  /** Not saved: the API has no watchlist yet. */
   protected readonly favorite = signal(false);
 
   // ----- Price header -----
   protected readonly day = computed(() => {
     const a = this.asset();
     if (!a) return null;
-    const pct = a.change.oggi;
-    const delta = a.dayDelta ?? a.price - a.price / (1 + pct / 100);
+    const pct = a.changePct;
+    const delta = a.price - a.price / (1 + pct / 100);
     return {
       down: pct < 0,
       text: `${formatEuro(delta, { decimals: 2, symbol: 'suffix', signed: true })} · ${formatPercent(pct, { decimals: 2, signed: true })} oggi`,
@@ -88,15 +101,16 @@ export class MarketDetailPage {
   protected readonly range = signal<PriceRange>('1m');
   protected readonly series = computed<LineSeries[]>(() => {
     const a = this.asset();
-    return a ? [{ values: priceSeries(a, this.range()), area: true, endDot: true, label: a.name }] : [];
+    const values = this.market.series(this.range());
+    return a && values.length ? [{ values, area: true, endDot: true, label: a.name }] : [];
   });
   protected readonly references = computed<ReferenceLine[]>(() => {
-    const p = this.asset()?.position;
-    return p ? [{ value: p.avgPrice, color: 'var(--mu-tertiary)' }] : [];
+    const avg = this.market.position()?.avgPrice;
+    return avg ? [{ value: avg, color: 'var(--mu-tertiary)' }] : [];
   });
   protected readonly avgLegend = computed<LegendItem[]>(() => {
-    const p = this.asset()?.position;
-    return p ? [{ color: 'var(--mu-tertiary)', label: `Tuo prezzo medio ${price(p.avgPrice)}` }] : [];
+    const avg = this.market.position()?.avgPrice;
+    return avg ? [{ color: 'var(--mu-tertiary)', label: `Tuo prezzo medio ${price(avg)}` }] : [];
   });
   protected readonly chartLabel = computed(() => {
     const values = this.series()[0]?.values ?? [];
@@ -108,26 +122,29 @@ export class MarketDetailPage {
   // ----- Position -----
   protected readonly position = computed(() => {
     const a = this.asset();
-    const p = a?.position;
+    const p = this.market.position();
     if (!a || !p) return null;
-    const value = p.quantity * a.price;
-    const pl = (a.price / p.avgPrice - 1) * 100;
+    const total = this.portfolio.totalValue();
+    const pl = p.avgPrice ? (a.price / p.avgPrice - 1) * 100 : null;
     const qtyDecimals = Number.isInteger(p.quantity) ? 0 : p.quantity < 1 ? 4 : 2;
     return {
-      avg: formatNumber(p.avgPrice, { decimals: p.avgPrice >= 1000 ? 0 : 2 }),
-      weight: `${formatPercent((value / this.portfolio.totalValue()) * 100)} del portafoglio`,
+      avg: p.avgPrice ? formatNumber(p.avgPrice, { decimals: p.avgPrice >= 1000 ? 0 : 2 }) : null,
+      weight: `${formatPercent(total > 0 ? (p.value / total) * 100 : 0)} del portafoglio`,
       quantity: formatNumber(p.quantity, { decimals: qtyDecimals }),
-      value: formatEuro(value, { decimals: 2, symbol: 'suffix' }),
-      pl: formatPercent(pl, { signed: true }),
-      plDown: pl < 0,
+      value: formatEuro(p.value, { decimals: 2, symbol: 'suffix' }),
+      pl: pl === null ? '—' : formatPercent(pl, { signed: true }),
+      plDown: (pl ?? 0) < 0,
     };
   });
 
-  // ----- Alerts (local state, reset when the symbol changes) -----
-  protected readonly alerts = linkedSignal<PriceAlert[]>(() => this.asset()?.alerts.map((a) => ({ ...a })) ?? []);
+  // ----- Alerts -----
+  private readonly rowsRevision = signal(0);
   protected readonly alertRows = computed(() =>
-    this.alerts().map((a) => ({
-      ...a,
+    this.market.alerts().map((a) => ({
+      id: a.id,
+      trackKey: `${a.id}:${this.rowsRevision()}`,
+      enabled: a.active,
+      note: alertNote(a.kind),
       ...ALERT_LOOK[a.kind],
       headline:
         a.kind === 'weight'
@@ -135,9 +152,19 @@ export class MarketDetailPage {
           : `${a.kind === 'below' ? 'Sotto' : 'Sopra'} ${formatEuro(a.threshold, { decimals: 'auto', symbol: 'suffix' })}`,
     })),
   );
+  protected readonly alertError = signal('');
 
-  protected toggleAlert(id: string, enabled: boolean): void {
-    this.alerts.update((list) => list.map((a) => (a.id === id ? { ...a, enabled } : a)));
+  protected async toggleAlert(id: string, enabled: boolean): Promise<void> {
+    this.alertError.set('');
+    try {
+      await this.market.setAlertActive(id, enabled);
+      this.status.set(enabled ? 'Avviso attivato' : 'Avviso disattivato');
+    } catch (err) {
+      this.alertError.set(errorMessage(err));
+      // Re-create the rows so the switch shows the saved state again.
+      this.rowsRevision.update((n) => n + 1);
+      this.market.reloadAlerts();
+    }
   }
 
   // ----- New alert sheet -----
@@ -153,16 +180,20 @@ export class MarketDetailPage {
     const v = Number(raw);
     return raw && Number.isFinite(v) && v > 0 ? v : null;
   });
+  protected readonly createError = signal<string | null>(null);
   protected readonly newPriceError = computed(() => {
+    if (this.createError()) return this.createError();
     if (!this.newPrice().trim()) return null;
     return this.parsedPrice() === null ? 'Inserisci un prezzo valido' : null;
   });
-  protected readonly canCreate = computed(() => this.parsedPrice() !== null);
+  protected readonly creating = signal(false);
+  protected readonly canCreate = computed(() => this.parsedPrice() !== null && !this.creating());
 
   protected openNewAlert(): void {
     const a = this.asset();
     if (!a) return;
     this.newKind.set('below');
+    this.createError.set(null);
     this.newPrice.set(String(niceRound(a.price * 0.9)).replace('.', ','));
     this.sheetOpen.set(true);
   }
@@ -170,39 +201,34 @@ export class MarketDetailPage {
   protected suggest(kind: 'below' | 'above'): void {
     const a = this.asset();
     this.newKind.set(kind);
+    this.createError.set(null);
     if (a) this.newPrice.set(String(niceRound(a.price * (kind === 'below' ? 0.9 : 1.15))).replace('.', ','));
   }
 
-  protected createAlert(): void {
+  protected async createAlert(): Promise<void> {
     const threshold = this.parsedPrice();
-    if (threshold === null) return;
-    const kind = this.newKind();
-    this.alerts.update((list) => [
-      ...list,
-      {
-        id: `new-${Date.now()}`,
-        kind,
-        threshold,
-        note: kind === 'below' ? 'Occasione di acquisto' : 'Valuta presa di profitto',
-        enabled: true,
-      },
-    ]);
-    this.sheetOpen.set(false);
-    this.status.set('Avviso creato');
+    if (threshold === null || this.creating()) return;
+    this.creating.set(true);
+    this.createError.set(null);
+    try {
+      await this.market.createAlert(this.newKind(), threshold);
+      this.sheetOpen.set(false);
+      this.status.set('Avviso creato');
+    } catch (err) {
+      this.createError.set(errorMessage(err));
+    } finally {
+      this.creating.set(false);
+    }
   }
 
   // ----- Refresh -----
-  protected readonly refreshing = signal(false);
+  protected readonly refreshing = computed(() => this.market.loading());
   protected readonly status = signal('');
 
   protected refresh(): void {
-    this.refreshing.set(true);
     this.status.set('');
-    const t = setTimeout(() => {
-      this.refreshing.set(false);
-      this.status.set('Prezzi aggiornati');
-    }, 900);
-    this.destroyRef.onDestroy(() => clearTimeout(t));
+    this.market.reload();
+    this.status.set('Prezzi aggiornati');
   }
 }
 
