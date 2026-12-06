@@ -11,6 +11,7 @@ import {
   FamilyGoalsDto,
   GrantPatch,
   InvitationDto,
+  InvitationPreviewDto,
   MemberDto,
   NewAccountRequest,
   NewInvitation,
@@ -52,6 +53,14 @@ export class AccountsApi {
 
   invitationsResource(accountId: Id): HttpResourceRef<InvitationDto[] | undefined> {
     return httpResource<InvitationDto[]>(() => url(accountId(), '/invitations'));
+  }
+
+  /** Public preview of an invitation link (no token needed; see `authInterceptor`). */
+  invitationPreviewResource(token: Id): HttpResourceRef<InvitationPreviewDto | undefined> {
+    return httpResource<InvitationPreviewDto>(() => {
+      const t = token();
+      return t ? api(`/invitations/${encodeURIComponent(t)}`) : undefined;
+    });
   }
 
   childPolicyResource(accountId: Id): HttpResourceRef<ChildPolicyDto | undefined> {
@@ -141,6 +150,15 @@ export class AccountsApi {
 
   revokeInvitation(accountId: string, invitationId: string): Promise<void> {
     return this.client.delete(`/accounts/${accountId}/invitations/${invitationId}`);
+  }
+
+  /** Accept an invitation addressed to the signed-in user: returns the account just joined. */
+  acceptInvitation(token: string): Promise<AccountDto> {
+    return this.client.post<AccountDto>(`/invitations/${encodeURIComponent(token)}/accept`);
+  }
+
+  declineInvitation(token: string): Promise<void> {
+    return this.client.post(`/invitations/${encodeURIComponent(token)}/decline`);
   }
 
   /** Sign or reject a multi-signature request (strong auth required). */

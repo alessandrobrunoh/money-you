@@ -1,0 +1,58 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+mu-page {
+  flex: 1 0 auto;
+}
+
+h1,
+p,
+.error {
+  margin: 0;
+}
+
+/* Same art and heading as 8.5 Invita. */
+.hero {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.art {
+  position: relative;
+  width: 220px;
+  height: 120px;
+
+  > mu-shape {
+    position: absolute;
+  }
+}
+
+.mail {
+  left: 50px;
+  top: 8px;
+}
+
+.kind {
+  left: 140px;
+  top: 50px;
+}
+
+.badge {
+  left: 20px;
+  top: 72px;
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.title {
+  letter-spacing: 0;
+  line-height: normal;
+}

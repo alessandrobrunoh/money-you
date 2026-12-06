@@ -171,6 +171,37 @@ export function invitationRoleLabel(role: InvitationRole, overrides: Partial<Rec
   return INVITE_ROLES.find((r) => r.role === role && !r.overrides)?.headline ?? role;
 }
 
+/* ───────────── 8.7 Invito ricevuto ───────────── */
+
+/** How an account kind is drawn on the invitation page (same looks as the 8.1 switcher). */
+export const ACCOUNT_KIND_VISUAL: Record<AccountKindDto, { label: string; icon: string; shape: ShapeName; tone: MuTone }> = {
+  personal: { label: 'Conto personale', icon: 'person', shape: 'cookie', tone: 'primary' },
+  joint: { label: 'Conto cointestato', icon: 'group', shape: 'clover', tone: 'secondary' },
+  child: { label: 'Conto figlio', icon: 'child_care', shape: 'flower', tone: 'success' },
+  sandbox: { label: 'Conto di prova', icon: 'science', shape: 'gem', tone: 'neutral' },
+};
+
+/** What the invited role will be able to do, in one sentence. */
+export const INVITATION_ROLE_NOTE: Record<InvitationRole, string> = {
+  co_owner: 'Da co-titolare avrai gli stessi poteri di chi ti invita: quote e permessi si cambiano solo con la firma di tutti i titolari.',
+  viewer: 'Vedrai saldi e report del conto, senza poter fare operazioni.',
+  guardian: 'Da tutore gestirai il conto per il minore insieme agli altri tutori.',
+};
+
+/** Title and text for an invitation that can no longer be accepted. */
+export function invitationClosed(status: string, inviter: string): { title: string; text: string } {
+  switch (status) {
+    case 'accepted':
+      return { title: 'Invito già accettato', text: 'Questo invito è già stato usato: il conto è tra quelli di chi lo ha accettato.' };
+    case 'declined':
+      return { title: 'Invito rifiutato', text: `Questo invito è stato rifiutato. Se ti serve l'accesso, chiedi a ${inviter} di invitarti di nuovo.` };
+    case 'revoked':
+      return { title: 'Invito annullato', text: `${inviter} ha annullato l'invito. Se ti serve l'accesso, chiedine uno nuovo.` };
+    default:
+      return { title: 'Invito scaduto', text: `I link di invito valgono pochi giorni. Chiedi a ${inviter} di mandartene uno nuovo.` };
+  }
+}
+
 /* ───────────── approvals & errors ───────────── */
 
 /** What a multi-signature request is about ("doppia firma"). */
@@ -201,6 +232,10 @@ const CONFLICTS: [RegExp, string][] = [
   [/already decided/, 'Hai già risposto a questa richiesta.'],
   [/request (expired|is )/, 'La richiesta non è più in attesa.'],
   [/account is (closed|closing)/, 'Il conto è chiuso.'],
+  [/you already have access/, 'Hai già accesso a questo conto.'],
+  [/invitation is accepted/, 'Questo invito è già stato accettato.'],
+  [/invitation is (declined|revoked|expired)/, 'Questo invito non è più valido.'],
+  [/account is read-only/, 'Il conto è in sola lettura: non accetta nuovi membri.'],
 ];
 
 export function accountErrorMessage(err: unknown): string {

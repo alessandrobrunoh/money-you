@@ -100,4 +100,5 @@ export const SCREENS: ScreenDef[] = [
   { code: '8.6', title: 'Conto figlio', path: 'accounts/child/:id', example: 'accounts/child/ethan', nav: true, tab: 'home', load: () => import('../../features/accounts/pages/child-account-page/child-account-page').then((m) => m.ChildAccountPage) },
   { code: '8.4', title: 'Membri e permessi', path: 'accounts/:id/members', example: 'accounts/cointestato/members', nav: false, load: () => import('../../features/accounts/pages/members-page/members-page').then((m) => m.MembersPage) },
   { code: '8.5', title: 'Invita persona', path: 'accounts/:id/invite', example: 'accounts/cointestato/invite', nav: false, load: () => import('../../features/accounts/pages/invite-page/invite-page').then((m) => m.InvitePage) },
+  { code: '8.7', title: 'Invito ricevuto', path: 'invitations/:token', example: 'invitations/esempio', nav: false, load: () => import('../../features/accounts/pages/invitation-page/invitation-page').then((m) => m.InvitationPage) },
 ];
