@@ -10,12 +10,12 @@ use entity::{agent_runs, agent_settings, ai_usage, automations, reports, suggest
 use rust_decimal::Decimal;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait, sea_query::Condition,
+    TransactionTrait,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
-use super::shared::{self, AgentScope, fmt_time, parse_time, validation};
+use super::shared::{self, AgentScope, fmt_time, parse_time, parse_timezone, validation};
 use crate::{
     auth::AuthUser,
     domain::{month, valuation::pct},
@@ -41,6 +41,8 @@ pub struct SettingsDto {
     pub max_wakes_per_day: i32,
     pub quiet_from: String,
     pub quiet_to: String,
+    /// IANA time zone of the household (quiet hours, per-day limits, "today").
+    pub timezone: String,
     pub autonomy: String,
     pub paused: bool,
     pub paused_until: Option<DateTime<FixedOffset>>,
@@ -54,6 +56,7 @@ impl From<&agent_settings::Model> for SettingsDto {
             max_wakes_per_day: s.max_wakes_per_day,
             quiet_from: fmt_time(s.quiet_from),
             quiet_to: fmt_time(s.quiet_to),
+            timezone: s.timezone.clone(),
             autonomy: s.autonomy.clone(),
             paused: shared::is_paused(s),
             paused_until: s.paused_until,
@@ -75,6 +78,8 @@ pub struct UpdateSettings {
     pub max_wakes_per_day: Option<i32>,
     pub quiet_from: Option<String>,
     pub quiet_to: Option<String>,
+    /// IANA name, e.g. `Europe/Rome`.
+    pub timezone: Option<String>,
     pub autonomy: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     pub paused_until: Option<Option<DateTime<FixedOffset>>>,
@@ -85,13 +90,6 @@ pub struct UpdateSettings {
 pub struct PauseRequest {
     pub until: Option<DateTime<FixedOffset>>,
     pub hours: Option<i64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HubQuery {
-    /// The client's UTC offset in minutes (e.g. 60 for CET), used for "today" and quiet hours.
-    pub tz_offset_minutes: Option<i32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -146,7 +144,9 @@ pub struct HubDto {
     pub open_suggestions: u64,
     pub budget: BudgetDto,
     pub automations: Vec<AutomationBrief>,
-    pub model: &'static str,
+    pub model: String,
+    /// The household's time zone, in which "today" and quiet hours are judged.
+    pub timezone: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -200,6 +200,9 @@ async fn put_settings(
     }
     if let Some(t) = &req.quiet_to {
         am.quiet_to = Set(parse_time("quietTo", t)?);
+    }
+    if let Some(tz) = &req.timezone {
+        am.timezone = Set(parse_timezone("timezone", tz)?.name().to_owned());
     }
     if let Some(a) = &req.autonomy {
         if !matches!(a.as_str(), "observe" | "propose") {
@@ -267,15 +270,15 @@ async fn set_pause(
     Ok(Json((&saved).into()))
 }
 
-async fn hub(State(state): State<AppState>, user: AuthUser, Query(q): Query<HubQuery>) -> ApiResult<Json<HubDto>> {
+/// "Today" and quiet hours are judged in the household's time zone (`agent_settings.timezone`).
+async fn hub(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<HubDto>> {
     let db = &state.db;
     let scope = shared::scope(db, &user).await?;
     let hid = scope.household_id();
     let s = shared::load_settings(db, hid).await?;
-    let offset = FixedOffset::east_opt(q.tz_offset_minutes.unwrap_or(0).clamp(-720, 840) * 60)
-        .unwrap_or_else(|| FixedOffset::east_opt(0).expect("zero offset"));
+    let tz = shared::household_tz(&s);
     let now = Utc::now();
-    let local = now.with_timezone(&offset);
+    let local = now.with_timezone(&tz);
 
     let status = if shared::is_paused(&s) {
         "paused"
@@ -296,11 +299,7 @@ async fn hub(State(state): State<AppState>, user: AuthUser, Query(q): Query<HubQ
 
     let last_run = agent_runs::Entity::find()
         .filter(agent_runs::Column::HouseholdId.eq(hid))
-        .filter(
-            Condition::any()
-                .add(agent_runs::Column::OnBehalfOf.is_null())
-                .add(agent_runs::Column::OnBehalfOf.eq(scope.person_id())),
-        )
+        .filter(scope.visible_runs())
         .order_by_desc(agent_runs::Column::StartedAt)
         .one(db)
         .await?
@@ -313,7 +312,7 @@ async fn hub(State(state): State<AppState>, user: AuthUser, Query(q): Query<HubQ
             cost_eur: r.cost_eur,
         });
 
-    let (day_start, day_end) = local_day_bounds(local);
+    let (day_start, day_end) = shared::local_day_bounds(now, tz);
     let wakes_today = wakes::Entity::find()
         .filter(wakes::Column::HouseholdId.eq(hid))
         .filter(wakes::Column::Status.is_in(["pending", "running", "done"]))
@@ -358,19 +357,13 @@ async fn hub(State(state): State<AppState>, user: AuthUser, Query(q): Query<HubQ
         open_suggestions,
         budget: budget(spent, s.monthly_budget_eur, calls),
         automations,
-        model: shared::engine_label(),
+        model: shared::engine_for(&state, &scope).await?.model_label(),
+        timezone: tz.name().to_owned(),
     }))
 }
 
 fn budget(spent: Decimal, limit: Decimal, calls: i32) -> BudgetDto {
     BudgetDto { spent_eur: spent, limit_eur: limit, pct: pct(crate::domain::valuation::share_pct(spent, limit)), calls }
-}
-
-/// Midnight-to-midnight of the local day containing `local`, as UTC instants.
-pub fn local_day_bounds(local: DateTime<FixedOffset>) -> (DateTime<Utc>, DateTime<Utc>) {
-    let midnight = local.date_naive().and_hms_opt(0, 0, 0).unwrap_or_default();
-    let start = local.offset().from_local_datetime(&midnight).single().map_or_else(Utc::now, |d| d.with_timezone(&Utc));
-    (start, start + Duration::days(1))
 }
 
 async fn usage(

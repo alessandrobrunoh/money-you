@@ -563,6 +563,8 @@ async fn memory_is_personal_or_household_wide() {
         mario.post("/agent/memory", json!({"kind": "preference", "text": "Report del mattino max 5 righe"})).await;
     assert_eq!(status, StatusCode::CREATED, "{mine}");
     assert_eq!(mine["scope"], "personal");
+    assert_eq!(mine["source"], "user");
+    assert_eq!(mine["createdBy"], mario.person_id.to_string());
     let (_, shared) = mario
         .post("/agent/memory", json!({"kind": "fact", "text": "Fondo emergenza 6.000 €", "scope": "household"}))
         .await;
@@ -585,4 +587,278 @@ async fn memory_is_personal_or_household_wide() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, list) = mario.get("/agent/memory").await;
     assert_eq!(list.as_array().unwrap().len(), 1);
+
+    // Rows written before `created_by` existed carry the author in `source`; they still count as Mario's.
+    let legacy = Uuid::now_v7();
+    sql(
+        &app,
+        format!(
+            "INSERT INTO memory_entries (id, household_id, person_id, kind, text, source, confidence, created_at) \
+             VALUES ('{legacy}', '{}', NULL, 'fact', 'Vecchia nota', 'user:{}', 1, now())",
+            mario.household_id, mario.person_id
+        ),
+    )
+    .await;
+    let (_, list) = bea.get("/agent/memory").await;
+    let old = list.as_array().unwrap().iter().find(|m| m["id"] == legacy.to_string()).unwrap().clone();
+    assert_eq!(old["createdBy"], mario.person_id.to_string());
+    assert_eq!(old["source"], "user");
+    assert_eq!(old["deletable"], false);
+    let (status, _) = mario.delete(&format!("/agent/memory/{legacy}")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+// ---------- v1: shared runs, time zone, snooze, scheduler, parsing ----------
+
+async fn run_jobs(app: &TestApp) {
+    api::routes::agent::jobs::run_due_wakes(&app.state).await.expect("run_due_wakes");
+}
+
+async fn wakes_of(app: &TestApp, automation_id: Uuid) -> Vec<entity::wakes::Model> {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+    entity::wakes::Entity::find()
+        .filter(entity::wakes::Column::AutomationId.eq(automation_id))
+        .order_by_asc(entity::wakes::Column::ScheduledAt)
+        .all(&app.db)
+        .await
+        .unwrap()
+}
+
+async fn skip_reason(app: &TestApp, wake_id: Uuid) -> Option<String> {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    entity::audit_events::Entity::find()
+        .filter(entity::audit_events::Column::Action.eq("agent.wake_skipped"))
+        .filter(entity::audit_events::Column::SubjectId.eq(wake_id))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .and_then(|e| e.after)
+        .and_then(|a| a["reason"].as_str().map(str::to_owned))
+}
+
+#[tokio::test]
+async fn runs_are_shared_with_everyone_who_uses_the_agent_on_the_account() {
+    let app = TestApp::new().await;
+    let mario = app.register("Mario").await;
+    seed_portfolio(&app, &mario).await;
+    let (status, run) = mario.post("/agent/runs", json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    assert_eq!(run["accountId"], mario.account_id.to_string());
+    let id = run["id"].as_str().unwrap();
+
+    // Bea is a co-owner: the run is about an account where she may use the agent.
+    let bea = app.register("Bea").await;
+    join(&app, &mario, &bea, "co_owner", json!({})).await;
+    let (status, detail) = bea.get(&format!("/agent/runs/{id}")).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let (_, list) = bea.get("/agent/runs").await;
+    assert!(list.as_array().unwrap().iter().any(|r| r["id"] == id), "{list}");
+
+    // Carlo can view the account but not use the agent on it.
+    let carlo = app.register("Carlo").await;
+    join(&app, &mario, &carlo, "viewer", json!({})).await;
+    let (status, _) = carlo.get(&format!("/agent/runs/{id}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, list) = carlo.get("/agent/runs").await;
+    assert!(list.as_array().unwrap().iter().all(|r| r["id"] != id));
+}
+
+#[tokio::test]
+async fn the_household_time_zone_drives_quiet_hours() {
+    let app = TestApp::new().await;
+    let mario = app.register("Mario").await;
+    let (status, s) = mario.get("/agent/settings").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(s["timezone"], "Europe/Rome");
+    let (status, _) = mario.put("/agent/settings", json!({"timezone": "Mars/Olympus"})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 14:00 UTC is 15:00 in Rome (fine) but 23:00 in Tokyo (quiet hours 22–07).
+    let day = (Utc::now() + Duration::days(2)).date_naive();
+    let at = format!("{day}T14:00:00Z");
+    let (status, w) = mario.post("/agent/wakes", json!({"label": "Roma", "scheduledAt": at})).await;
+    assert_eq!(status, StatusCode::CREATED, "{w}");
+    let (status, s) = mario.put("/agent/settings", json!({"timezone": "Asia/Tokyo"})).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    assert_eq!(s["timezone"], "Asia/Tokyo");
+    let (status, body) = mario.post("/agent/wakes", json!({"label": "Tokyo", "scheduledAt": at})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (_, hub) = mario.get("/agent/hub").await;
+    assert_eq!(hub["timezone"], "Asia/Tokyo");
+
+    // The scheduler judges quiet hours in the household zone too: a due wake inside them is skipped.
+    let now = Utc::now();
+    let from = (now - Duration::hours(1)).format("%H:%M").to_string();
+    let to = (now + Duration::hours(1)).format("%H:%M").to_string();
+    let (status, s) = mario.put("/agent/settings", json!({"timezone": "UTC", "quietFrom": from, "quietTo": to})).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    let wake = Uuid::now_v7();
+    sql(
+        &app,
+        format!(
+            "INSERT INTO wakes (id, household_id, kind, label, scheduled_at, status, created_at) \
+             VALUES ('{wake}', '{}', 'manual', 'Di notte', now() - interval '1 minute', 'pending', now())",
+            mario.household_id
+        ),
+    )
+    .await;
+    run_jobs(&app).await;
+    let row = {
+        use sea_orm::EntityTrait;
+        entity::wakes::Entity::find_by_id(wake).one(&app.db).await.unwrap().unwrap()
+    };
+    assert_eq!(row.status, "skipped");
+    assert_eq!(skip_reason(&app, wake).await.as_deref(), Some("quiet_hours"));
+    let (_, runs) = mario.get("/agent/runs").await;
+    assert!(runs.as_array().unwrap().is_empty(), "{runs}");
+}
+
+#[tokio::test]
+async fn snoozed_suggestions_are_not_proposed_again() {
+    let app = TestApp::new().await;
+    let mario = app.register("Mario").await;
+    seed_portfolio(&app, &mario).await;
+    let (_, run) = mario.post("/agent/runs", json!({})).await;
+    let sid = run["suggestionIds"][0].as_str().unwrap().to_owned();
+
+    let (status, _) = mario.post(&format!("/agent/suggestions/{sid}/ignore"), json!({"snooze": "week"})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, s) = mario.post(&format!("/agent/suggestions/{sid}/ignore"), json!({"snooze": "month"})).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    assert_eq!(s["status"], "ignored");
+    assert!(s["ignoredUntil"].is_string(), "{s}");
+
+    // "Non te lo ripropongo questo mese": the next run keeps quiet about rebalancing.
+    let (status, run) = mario.post("/agent/runs", json!({})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(run["suggestionIds"].as_array().unwrap().is_empty(), "{run}");
+    let (_, open) = mario.get("/agent/suggestions?status=open").await;
+    assert!(open.as_array().unwrap().is_empty());
+
+    // Once the snooze is over the agent proposes it again; "forever" stops it for good.
+    sql(&app, format!("UPDATE suggestions SET ignored_until = now() - interval '1 day' WHERE id = '{sid}'")).await;
+    let (_, run) = mario.post("/agent/runs", json!({})).await;
+    let again = run["suggestionIds"][0].as_str().expect("proposed again").to_owned();
+    assert_ne!(again, sid);
+    let (status, s) = mario.post(&format!("/agent/suggestions/{again}/ignore"), json!({"snooze": "forever"})).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    assert!(s["ignoredUntil"].as_str().unwrap().starts_with("9999-"));
+    let (_, run) = mario.post("/agent/runs", json!({})).await;
+    assert!(run["suggestionIds"].as_array().unwrap().is_empty(), "{run}");
+}
+
+#[tokio::test]
+async fn scheduled_automations_wake_once_and_plan_the_next_wake() {
+    let app = TestApp::new().await;
+    let mario = app.register("Mario").await;
+    seed_portfolio(&app, &mario).await;
+    // No quiet hours, so the test passes at any time of day.
+    let (status, s) =
+        mario.put("/agent/settings", json!({"quietFrom": "00:00", "quietTo": "00:00", "maxWakesPerDay": 20})).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    let (status, a) = mario
+        .post(
+            "/agent/automations",
+            json!({
+                "name": "Report del mattino",
+                "accountId": mario.account_id,
+                "trigger": {"type": "schedule", "time": "08:00"},
+                "action": {"type": "report", "kind": "morning"}
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{a}");
+    let aid: Uuid = a["id"].as_str().unwrap().parse().unwrap();
+
+    // The scheduler plans exactly one pending wake, however often it runs.
+    run_jobs(&app).await;
+    run_jobs(&app).await;
+    let wakes = wakes_of(&app, aid).await;
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert_eq!(wakes[0].status, "pending");
+    assert_eq!(wakes[0].kind, "scheduled");
+    assert!(wakes[0].scheduled_at > Utc::now());
+    let first = wakes[0].id;
+
+    // Its time comes: two concurrent ticks run it once.
+    sql(&app, format!("UPDATE wakes SET scheduled_at = now() - interval '1 minute' WHERE id = '{first}'")).await;
+    tokio::join!(run_jobs(&app), run_jobs(&app));
+    run_jobs(&app).await;
+    let wakes = wakes_of(&app, aid).await;
+    let done: Vec<_> = wakes.iter().filter(|w| w.id == first).collect();
+    assert_eq!(done[0].status, "done", "{wakes:?}");
+    let pending: Vec<_> = wakes.iter().filter(|w| w.status == "pending").collect();
+    assert_eq!(pending.len(), 1, "{wakes:?}");
+    assert!(pending[0].scheduled_at > Utc::now());
+
+    let (_, runs) = mario.get("/agent/runs").await;
+    let runs: Vec<&Value> = runs.as_array().unwrap().iter().filter(|r| r["automationId"] == aid.to_string()).collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0]["status"], "succeeded");
+    assert_eq!(runs[0]["triggerLabel"], "Automazione «Report del mattino»");
+
+    // A disabled automation's due wake is skipped, not run.
+    let next = pending[0].id;
+    mario.post(&format!("/agent/automations/{aid}/toggle"), json!({})).await;
+    sql(&app, format!("UPDATE wakes SET scheduled_at = now() - interval '1 minute' WHERE id = '{next}'")).await;
+    run_jobs(&app).await;
+    assert_eq!(skip_reason(&app, next).await.as_deref(), Some("automation_disabled"));
+
+    let (status, _) = mario.delete(&format!("/agent/automations/{aid}")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn sentences_become_validated_automation_drafts() {
+    let app = TestApp::new().await;
+    let mario = app.register("Mario").await;
+    let btc = seed_portfolio(&app, &mario).await;
+
+    let (status, d) =
+        mario.post("/agent/automations/parse", json!({"text": "Ogni lunedì alle 8 mandami un report"})).await;
+    assert_eq!(status, StatusCode::OK, "{d}");
+    assert_eq!(d["trigger"], json!({"type": "schedule", "time": "08:00", "days": ["mon"]}));
+    assert_eq!(d["action"]["type"], "report");
+    assert_eq!(d["summary"]["when"], "lun alle 08:00");
+    assert_eq!(d["accountId"], mario.account_id.to_string());
+    assert_eq!(d["costEur"], json!(0.0));
+
+    let (status, d) =
+        mario.post("/agent/automations/parse", json!({"text": "Se bitcoin scende del 10% avvisami"})).await;
+    assert_eq!(status, StatusCode::OK, "{d}");
+    assert_eq!(d["trigger"]["type"], "price");
+    assert_eq!(d["trigger"]["instrumentId"], btc.to_string());
+    assert_eq!(d["trigger"]["condition"], "move");
+    assert_eq!(d["trigger"]["value"], json!(10.0));
+
+    let (status, d) = mario
+        .post("/agent/automations/parse", json!({"text": "Se le crypto superano il 5%", "accountId": mario.account_id}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{d}");
+    assert_eq!(d["trigger"]["type"], "weight_drift");
+    assert_eq!(d["trigger"]["categoryKey"], "crypto");
+
+    let (status, body) = mario.post("/agent/automations/parse", json!({"text": "Comprami una pizza"})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, _) = mario.post("/agent/automations/parse", json!({"text": ""})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The draft saves as it is.
+    let (status, saved) = mario
+        .post(
+            "/agent/automations",
+            json!({
+                "name": d["name"], "accountId": d["accountId"], "prompt": d["prompt"],
+                "trigger": d["trigger"], "action": d["action"], "notify": d["notify"]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["trigger"], d["trigger"]);
+
+    let stranger = app.register("Stranger").await;
+    let (status, _) = stranger
+        .post("/agent/automations/parse", json!({"text": "Ogni lunedì alle 8", "accountId": mario.account_id}))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

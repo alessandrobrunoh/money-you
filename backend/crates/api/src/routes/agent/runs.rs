@@ -14,14 +14,14 @@ use entity::{
 use rust_decimal::Decimal;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::Condition,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use validator::Validate;
 
 use super::{
-    engine::{AutomationRun, RunOutcome, RunRequest, WatchedQuote, engine},
+    engine::{AutomationRun, RunOutcome, RunRequest, WatchedQuote},
     rules::{Rule, TriggerSpec},
     shared::{self, AgentScope},
 };
@@ -45,6 +45,9 @@ pub struct RunSummary {
     pub id: Uuid,
     pub wake_id: Option<Uuid>,
     pub on_behalf_of: Option<Uuid>,
+    /// The account the run looked at: everyone with `agent.use` on it sees the run.
+    pub account_id: Option<Uuid>,
+    pub automation_id: Option<Uuid>,
     pub trigger_label: String,
     pub status: String,
     pub started_at: DateTime<FixedOffset>,
@@ -59,6 +62,8 @@ impl From<agent_runs::Model> for RunSummary {
             id: r.id,
             wake_id: r.wake_id,
             on_behalf_of: r.on_behalf_of,
+            account_id: r.account_id,
+            automation_id: r.automation_id,
             trigger_label: r.trigger_label,
             status: r.status,
             started_at: r.started_at,
@@ -92,7 +97,8 @@ pub struct RunDetail {
     #[serde(flatten)]
     pub run: RunSummary,
     pub duration_ms: Option<i64>,
-    pub model: &'static str,
+    /// The engine the caller's agent uses now (the schema keeps no per-run model).
+    pub model: String,
     pub steps: Vec<StepDto>,
     pub sources: Vec<SourceDto>,
     pub report_ids: Vec<Uuid>,
@@ -126,7 +132,7 @@ async fn list(
     let limit = q.limit.unwrap_or(20).clamp(1, 100);
     let mut query = agent_runs::Entity::find()
         .filter(agent_runs::Column::HouseholdId.eq(scope.household_id()))
-        .filter(visible(&scope));
+        .filter(scope.visible_runs());
     if let Some(before) = &q.before {
         query = query.filter(agent_runs::Column::StartedAt.lt(shared::parse_instant("before", before)?));
     }
@@ -138,11 +144,12 @@ async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uu
     let scope = shared::scope(&state.db, &user).await?;
     let run = agent_runs::Entity::find_by_id(id)
         .filter(agent_runs::Column::HouseholdId.eq(scope.household_id()))
-        .filter(visible(&scope))
+        .filter(scope.visible_runs())
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("run"))?;
-    Ok(Json(load_detail(&state.db, run).await?))
+    let model = shared::engine_for(&state, &scope).await?.model_label();
+    Ok(Json(load_detail(&state.db, run, model).await?))
 }
 
 /// "Sveglia ora": run the engine synchronously on the named (or default) account.
@@ -162,15 +169,8 @@ async fn create(
         None => shared::default_account(&state.db, &scope).await?.map(|a| (a.account, a.permissions)),
     };
     let label = req.label.unwrap_or_else(|| "Sveglia manuale".into());
-    let detail = execute(&state.db, &scope, RunSpec { trigger_label: label, account, automation: None }).await?;
+    let detail = execute(&state, &scope, RunSpec { trigger_label: label, account, automation: None }, None).await?;
     Ok((StatusCode::CREATED, Json(detail)))
-}
-
-/// Runs are personal: the caller sees the runs done on their behalf and the household-wide ones.
-fn visible(scope: &AgentScope) -> Condition {
-    Condition::any()
-        .add(agent_runs::Column::OnBehalfOf.is_null())
-        .add(agent_runs::Column::OnBehalfOf.eq(scope.person_id()))
 }
 
 // ---------- executor ----------
@@ -182,10 +182,19 @@ pub struct RunSpec<'a> {
 }
 
 /// Guardrails, engine, then one transaction that records the run with its wake, steps, sources, outputs and cost.
-pub async fn execute(db: &DatabaseConnection, scope: &AgentScope, spec: RunSpec<'_>) -> ApiResult<RunDetail> {
+///
+/// `wake` is the scheduled wake being run (claimed as `running` by the scheduler); without one a `manual` wake
+/// is recorded. An engine failure (timeout, upstream error) becomes a `failed` run, never an error response.
+pub async fn execute(
+    state: &AppState,
+    scope: &AgentScope,
+    spec: RunSpec<'_>,
+    wake: Option<wakes::Model>,
+) -> ApiResult<RunDetail> {
+    let db = &state.db;
     let settings = shared::load_settings(db, scope.household_id()).await?;
     shared::ensure_not_paused(&settings)?;
-    shared::ensure_budget(db, &settings, engine().estimate_run_cost()).await?;
+    let engine = shared::engine_for(state, scope).await?;
 
     let account_ref = spec.account.as_ref().map(|(a, p)| (a, p.as_slice()));
     let ctx = shared::engine_context(db, scope, &settings, account_ref).await?;
@@ -201,50 +210,79 @@ pub async fn execute(db: &DatabaseConnection, scope: &AgentScope, spec: RunSpec<
         None => None,
     };
     let request = RunRequest { trigger_label: spec.trigger_label.clone(), automation, ctx };
+    shared::ensure_budget(db, &settings, engine.estimate_run_cost(&request)).await?;
     let started = Utc::now();
-    let outcome = engine().run(&request).await;
+    let outcome = engine.run(&request).await;
     let account_id = spec.account.as_ref().map(|(a, _)| a.id);
     let automation_model = spec.automation.as_ref().map(|(m, _)| *m);
 
     let txn = db.begin().await?;
-    let wake = wakes::ActiveModel {
-        id: Set(Uuid::now_v7()),
-        household_id: Set(scope.household_id()),
-        automation_id: Set(automation_model.map(|a| a.id)),
-        kind: Set("manual".into()),
-        label: Set(spec.trigger_label.clone()),
-        scheduled_at: Set(started.into()),
-        status: Set("done".into()),
-        created_at: Set(started.into()),
-    }
-    .insert(&txn)
-    .await?;
-    let run = match outcome {
-        Ok(outcome) => {
-            record_outcome(&txn, scope, &spec.trigger_label, wake.id, account_id, automation_model, started, outcome)
-                .await?
+    let wake_id = match wake {
+        Some(w) => {
+            // Only the scheduler that claimed the wake completes it.
+            let done = wakes::Entity::update_many()
+                .col_expr(wakes::Column::Status, sea_orm::sea_query::Expr::value("done"))
+                .filter(wakes::Column::Id.eq(w.id))
+                .filter(wakes::Column::Status.eq("running"))
+                .exec(&txn)
+                .await?;
+            if done.rows_affected != 1 {
+                return Err(ApiError::Conflict("wake is not running".into()));
+            }
+            w.id
         }
+        None => {
+            wakes::ActiveModel {
+                id: Set(Uuid::now_v7()),
+                household_id: Set(scope.household_id()),
+                automation_id: Set(automation_model.map(|a| a.id)),
+                kind: Set("manual".into()),
+                label: Set(spec.trigger_label.clone()),
+                scheduled_at: Set(started.into()),
+                status: Set("done".into()),
+                created_at: Set(started.into()),
+            }
+            .insert(&txn)
+            .await?
+            .id
+        }
+    };
+    let ids = RunIds { wake_id, account_id, automation: automation_model };
+    let run = match outcome {
+        Ok(outcome) => record_outcome(&txn, scope, &spec.trigger_label, ids, started, outcome).await?,
         Err(e) => {
             tracing::warn!(error = ?e, "agent engine failed");
             agent_runs::ActiveModel {
                 id: Set(Uuid::now_v7()),
                 household_id: Set(scope.household_id()),
-                wake_id: Set(Some(wake.id)),
+                wake_id: Set(Some(wake_id)),
                 on_behalf_of: Set(Some(scope.person_id())),
                 trigger_label: Set(spec.trigger_label.clone()),
                 status: Set("failed".into()),
                 started_at: Set(started.into()),
                 finished_at: Set(Some(Utc::now().into())),
                 cost_eur: Set(Decimal::ZERO),
-                conclusion: Set(Some("Il giro non è riuscito: riprova più tardi.".into())),
-                ..Default::default()
+                conclusion: Set(Some(
+                    "Il giro non è riuscito: il modello non ha risposto. Riprova più tardi, i tuoi dati non sono \
+                     cambiati."
+                        .into(),
+                )),
+                account_id: Set(account_id),
+                automation_id: Set(automation_model.map(|a| a.id)),
             }
             .insert(&txn)
             .await?
         }
     };
     txn.commit().await?;
-    load_detail(db, run).await
+    load_detail(db, run, engine.model_label()).await
+}
+
+/// Where a run belongs.
+struct RunIds<'a> {
+    wake_id: Uuid,
+    account_id: Option<Uuid>,
+    automation: Option<&'a automations::Model>,
 }
 
 async fn watched_quote(db: &DatabaseConnection, trigger: &TriggerSpec) -> ApiResult<Option<WatchedQuote>> {
@@ -262,18 +300,16 @@ async fn watched_quote(db: &DatabaseConnection, trigger: &TriggerSpec) -> ApiRes
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn record_outcome(
     txn: &impl ConnectionTrait,
     scope: &AgentScope,
     trigger_label: &str,
-    wake_id: Uuid,
-    account_id: Option<Uuid>,
-    automation: Option<&automations::Model>,
+    ids: RunIds<'_>,
     started: DateTime<Utc>,
     outcome: RunOutcome,
 ) -> ApiResult<agent_runs::Model> {
     let hid = scope.household_id();
+    let RunIds { wake_id, account_id, automation } = ids;
     let run = agent_runs::ActiveModel {
         id: Set(Uuid::now_v7()),
         household_id: Set(hid),
@@ -285,7 +321,8 @@ async fn record_outcome(
         finished_at: Set(Some(Utc::now().into())),
         cost_eur: Set(outcome.cost_eur),
         conclusion: Set(Some(outcome.conclusion.clone())),
-        ..Default::default()
+        account_id: Set(account_id),
+        automation_id: Set(automation.map(|a| a.id)),
     }
     .insert(txn)
     .await?;
@@ -353,46 +390,11 @@ async fn record_outcome(
         }
     }
 
+    let mut stored_suggestions = 0;
     for s in &outcome.suggestions {
-        // One open proposal of a kind per account: refresh it instead of piling up duplicates.
-        let existing = suggestions::Entity::find()
-            .filter(suggestions::Column::HouseholdId.eq(hid))
-            .filter(suggestions::Column::Kind.eq(s.kind.as_str()))
-            .filter(suggestions::Column::Status.eq("open"))
-            .filter(match account_id {
-                Some(id) => suggestions::Column::AccountId.eq(id),
-                None => suggestions::Column::AccountId.is_null(),
-            })
-            .one(txn)
-            .await?;
-        match existing {
-            Some(e) => {
-                let mut am = e.into_active_model();
-                am.run_id = Set(Some(run.id));
-                am.title = Set(s.title.clone());
-                am.body = Set(s.body.clone());
-                am.payload = Set(s.payload.clone());
-                am.update(txn).await?;
-            }
-            None => {
-                suggestions::ActiveModel {
-                    id: Set(Uuid::now_v7()),
-                    household_id: Set(hid),
-                    account_id: Set(account_id),
-                    run_id: Set(Some(run.id)),
-                    kind: Set(s.kind.clone()),
-                    title: Set(s.title.clone()),
-                    body: Set(s.body.clone()),
-                    payload: Set(s.payload.clone()),
-                    status: Set("open".into()),
-                    resolved_by: Set(None),
-                    resolved_at: Set(None),
-                    created_at: Set(Utc::now().into()),
-                    ..Default::default()
-                }
-                .insert(txn)
-                .await?;
-            }
+        // One open proposal of a kind per account; snoozed kinds are not proposed again.
+        if shared::upsert_suggestion(txn, hid, account_id, Some(run.id), s).await?.is_some() {
+            stored_suggestions += 1;
         }
     }
 
@@ -429,7 +431,7 @@ async fn record_outcome(
             "onBehalfOf": scope.person_id(),
             "automationId": automation.map(|a| a.id),
             "costEur": outcome.cost_eur,
-            "suggestions": outcome.suggestions.len(),
+            "suggestions": stored_suggestions,
         })),
     }
     .record(txn)
@@ -437,7 +439,7 @@ async fn record_outcome(
     Ok(run)
 }
 
-pub async fn load_detail(db: &impl ConnectionTrait, run: agent_runs::Model) -> ApiResult<RunDetail> {
+pub async fn load_detail(db: &impl ConnectionTrait, run: agent_runs::Model, model: String) -> ApiResult<RunDetail> {
     let steps = agent_run_steps::Entity::find()
         .filter(agent_run_steps::Column::RunId.eq(run.id))
         .order_by_asc(agent_run_steps::Column::Position)
@@ -468,13 +470,5 @@ pub async fn load_detail(db: &impl ConnectionTrait, run: agent_runs::Model) -> A
         .map(|s| s.id)
         .collect();
     let duration_ms = run.finished_at.map(|f| (f - run.started_at).num_milliseconds());
-    Ok(RunDetail {
-        run: run.into(),
-        duration_ms,
-        model: shared::engine_label(),
-        steps,
-        sources,
-        report_ids,
-        suggestion_ids,
-    })
+    Ok(RunDetail { run: run.into(), duration_ms, model, steps, sources, report_ids, suggestion_ids })
 }

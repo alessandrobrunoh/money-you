@@ -46,12 +46,15 @@ pub struct SuggestionDto {
     pub status: String,
     pub resolved_by: Option<Uuid>,
     pub resolved_at: Option<DateTime<FixedOffset>>,
+    /// Until then the agent does not propose this kind again on this account.
+    pub ignored_until: Option<DateTime<FixedOffset>>,
     pub created_at: DateTime<FixedOffset>,
 }
 
 impl From<suggestions::Model> for SuggestionDto {
     fn from(s: suggestions::Model) -> Self {
         Self {
+            ignored_until: s.ignored_until,
             id: s.id,
             account_id: s.account_id,
             run_id: s.run_id,
@@ -88,6 +91,19 @@ pub struct ListQuery {
     pub status: Option<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IgnoreRequest {
+    /// `month` ("non te lo ripropongo questo mese": until the 1st of next month, household time) or `forever`.
+    /// Absent: dismiss this card only; the agent may propose the same kind again.
+    pub snooze: Option<String>,
+}
+
+/// "Forever" as a timestamp the column can hold.
+fn forever() -> DateTime<FixedOffset> {
+    chrono::TimeZone::with_ymd_and_hms(&Utc, 9999, 12, 31, 0, 0, 0).single().unwrap_or_else(Utc::now).fixed_offset()
+}
+
 const STATUSES: &[&str] = &["open", "ignored", "applied", "expired"];
 
 async fn list(
@@ -122,9 +138,24 @@ fn ensure_open(s: &suggestions::Model) -> ApiResult<()> {
     if s.status == "open" { Ok(()) } else { Err(ApiError::Conflict(format!("suggestion is {}", s.status))) }
 }
 
-/// "Ignora": anyone who may use the agent on the account can dismiss a proposal.
-async fn ignore(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<SuggestionDto>> {
+/// "Ignora": anyone who may use the agent on the account can dismiss a proposal, optionally snoozing the kind.
+async fn ignore(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+    body: Option<Json<IgnoreRequest>>,
+) -> ApiResult<Json<SuggestionDto>> {
+    let req = body.map(|Json(r)| r).unwrap_or_default();
     let scope = shared::scope(&state.db, &user).await?;
+    let until = match req.snooze.as_deref() {
+        None => None,
+        Some("month") => {
+            let settings = shared::load_settings(&state.db, scope.household_id()).await?;
+            Some(shared::start_of_next_month(Utc::now(), shared::household_tz(&settings)).fixed_offset())
+        }
+        Some("forever") => Some(forever()),
+        Some(_) => return Err(validation("snooze", "must be `month` or `forever`")),
+    };
     let s = find(&state.db, &scope, id).await?;
     ensure_open(&s)?;
     let account_id = s.account_id;
@@ -132,9 +163,18 @@ async fn ignore(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uu
     am.status = Set("ignored".into());
     am.resolved_by = Set(Some(scope.person_id()));
     am.resolved_at = Set(Some(Utc::now().into()));
+    am.ignored_until = Set(until);
     let txn = state.db.begin().await?;
     let saved = am.update(&txn).await?;
-    shared::audit_household(&txn, &scope, account_id, "agent.suggestion_ignored", Some(saved.id), None).await?;
+    shared::audit_household(
+        &txn,
+        &scope,
+        account_id,
+        "agent.suggestion_ignored",
+        Some(saved.id),
+        Some(serde_json::json!({ "snooze": req.snooze, "ignoredUntil": until })),
+    )
+    .await?;
     txn.commit().await?;
     Ok(Json(saved.into()))
 }

@@ -3,25 +3,30 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, FixedOffset, NaiveTime, Utc};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono_tz::Tz;
 use entity::{
-    accounts, agent_settings, ai_usage, article_impacts, articles, holdings, instruments, memory_entries,
-    user_preferences,
+    account_grants, accounts, agent_runs, agent_settings, ai_usage, article_impacts, articles, holdings, instruments,
+    memory_entries, persons, suggestions, user_preferences,
 };
 use rust_decimal::{Decimal, dec};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
-    sea_query::Condition,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
+    QuerySelect, Set, Statement, sea_query::Condition,
 };
 use uuid::Uuid;
 
-use super::engine::{Autonomy, CategorySnapshot, EngineContext, HoldingSnapshot, NewsItem, PortfolioSnapshot, engine};
+use super::engine::{
+    self, AgentEngine, Autonomy, CategorySnapshot, EngineContext, HoldingSnapshot, NewsItem, PersonRef,
+    PortfolioSnapshot, PrivacyMode, SuggestionDraft,
+};
 use crate::{
     audit::{self, Actor},
     auth::AuthUser,
     authz::{self, AccountCtx, HouseholdCtx, Permission, Role},
     domain::{month, valuation},
     error::{ApiError, ApiResult},
+    state::AppState,
 };
 
 // ---------- settings ----------
@@ -69,6 +74,43 @@ pub fn in_quiet_hours(t: NaiveTime, from: NaiveTime, to: NaiveTime) -> bool {
 
 pub fn fmt_time(t: NaiveTime) -> String {
     t.format("%H:%M").to_string()
+}
+
+pub const DEFAULT_TIMEZONE: Tz = chrono_tz::Europe::Rome;
+
+/// The household's time zone (`agent_settings.timezone`), for quiet hours, per-day limits and "today".
+pub fn household_tz(s: &agent_settings::Model) -> Tz {
+    s.timezone.parse().unwrap_or(DEFAULT_TIMEZONE)
+}
+
+pub fn parse_timezone(field: &str, s: &str) -> ApiResult<Tz> {
+    s.trim().parse::<Tz>().map_err(|_| validation(field, format!("`{s}` is not an IANA time zone")))
+}
+
+/// Local midnight of `date` as a UTC instant (the first valid instant when DST skips midnight).
+fn local_midnight(tz: Tz, date: NaiveDate) -> DateTime<Utc> {
+    let midnight = date.and_hms_opt(0, 0, 0).unwrap_or_default();
+    (0..4)
+        .find_map(|h| tz.from_local_datetime(&(midnight + Duration::hours(h))).earliest())
+        .map_or_else(|| midnight.and_utc(), |d| d.with_timezone(&Utc))
+}
+
+/// Midnight-to-midnight of the local day containing `at` in `tz`, as UTC instants.
+pub fn local_day_bounds(at: DateTime<Utc>, tz: Tz) -> (DateTime<Utc>, DateTime<Utc>) {
+    let date = at.with_timezone(&tz).date_naive();
+    (local_midnight(tz, date), local_midnight(tz, date + Duration::days(1)))
+}
+
+/// The first instant of next month in `tz` ("non te lo ripropongo questo mese").
+pub fn start_of_next_month(at: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
+    let local = at.with_timezone(&tz).date_naive();
+    let first = local.with_day(1).unwrap_or(local);
+    let next = if first.month() == 12 {
+        NaiveDate::from_ymd_opt(first.year() + 1, 1, 1)
+    } else {
+        NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1)
+    };
+    local_midnight(tz, next.unwrap_or(first + Duration::days(31)))
 }
 
 pub fn autonomy(s: &agent_settings::Model) -> Autonomy {
@@ -160,10 +202,49 @@ impl AgentScope {
     pub fn require_admin(&self) -> ApiResult<()> {
         if self.hh.is_admin() { Ok(()) } else { Err(ApiError::forbidden("household.admin")) }
     }
+
+    /// Runs the caller sees: those done on their behalf, household-wide ones (no person), and every run about an
+    /// account where they have `agent.use`.
+    pub fn visible_runs(&self) -> Condition {
+        Condition::any()
+            .add(agent_runs::Column::OnBehalfOf.is_null())
+            .add(agent_runs::Column::OnBehalfOf.eq(self.person_id()))
+            .add(agent_runs::Column::AccountId.is_in(self.account_ids()))
+    }
+}
+
+// ---------- engine selection ----------
+
+/// The person's privacy mode (`user_preferences.ai_mode`, default `cloud_anonymized`).
+pub async fn privacy_mode(db: &impl ConnectionTrait, user_id: Uuid) -> ApiResult<PrivacyMode> {
+    Ok(user_preferences::Entity::find_by_id(user_id)
+        .one(db)
+        .await?
+        .map_or(PrivacyMode::CloudAnonymized, |p| PrivacyMode::parse(&p.ai_mode)))
+}
+
+/// The engine for this call: chosen from the configuration and the privacy mode of the person it works for.
+pub async fn engine_for(state: &AppState, scope: &AgentScope) -> ApiResult<Box<dyn AgentEngine>> {
+    let mode = privacy_mode(&state.db, scope.hh.user_id).await?;
+    Ok(engine::select(&state.config, mode))
 }
 
 pub async fn scope(db: &impl ConnectionTrait, user: &AuthUser) -> ApiResult<AgentScope> {
     let hh = authz::household(db, user).await?;
+    scope_of(db, hh).await
+}
+
+/// The scope of a person the agent works for without a request (scheduled wakes). `None` for people without a
+/// login (children, externals): the agent acts with someone's permissions, never with none.
+pub async fn scope_for_person(db: &impl ConnectionTrait, person: persons::Model) -> ApiResult<Option<AgentScope>> {
+    let Some(user_id) = person.user_id else {
+        return Ok(None);
+    };
+    let hh = HouseholdCtx { user_id, household_id: person.household_id, person };
+    Ok(Some(scope_of(db, hh).await?))
+}
+
+async fn scope_of(db: &impl ConnectionTrait, hh: HouseholdCtx) -> ApiResult<AgentScope> {
     let accounts = authz::visible_accounts(db, hh.person.id)
         .await?
         .into_iter()
@@ -359,9 +440,18 @@ pub async fn engine_context(
         .into_iter()
         .map(|m| m.text)
         .collect();
+    let people = people(db, scope, portfolio.as_ref().map(|p| p.account_id)).await?;
+    let person_role = people
+        .iter()
+        .find(|(id, _)| *id == scope.person_id())
+        .map_or_else(|| "titolare".to_owned(), |(_, p)| p.role.clone());
+    let now = Utc::now();
     Ok(EngineContext {
-        now: Utc::now(),
+        now,
+        today: now.with_timezone(&household_tz(settings)).date_naive(),
         person_name: scope.hh.person.display_name.clone(),
+        person_role,
+        people: people.into_iter().map(|(_, p)| p).collect(),
         autonomy: autonomy(settings),
         portfolio,
         memory,
@@ -369,8 +459,118 @@ pub async fn engine_context(
     })
 }
 
-pub fn engine_label() -> &'static str {
-    engine().model_label()
+fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::Owner => "titolare",
+        Role::CoOwner => "cointestatario",
+        Role::Guardian => "tutore",
+        Role::Viewer => "lettore",
+        Role::Beneficiary => "beneficiario",
+    }
+}
+
+fn household_role_label(role: &str) -> &'static str {
+    match role {
+        "admin" => "titolare",
+        "external" => "esterno",
+        _ => "familiare",
+    }
+}
+
+/// Household members with the role the anonymizer uses: their grant on the account in context, else their
+/// household role. Repeated roles are numbered ("cointestatario 2") so the model can tell people apart.
+pub async fn people(
+    db: &impl ConnectionTrait,
+    scope: &AgentScope,
+    account_id: Option<Uuid>,
+) -> ApiResult<Vec<(Uuid, PersonRef)>> {
+    let members = persons::Entity::find()
+        .filter(persons::Column::HouseholdId.eq(scope.household_id()))
+        .order_by_asc(persons::Column::CreatedAt)
+        .all(db)
+        .await?;
+    let grants: HashMap<Uuid, String> = match account_id {
+        Some(id) => account_grants::Entity::find()
+            .filter(account_grants::Column::AccountId.eq(id))
+            .filter(account_grants::Column::Status.eq("active"))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|g| (g.person_id, g.role))
+            .collect(),
+        None => HashMap::new(),
+    };
+    let mut seen: HashMap<&'static str, usize> = HashMap::new();
+    let mut out = Vec::with_capacity(members.len());
+    for m in members {
+        let base = grants
+            .get(&m.id)
+            .and_then(|r| Role::parse(r))
+            .map_or_else(|| household_role_label(&m.household_role), role_label);
+        let n = seen.entry(base).or_insert(0);
+        *n += 1;
+        let role = if *n == 1 { base.to_owned() } else { format!("{base} {n}") };
+        out.push((m.id, PersonRef { name: m.display_name, role }));
+    }
+    Ok(out)
+}
+
+// ---------- suggestions ----------
+
+/// Store a proposal: refresh the open one of the same kind on the account instead of piling up duplicates, and
+/// skip it while the person has snoozed that kind (`ignored_until` in the future). Returns the stored id.
+pub async fn upsert_suggestion(
+    db: &impl ConnectionTrait,
+    household_id: Uuid,
+    account_id: Option<Uuid>,
+    run_id: Option<Uuid>,
+    s: &SuggestionDraft,
+) -> ApiResult<Option<Uuid>> {
+    let same = || {
+        suggestions::Entity::find()
+            .filter(suggestions::Column::HouseholdId.eq(household_id))
+            .filter(suggestions::Column::Kind.eq(s.kind.as_str()))
+            .filter(match account_id {
+                Some(id) => suggestions::Column::AccountId.eq(id),
+                None => suggestions::Column::AccountId.is_null(),
+            })
+    };
+    let snoozed = same().filter(suggestions::Column::IgnoredUntil.gt(Utc::now())).one(db).await?.is_some();
+    if snoozed {
+        return Ok(None);
+    }
+    match same().filter(suggestions::Column::Status.eq("open")).one(db).await? {
+        Some(e) => {
+            let mut am = e.into_active_model();
+            if run_id.is_some() {
+                am.run_id = Set(run_id);
+            }
+            am.title = Set(s.title.clone());
+            am.body = Set(s.body.clone());
+            am.payload = Set(s.payload.clone());
+            Ok(Some(am.update(db).await?.id))
+        }
+        None => {
+            let saved = suggestions::ActiveModel {
+                id: Set(Uuid::now_v7()),
+                household_id: Set(household_id),
+                account_id: Set(account_id),
+                run_id: Set(run_id),
+                kind: Set(s.kind.clone()),
+                title: Set(s.title.clone()),
+                body: Set(s.body.clone()),
+                payload: Set(s.payload.clone()),
+                status: Set("open".into()),
+                resolved_by: Set(None),
+                resolved_at: Set(None),
+                created_at: Set(Utc::now().into()),
+                ignored_until: Set(None),
+            }
+            .insert(db)
+            .await?;
+            Ok(Some(saved.id))
+        }
+    }
 }
 
 // ---------- audit ----------
@@ -437,6 +637,36 @@ mod tests {
         assert!(!in_quiet_hours(t(12, 0), t(22, 0), t(7, 0)));
         assert!(in_quiet_hours(t(13, 0), t(12, 0), t(14, 0)));
         assert!(!in_quiet_hours(t(13, 0), t(9, 0), t(9, 0)));
+    }
+
+    fn utc(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn local_days_follow_the_household_time_zone() {
+        // 23:30 UTC on Dec 7 is already Dec 8 in Rome (UTC+1).
+        let (start, end) = local_day_bounds(utc("2026-12-07T23:30:00Z"), chrono_tz::Europe::Rome);
+        assert_eq!(start, utc("2026-12-07T23:00:00Z"));
+        assert_eq!(end, utc("2026-12-08T23:00:00Z"));
+        // The day clocks go forward has 23 hours.
+        let (start, end) = local_day_bounds(utc("2027-03-28T12:00:00Z"), chrono_tz::Europe::Rome);
+        assert_eq!(end - start, Duration::hours(23));
+        assert_eq!(
+            start_of_next_month(utc("2026-12-31T23:30:00Z"), chrono_tz::Europe::Rome),
+            utc("2027-01-31T23:00:00Z")
+        );
+        assert_eq!(
+            start_of_next_month(utc("2026-12-15T10:00:00Z"), chrono_tz::Europe::Rome),
+            utc("2026-12-31T23:00:00Z")
+        );
+    }
+
+    #[test]
+    fn time_zones_are_validated() {
+        assert_eq!(parse_timezone("timezone", "Asia/Tokyo").unwrap(), chrono_tz::Asia::Tokyo);
+        assert!(parse_timezone("timezone", "Mars/Olympus").is_err());
+        assert!(parse_timezone("timezone", "+01:00").is_err());
     }
 
     #[test]

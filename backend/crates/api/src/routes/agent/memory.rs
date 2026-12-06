@@ -1,9 +1,9 @@
 //! `/agent/memory` (7.12): what the agent remembers, visible and deletable.
 //!
-//! Personal entries (`person_id` = caller) belong to the caller. Household-wide entries have no person; the
-//! schema has no author column, so entries created through this API record their author in `source` as
-//! `user:<person id>`. The caller may delete their own entries and the household-wide ones they created;
-//! household admins may also delete any household-wide entry.
+//! Personal entries (`person_id` = caller) belong to the caller. Household-wide entries have no person; their
+//! author is `created_by`. Rows written before that column existed carry the author in `source` as
+//! `user:<person id>` and are still honoured. The caller may delete their own entries and the household-wide ones
+//! they created; household admins may also delete any household-wide entry.
 
 use axum::{
     Json, Router,
@@ -42,6 +42,8 @@ pub struct MemoryDto {
     /// `personal` or `household`.
     pub scope: &'static str,
     pub source: String,
+    /// The person who wrote the entry (unknown for entries the agent inferred or that predate the column).
+    pub created_by: Option<Uuid>,
     pub confidence: Decimal,
     pub deletable: bool,
     pub created_at: DateTime<FixedOffset>,
@@ -57,19 +59,26 @@ pub struct CreateMemory {
     pub scope: Option<String>,
 }
 
-fn author_tag(person_id: Uuid) -> String {
+/// How rows written before `created_by` existed named their author.
+fn legacy_author_tag(person_id: Uuid) -> String {
     format!("user:{person_id}")
 }
 
 fn can_delete(scope: &AgentScope, m: &memory_entries::Model) -> bool {
     match m.person_id {
         Some(p) => p == scope.person_id(),
-        None => m.source == author_tag(scope.person_id()) || scope.hh.is_admin(),
+        None => {
+            m.created_by == Some(scope.person_id())
+                || m.source == legacy_author_tag(scope.person_id())
+                || scope.hh.is_admin()
+        }
     }
 }
 
 fn to_dto(scope: &AgentScope, m: memory_entries::Model) -> MemoryDto {
     let deletable = can_delete(scope, &m);
+    let legacy_author = m.source.strip_prefix("user:").and_then(|id| id.parse::<Uuid>().ok());
+    let created_by = m.created_by.or(legacy_author);
     let source = if m.source.starts_with("user:") { "user".to_owned() } else { m.source };
     MemoryDto {
         id: m.id,
@@ -77,6 +86,7 @@ fn to_dto(scope: &AgentScope, m: memory_entries::Model) -> MemoryDto {
         text: m.text,
         scope: if m.person_id.is_some() { "personal" } else { "household" },
         source,
+        created_by,
         confidence: m.confidence,
         deletable,
         created_at: m.created_at,
@@ -120,7 +130,7 @@ async fn create(
         person_id: Set((!household_wide).then(|| scope.person_id())),
         kind: Set(req.kind),
         text: Set(req.text.trim().to_owned()),
-        source: Set(if household_wide { author_tag(scope.person_id()) } else { "user".into() }),
+        source: Set("user".into()),
         confidence: Set(Decimal::ONE),
         created_at: Set(Utc::now().into()),
         created_by: Set(Some(scope.person_id())),
