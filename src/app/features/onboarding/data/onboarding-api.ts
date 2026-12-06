@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { ApiClient } from '../../../core/api/api-client';
 import { SessionService } from '../../../core/auth/session';
-import { PlanCategory, PlanLine } from './onboarding-plan';
+import { PlanCategory, PlanLine, planMonthlyTotal } from './onboarding-plan';
 import { ConnectionDto, DataSource, PlatformDto } from './onboarding-sources';
 
 interface CategoryDto {
@@ -52,11 +52,8 @@ export class OnboardingApi {
   async saveSetup(lines: readonly PlanLine[]): Promise<SetupResult> {
     const accountId = this.session.activeAccountId();
     if (!accountId) return { saved: false };
-    const amounts = lines.reduce((a, l) => a + (l.amount ?? 0), 0);
-    // Lines with only a % are a share of the monthly total; find the total that leaves room for them.
-    const pctOnly = lines.reduce((a, l) => a + (l.amount === null ? (l.percent ?? 0) : 0), 0);
-    if (amounts <= 0 || pctOnly >= 100) return { saved: false };
-    const monthly = Math.ceil((amounts / (1 - pctOnly / 100)) * 100) / 100;
+    const monthly = planMonthlyTotal(lines);
+    if (monthly === null) return { saved: false };
 
     if (this.session.can('budget.edit', accountId)) {
       const spending = lines.reduce((a, l) => a + (l.category === 'budget' ? (l.amount ?? 0) : 0), 0);

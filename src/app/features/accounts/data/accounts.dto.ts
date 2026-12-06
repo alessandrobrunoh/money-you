@@ -92,6 +92,19 @@ export interface CreatedInvitation extends InvitationDto {
   link: string;
 }
 
+/** `GET /invitations/{token}` (public): who invites to what, never amounts. */
+export interface InvitationPreviewDto {
+  householdName: string;
+  accountName: string;
+  accountKind: AccountKindDto;
+  role: InvitationRole;
+  inviter: PersonRefDto | null;
+  /** The invited address: accepting needs a user signed in with it. */
+  email: string;
+  status: InvitationDto['status'];
+  inviteExpiresAt: string;
+}
+
 export interface NewInvitation {
   email: string;
   role: InvitationRole;
@@ -130,7 +143,15 @@ export interface ChildPolicyDto {
   beneficiary: PersonRefDto | null;
   beneficiaryAge: number | null;
   guardians: PersonRefDto[];
+  /** A change waiting for the other guardians' signatures. */
+  pendingChange: ApprovalDto | null;
 }
+
+/** `PUT /accounts/{a}/child-policy`: the editable part of {@link ChildPolicyDto}. */
+export type ChildPolicyInput = Pick<
+  ChildPolicyDto,
+  'withdrawApprovals' | 'beneficiaryViewAge' | 'transferAge' | 'transferNoticeDays' | 'targetAmount' | 'monthlyContribution'
+>;
 
 /** The goal fields 8.2 / 8.6 read (`GET /goals`, `GET /accounts/{a}/goals`). */
 export interface GoalDto {

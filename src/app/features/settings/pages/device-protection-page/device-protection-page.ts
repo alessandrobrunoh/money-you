@@ -23,7 +23,7 @@ import { deviceRow } from '../../data/security-format';
 import { LOCK_OPTIONS } from '../../data/settings.config';
 
 /**
- * 1.9 Protezione dispositivo — the local PIN (set / change / remove, D8), the auto-lock delay, the on-device
+ * 1.9 Protezione dispositivo — the local PIN (set / change / lock now / remove, D8), the auto-lock delay, the on-device
  * defences against guessing, and the signed-in devices from `GET /auth/sessions` (remove one, or all the others;
  * "Telefono rubato?" also signs this one out).
  */
@@ -68,6 +68,11 @@ export class DeviceProtectionPage {
 
   protected onPinSaved(): void {
     this.notice.set('PIN salvato su questo dispositivo.');
+  }
+
+  /** Lock the app right away: the unlock screen asks for the PIN and comes back here. */
+  protected lockNow(): void {
+    this.session.lock();
   }
 
   protected removePin(): void {

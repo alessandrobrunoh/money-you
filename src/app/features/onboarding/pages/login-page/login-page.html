@@ -12,6 +12,7 @@
       <mu-callout tone="success" icon="check_circle">{{ text }}</mu-callout>
     }
     <mu-text-field
+      #mail
       label="Email"
       type="email"
       name="email"
@@ -49,6 +50,6 @@
 
   <mu-bottom-actions>
     <button mu-button size="l" full type="submit" [disabled]="busy()">{{ busy() ? 'Accesso…' : 'Continua' }}</button>
-    <a mu-button="tonal" size="m" full icon="person_add" routerLink="/register">Crea un account</a>
+    <a mu-button="tonal" size="m" full icon="person_add" routerLink="/register" [queryParams]="registerQuery()">Crea un account</a>
   </mu-bottom-actions>
 </form>

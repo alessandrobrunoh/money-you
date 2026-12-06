@@ -14,6 +14,9 @@
       <button mu-list-item type="button" headline="Cambia PIN" supporting="Attivo su questo dispositivo" chevron (click)="pinOpen.set(true)">
         <mu-list-icon leading icon="pin" tone="success" />
       </button>
+      <button mu-list-item type="button" headline="Blocca ora" supporting="Il PIN viene chiesto subito" chevron (click)="lockNow()">
+        <mu-list-icon leading icon="lock" shape="gem" />
+      </button>
       <button mu-list-item type="button" headline="Rimuovi PIN" supporting="L'app si aprirà senza chiederlo" chevron (click)="removePin()">
         <mu-list-icon leading icon="lock_open" shape="cookie" tone="error" />
       </button>

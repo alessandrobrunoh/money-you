@@ -1,0 +1,105 @@
+<mu-top-app-bar title="Invito" leading="none" />
+
+<mu-page [gap]="16">
+  @if (view(); as v) {
+    <div class="hero" aria-hidden="true">
+      <div class="art">
+        <mu-shape class="mail" shape="cookie" [size]="96" color="var(--mu-primary-container)" contentColor="var(--mu-primary)">
+          <mu-icon name="mail" [size]="44" />
+        </mu-shape>
+        <mu-shape class="kind" shape="flower" [size]="64" color="var(--mu-tertiary-container)" contentColor="var(--mu-tertiary)">
+          <mu-icon [name]="v.account.icon" [size]="28" />
+        </mu-shape>
+        <mu-shape class="badge" shape="burst" [size]="36" color="var(--mu-primary)" contentColor="var(--mu-on-primary)">
+          <mu-icon [name]="declined() ? 'close' : 'check'" [size]="18" />
+        </mu-shape>
+      </div>
+    </div>
+
+    <div class="heading">
+      <h1 class="mu-headline-s title">{{ v.title }}</h1>
+      <p class="mu-body-m mu-text-variant">{{ v.subtitle }}</p>
+    </div>
+
+    <mu-list aria-label="Dettagli dell'invito">
+      <mu-list-item [headline]="v.inviterName" [supporting]="'Ti invita · ' + v.household">
+        <mu-avatar leading [initials]="v.inviter?.initials ?? '?'" shape="cookie" [tone]="v.inviterTone" filled />
+      </mu-list-item>
+      <mu-list-item [headline]="v.account.name" [supporting]="v.account.label">
+        <mu-list-icon leading [icon]="v.account.icon" [shape]="v.account.shape" [tone]="v.account.tone" />
+      </mu-list-item>
+      <mu-list-item [headline]="v.role.label" [supporting]="v.role.description">
+        <mu-list-icon leading [icon]="v.role.icon" />
+      </mu-list-item>
+      <mu-list-item [headline]="v.email" [supporting]="v.pending ? 'Invito per te · ' + v.expires : 'Invito per te'">
+        <mu-list-icon leading icon="alternate_email" />
+      </mu-list-item>
+    </mu-list>
+
+    @if (declined()) {
+      <mu-card [radius]="32" [padding]="20" role="status">
+        <mu-media title="Invito rifiutato" [subtitle]="'Abbiamo avvisato ' + v.inviterName + '.'" titleSize="l" [gap]="16">
+          <mu-list-icon leading icon="do_not_disturb_on" shape="cookie" [size]="64" [iconSize]="30" />
+        </mu-media>
+      </mu-card>
+    } @else if (!v.pending) {
+      <mu-card tone="warning" [radius]="32" [padding]="20" role="status">
+        <mu-media [title]="v.closed.title" [subtitle]="v.closed.text" titleSize="l" [gap]="16">
+          <mu-list-icon leading icon="link_off" shape="cookie" tone="warning" filled [size]="64" [iconSize]="30" />
+        </mu-media>
+      </mu-card>
+    } @else if (wrongUser()) {
+      <mu-callout tone="warning" icon="switch_account">
+        Questo invito è per {{ v.email }}, ma hai effettuato l'accesso come {{ myEmail() }}.
+      </mu-callout>
+    } @else if (signedIn()) {
+      <mu-callout tone="secondary" icon="verified_user">{{ v.role.note }}</mu-callout>
+    } @else {
+      <mu-callout tone="secondary" icon="login">
+        Per accettare accedi con {{ v.email }}. Se non hai ancora un account, crealo con questo indirizzo.
+      </mu-callout>
+    }
+
+    @if (error(); as e) {
+      <p class="mu-body-s mu-text-error error" role="alert">{{ e }}</p>
+    }
+  } @else if (loading()) {
+    <mu-card [radius]="32" [padding]="20" role="status">
+      <mu-media title="Apertura dell'invito…" subtitle="Un attimo, stiamo controllando il link." titleSize="l" [gap]="16">
+        <mu-list-icon leading icon="hourglass_top" shape="cookie" [size]="64" [iconSize]="30" />
+      </mu-media>
+    </mu-card>
+  } @else {
+    <mu-card tone="error" [radius]="32" [padding]="20" role="alert">
+      <mu-media title="Invito non trovato" [subtitle]="loadError() ?? ''" titleSize="l" [gap]="16">
+        <mu-list-icon leading icon="link_off" shape="cookie" tone="error" filled [size]="64" [iconSize]="30" />
+      </mu-media>
+    </mu-card>
+  }
+</mu-page>
+
+<mu-bottom-actions>
+  @let v = view();
+  @if (v && v.pending && !declined()) {
+    @if (!signedIn()) {
+      <a mu-button size="l" full icon="login" routerLink="/login" [queryParams]="authQuery()">Accedi per accettare</a>
+      <a mu-button="tonal" size="m" full icon="person_add" routerLink="/register" [queryParams]="authQuery()">Crea un account</a>
+    } @else if (wrongUser()) {
+      <button mu-button size="l" full icon="switch_account" type="button" [disabled]="!!busy()" (click)="switchUser()">
+        Accedi come {{ v.email }}
+      </button>
+      <a mu-button="text" size="m" full routerLink="/home">Non ora</a>
+    } @else {
+      <button mu-button size="l" full icon="check" type="button" [disabled]="!!busy()" (click)="accept()">
+        {{ busy() === 'accept' ? 'Accesso al conto…' : 'Accetta invito' }}
+      </button>
+      <button mu-button="outlined" size="m" full type="button" [disabled]="!!busy()" (click)="decline()">
+        {{ busy() === 'decline' ? 'Rifiuto…' : 'Rifiuta' }}
+      </button>
+    }
+  } @else if (signedIn()) {
+    <a mu-button size="l" full routerLink="/home">Vai alla Home</a>
+  } @else {
+    <a mu-button size="l" full routerLink="/login">Accedi</a>
+  }
+</mu-bottom-actions>

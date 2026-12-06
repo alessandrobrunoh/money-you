@@ -94,17 +94,37 @@
 
   <mu-section-header title="Regole dei tutori" />
   <mu-list class="rules">
-    @for (r of rules(); track r.icon) {
-      <button mu-list-item type="button" headlineStyle="dense" [headline]="r.headline" chevron (click)="rule.set(r)">
+    @for (r of rules(); track r.key) {
+      <button mu-list-item type="button" headlineStyle="dense" [headline]="r.headline" chevron (click)="openRule(r.key)">
         <mu-list-icon leading [icon]="r.icon" [size]="36" [iconSize]="20" />
       </button>
     }
   </mu-list>
 </mu-page>
 
-<mu-bottom-sheet [open]="ruleOpen()" (openChange)="!$event && rule.set(null)" [title]="rule()?.headline ?? ''">
-  <p class="mu-body-m mu-text-variant sheet-text">{{ rule()?.detail }}</p>
+<mu-bottom-sheet [open]="ruleOpen()" (openChange)="!$event && closeRule()" [title]="rule()?.headline ?? ''">
+  @let r = rule();
+  <p class="mu-body-m mu-text-variant sheet-text">{{ r?.detail }}</p>
+  @if (r && ruleEditable()) {
+    <mu-slider [label]="r.label" [min]="r.min" [max]="r.max" [format]="r.format" [labels]="[r.format(r.min), r.format(r.max)]" [(value)]="draft" />
+  }
+  @if (pendingRules(); as pending) {
+    <mu-callout tone="warning" icon="hourglass_top">{{ pending }}</mu-callout>
+  }
+  @if (ruleError(); as e) {
+    <p class="mu-body-s mu-text-error sheet-text" role="alert">{{ e }}</p>
+  }
   <ng-container actions>
-    <button mu-button size="m" (click)="rule.set(null)">Ho capito</button>
+    @if (ruleChanged()) {
+      <button mu-button="outlined" size="m" type="button" (click)="closeRule()">Annulla</button>
+      <button mu-button size="m" type="button" [disabled]="savingRule()" (click)="saveRule()">
+        {{ savingRule() ? 'Salvataggio…' : 'Salva' }}
+      </button>
+    } @else {
+      <button mu-button size="m" type="button" (click)="closeRule()">Ho capito</button>
+    }
   </ng-container>
 </mu-bottom-sheet>
+
+<mu-strong-auth-sheet />
+

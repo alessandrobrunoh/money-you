@@ -1,7 +1,20 @@
-import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { httpResource } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { SCREENS } from '../screens';
+import { api } from '../../api/api-client';
+import { SessionService } from '../../auth/session';
+import { HouseholdStore } from '../../data/household-store';
+import { PortfolioStore } from '../../data/portfolio-store';
+import { SCREENS, ScreenDef } from '../screens';
 import { Icon } from '../../../shared/ui/icon/icon';
+
+/** The fields of `GET /goals` and `GET /agent/runs` the index needs to build real links. */
+interface GoalIds {
+  accounts: { accountId: string; goals: { id: string }[] }[];
+}
+interface RunId {
+  id: string;
+}
 
 const SECTIONS: Record<string, string> = {
   '1': 'Onboarding, accesso e sicurezza',
@@ -28,11 +41,12 @@ const SECTIONS: Record<string, string> = {
         <h2 class="mu-title-m">{{ section.id }} · {{ section.title }}</h2>
         <ul>
           @for (s of section.screens; track s.code) {
+            @let href = link(s);
             <li>
-              <a [routerLink]="'/' + (s.example ?? s.path)">
+              <a [routerLink]="'/' + href">
                 <span class="code mu-label-m">{{ s.code }}</span>
                 <span class="mu-body-l">{{ s.title }}</span>
-                <span class="path mu-body-s mu-text-variant">/{{ s.example ?? s.path }}</span>
+                <span class="path mu-body-s mu-text-variant">/{{ href }}</span>
                 <mu-icon name="chevron_right" [size]="20" />
               </a>
             </li>
@@ -75,6 +89,41 @@ const SECTIONS: Record<string, string> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ScreenIndex {
+  private readonly session = inject(SessionService);
+  private readonly household = inject(HouseholdStore);
+  private readonly portfolio = inject(PortfolioStore);
+
+  private readonly goalsRes = httpResource<GoalIds>(() => (this.session.me() ? api('/goals') : undefined));
+  private readonly runsRes = httpResource<RunId[]>(() => (this.session.me() ? api('/agent/runs?limit=1') : undefined));
+
+  /**
+   * Links with real API ids for the screens whose `example` is a mockup slug (`goals/giappone-2027`), taken from the
+   * signed-in user's data. A screen without a match (signed out, no goal yet…) keeps its static example.
+   */
+  private readonly liveExamples = computed<Record<string, string | undefined>>(() => {
+    const active = this.session.activeAccountId();
+    const accounts = this.household.accountRows();
+    const shared = accounts.find((a) => a.kind === 'joint') ?? accounts.find((a) => a.id === active);
+    const child = accounts.find((a) => a.kind === 'child');
+    const holdings = this.portfolio.holdings();
+    const holding = holdings.find((h) => h.kind === 'security') ?? holdings[0];
+    const goalGroups = this.goalsRes.hasValue() ? this.goalsRes.value().accounts : [];
+    const goal = goalGroups.find((g) => g.accountId === active)?.goals[0] ?? goalGroups.flatMap((g) => g.goals)[0];
+    const run = this.runsRes.hasValue() ? this.runsRes.value()[0] : undefined;
+    return {
+      '3.4': holding && `positions/${holding.id}`,
+      '6.3': goal && `goals/${goal.id}`,
+      '7.4': run && `agent/runs/${run.id}`,
+      '8.4': shared && `accounts/${shared.id}/members`,
+      '8.5': shared && `accounts/${shared.id}/invite`,
+      '8.6': child && `accounts/child/${child.id}`,
+    };
+  });
+
+  protected link(s: ScreenDef): string {
+    return this.liveExamples()[s.code] ?? s.example ?? s.path;
+  }
+
   protected readonly total = SCREENS.length;
   protected readonly sections = Object.entries(SECTIONS).map(([id, title]) => ({
     id,
