@@ -1,9 +1,825 @@
-//! Goals, their funding sources and contributions.
+//! Goals, their funding sources and contributions (docs/features/06-obiettivi.md, D6).
+//!
+//! - A goal earmarks part of the account's plan: each funding source points to a plan item (or is a labelled
+//!   amount, e.g. from the budget) with a monthly amount. Funding never changes the plan itself.
+//! - `saved_amount` is a labelled share of real holdings; contributions move it (negative = withdrawal).
+//! - Every response carries the projection (`domain::projection`) and the account's coherence check: goal funding
+//!   against the active plan and against each plan item it draws from.
 
-use axum::Router;
+use std::collections::HashMap;
 
-use crate::state::AppState;
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    routing::{get, post, put},
+};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use entity::{goal_contributions, goal_funding_sources, goals, plan_items, plan_versions};
+use rust_decimal::Decimal;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+    Set, TransactionTrait,
+};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+use validator::Validate;
+
+use crate::{
+    audit,
+    auth::AuthUser,
+    authz::{self, Permission},
+    domain::{
+        month,
+        projection::{self, GoalInput, GoalStatus, Projection},
+        valuation::money,
+    },
+    error::{ApiError, ApiResult},
+    state::AppState,
+};
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/goals", get(household_goals))
+        .route("/accounts/{account_id}/goals", get(list).post(create))
+        .route("/accounts/{account_id}/goals/{goal_id}", get(detail).patch(update))
+        .route("/accounts/{account_id}/goals/{goal_id}/archive", post(archive))
+        .route("/accounts/{account_id}/goals/{goal_id}/funding", put(put_funding))
+        .route("/accounts/{account_id}/goals/{goal_id}/contributions", get(list_contributions).post(contribute))
+}
+
+const KINDS: &[&str] = &["standard", "emergency_fund", "retirement"];
+const HOLDING_POLICIES: &[&str] = &["liquid", "balanced", "growth"];
+const MAX_AMOUNT: Decimal = Decimal::from_parts(3_567_587_328, 232, 0, false, 0); // 1e12
+
+// ---------- DTOs ----------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FundingDto {
+    pub id: Uuid,
+    pub plan_item_id: Option<Uuid>,
+    pub label: String,
+    pub monthly_amount: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalDto {
+    pub id: Uuid,
+    pub account_id: Uuid,
+    pub name: String,
+    pub icon: String,
+    pub color: String,
+    pub kind: String,
+    pub target_amount: Decimal,
+    pub deadline: Option<NaiveDate>,
+    pub holding_policy: String,
+    pub expected_return_pct: Decimal,
+    pub saved_amount: Decimal,
+    pub achieved_at: Option<DateTime<FixedOffset>>,
+    pub archived_at: Option<DateTime<FixedOffset>>,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<FixedOffset>,
+    pub funding: Vec<FundingDto>,
+    pub projection: Projection,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoherenceWarning {
+    /// `no_active_plan`, `funding_exceeds_plan`, `funding_exceeds_item`, `source_not_in_active_plan`.
+    pub code: &'static str,
+    pub message: String,
+    pub plan_item_id: Option<Uuid>,
+    pub goal_ids: Vec<Uuid>,
+    /// The amount over the limit.
+    pub excess: Option<Decimal>,
+}
+
+/// Goal funding against the plan (D6): goals earmark plan items, they do not add money.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Coherence {
+    pub plan_id: Option<Uuid>,
+    pub plan_monthly_amount: Option<Decimal>,
+    /// Σ monthly funding of the account's active goals.
+    pub funding_total: Decimal,
+    /// Plan amount not earmarked by any goal (`None` without an active plan).
+    pub unearmarked: Option<Decimal>,
+    pub warnings: Vec<CoherenceWarning>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub total_saved: Decimal,
+    pub total_monthly: Decimal,
+    /// Reached or on track.
+    pub on_track: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalList {
+    pub goals: Vec<GoalDto>,
+    pub summary: Summary,
+    pub coherence: Coherence,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalDetail {
+    #[serde(flatten)]
+    pub goal: GoalDto,
+    pub coherence: Coherence,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountGoals {
+    pub account_id: Uuid,
+    pub account_name: String,
+    pub goals: Vec<GoalDto>,
+    pub coherence: Coherence,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HouseholdGoals {
+    pub accounts: Vec<AccountGoals>,
+    pub summary: Summary,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContributionDto {
+    pub id: Uuid,
+    pub day: NaiveDate,
+    pub amount: Decimal,
+    pub note: Option<String>,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<FixedOffset>,
+}
+
+impl From<goal_contributions::Model> for ContributionDto {
+    fn from(c: goal_contributions::Model) -> Self {
+        Self {
+            id: c.id,
+            day: c.day,
+            amount: c.amount,
+            note: c.note,
+            created_by: c.created_by,
+            created_at: c.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContributionResult {
+    pub contribution: ContributionDto,
+    pub goal: GoalDto,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+    #[serde(default)]
+    pub archived: bool,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateGoal {
+    #[validate(length(min = 1, max = 80))]
+    pub name: String,
+    #[validate(length(min = 1, max = 40))]
+    pub icon: Option<String>,
+    #[validate(length(min = 1, max = 40))]
+    pub color: Option<String>,
+    pub kind: Option<String>,
+    pub target_amount: Decimal,
+    /// `YYYY-MM`.
+    pub deadline: Option<String>,
+    pub holding_policy: Option<String>,
+    pub expected_return_pct: Option<Decimal>,
+    /// Already put aside (a labelled share of existing holdings).
+    pub saved_amount: Option<Decimal>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateGoal {
+    #[validate(length(min = 1, max = 80))]
+    pub name: Option<String>,
+    #[validate(length(min = 1, max = 40))]
+    pub icon: Option<String>,
+    #[validate(length(min = 1, max = 40))]
+    pub color: Option<String>,
+    pub kind: Option<String>,
+    pub target_amount: Option<Decimal>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub deadline: Option<Option<String>>,
+    pub holding_policy: Option<String>,
+    pub expected_return_pct: Option<Decimal>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct FundingInput {
+    pub plan_item_id: Option<Uuid>,
+    #[validate(length(min = 1, max = 120))]
+    pub label: Option<String>,
+    pub monthly_amount: Decimal,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct PutFunding {
+    #[validate(nested)]
+    pub sources: Vec<FundingInput>,
+}
+
+const MAX_SOURCES: usize = 20;
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct NewContribution {
+    /// Positive to put aside, negative to withdraw.
+    pub amount: Decimal,
+    /// Defaults to today.
+    pub day: Option<NaiveDate>,
+    #[validate(length(max = 500))]
+    pub note: Option<String>,
+}
+
+fn double_option<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+
+fn invalid(field: &str, message: impl Into<String>) -> ApiError {
+    let message = message.into();
+    ApiError::Validation(json!({ field: [{ "code": message, "message": message }] }))
+}
+
+// ---------- handlers ----------
+
+/// Every goal the caller can see across the household (6.1 "Famiglia · N conti").
+async fn household_goals(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<HouseholdGoals>> {
+    let hh = authz::household(&state.db, &user).await?;
+    let mut accounts = Vec::new();
+    let mut all = Vec::new();
+    for (account, grant) in authz::visible_accounts(&state.db, hh.person.id).await? {
+        if account.household_id != hh.household_id {
+            continue;
+        }
+        let Some(role) = authz::Role::parse(&grant.role) else { continue };
+        if !authz::effective_permissions(role, &grant.permission_overrides).contains(&Permission::AccountView) {
+            continue;
+        }
+        let rows = load_goals(&state.db, account.id, false).await?;
+        let coherence = coherence(&state.db, account.id).await?;
+        let goals = to_dtos(&state.db, rows).await?;
+        all.extend(goals.iter().cloned());
+        accounts.push(AccountGoals { account_id: account.id, account_name: account.name, goals, coherence });
+    }
+    Ok(Json(HouseholdGoals { summary: summary(&all), accounts }))
+}
+
+async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<GoalList>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::AccountView)?;
+    let rows = load_goals(&state.db, account_id, q.archived).await?;
+    let goals = to_dtos(&state.db, rows).await?;
+    Ok(Json(GoalList { summary: summary(&goals), coherence: coherence(&state.db, account_id).await?, goals }))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+    Json(req): Json<CreateGoal>,
+) -> ApiResult<(StatusCode, Json<GoalDetail>)> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::GoalsEdit)?;
+    ctx.require_writable()?;
+    req.validate()?;
+    let kind = req.kind.unwrap_or_else(|| "standard".into());
+    check_enum("kind", &kind, KINDS)?;
+    let policy = req.holding_policy.unwrap_or_else(|| "balanced".into());
+    check_enum("holdingPolicy", &policy, HOLDING_POLICIES)?;
+    check_target(req.target_amount)?;
+    let expected_return = req.expected_return_pct.unwrap_or_default();
+    check_return(expected_return)?;
+    let saved = req.saved_amount.unwrap_or_default();
+    if saved < Decimal::ZERO || saved > MAX_AMOUNT {
+        return Err(invalid("savedAmount", "must not be negative"));
+    }
+    let deadline = parse_deadline(req.deadline.as_deref())?;
+
+    let now = Utc::now();
+    let txn = state.db.begin().await?;
+    let goal = goals::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        account_id: Set(account_id),
+        name: Set(req.name.trim().to_owned()),
+        icon: Set(req.icon.unwrap_or_else(|| "flag".into())),
+        color: Set(req.color.unwrap_or_else(|| "primary".into())),
+        kind: Set(kind),
+        target_amount: Set(money(req.target_amount)),
+        deadline: Set(deadline),
+        holding_policy: Set(policy),
+        expected_return_pct: Set(expected_return),
+        saved_amount: Set(money(saved)),
+        achieved_at: Set((saved >= req.target_amount).then(|| now.into())),
+        archived_at: Set(None),
+        created_by: Set(Some(ctx.person_id())),
+        created_at: Set(now.into()),
+    }
+    .insert(&txn)
+    .await?;
+    audit::Event::on(&ctx, "goal.created", Some(goal.id)).after(&goal).record(&txn).await?;
+    txn.commit().await?;
+    Ok((StatusCode::CREATED, Json(goal_detail(&state, goal).await?)))
+}
+
+async fn detail(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, goal_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<GoalDetail>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::AccountView)?;
+    let goal = find_goal(&state.db, account_id, goal_id).await?;
+    Ok(Json(goal_detail(&state, goal).await?))
+}
+
+async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, goal_id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<UpdateGoal>,
+) -> ApiResult<Json<GoalDetail>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::GoalsEdit)?;
+    ctx.require_writable()?;
+    req.validate()?;
+    let goal = find_goal(&state.db, account_id, goal_id).await?;
+    require_not_archived(&goal)?;
+
+    let before = goal.clone();
+    let mut am = goal.clone().into_active_model();
+    if let Some(name) = req.name {
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return Err(invalid("name", "length"));
+        }
+        am.name = Set(name);
+    }
+    if let Some(icon) = req.icon {
+        am.icon = Set(icon);
+    }
+    if let Some(color) = req.color {
+        am.color = Set(color);
+    }
+    if let Some(kind) = req.kind {
+        check_enum("kind", &kind, KINDS)?;
+        am.kind = Set(kind);
+    }
+    if let Some(policy) = req.holding_policy {
+        check_enum("holdingPolicy", &policy, HOLDING_POLICIES)?;
+        am.holding_policy = Set(policy);
+    }
+    if let Some(r) = req.expected_return_pct {
+        check_return(r)?;
+        am.expected_return_pct = Set(r);
+    }
+    if let Some(deadline) = req.deadline {
+        am.deadline = Set(parse_deadline(deadline.as_deref())?);
+    }
+    if let Some(target) = req.target_amount {
+        check_target(target)?;
+        am.target_amount = Set(money(target));
+        am.achieved_at = Set(achieved_at(&goal, goal.saved_amount, target));
+    }
+    let txn = state.db.begin().await?;
+    let goal = am.update(&txn).await?;
+    audit::Event::on(&ctx, "goal.updated", Some(goal.id)).before(&before).after(&goal).record(&txn).await?;
+    txn.commit().await?;
+    Ok(Json(goal_detail(&state, goal).await?))
+}
+
+async fn archive(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, goal_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<GoalDetail>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::GoalsEdit)?;
+    ctx.require_writable()?;
+    let goal = find_goal(&state.db, account_id, goal_id).await?;
+    require_not_archived(&goal)?;
+    let txn = state.db.begin().await?;
+    let mut am = goal.into_active_model();
+    am.archived_at = Set(Some(Utc::now().into()));
+    let goal = am.update(&txn).await?;
+    audit::Event::on(&ctx, "goal.archived", Some(goal.id)).after(&goal).record(&txn).await?;
+    txn.commit().await?;
+    Ok(Json(goal_detail(&state, goal).await?))
+}
+
+/// Replace the funding sources. A linked plan item must belong to the account's active or draft plan and a source
+/// cannot earmark more than the item's monthly amount.
+async fn put_funding(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, goal_id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<PutFunding>,
+) -> ApiResult<Json<GoalDetail>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::GoalsEdit)?;
+    ctx.require_writable()?;
+    req.validate()?;
+    if req.sources.len() > MAX_SOURCES {
+        return Err(invalid("sources", format!("at most {MAX_SOURCES} sources")));
+    }
+    let goal = find_goal(&state.db, account_id, goal_id).await?;
+    require_not_archived(&goal)?;
+
+    let mut rows = Vec::with_capacity(req.sources.len());
+    for source in req.sources {
+        if source.monthly_amount < Decimal::ZERO || source.monthly_amount > MAX_AMOUNT {
+            return Err(invalid("monthlyAmount", "must not be negative"));
+        }
+        let label = match source.plan_item_id {
+            Some(item_id) => {
+                let (item, plan) = linkable_item(&state.db, account_id, item_id).await?;
+                let available = item_amount(&item, &plan);
+                if source.monthly_amount > available {
+                    return Err(invalid(
+                        "monthlyAmount",
+                        format!("{} exceeds the {available} of plan item `{}`", source.monthly_amount, item.label),
+                    ));
+                }
+                source.label.unwrap_or(item.label)
+            }
+            None => source.label.ok_or_else(|| invalid("label", "a source without a plan item needs a label"))?,
+        };
+        rows.push((source.plan_item_id, label.trim().to_owned(), money(source.monthly_amount)));
+    }
+
+    let txn = state.db.begin().await?;
+    goal_funding_sources::Entity::delete_many()
+        .filter(goal_funding_sources::Column::GoalId.eq(goal.id))
+        .exec(&txn)
+        .await?;
+    for (plan_item_id, label, monthly_amount) in &rows {
+        goal_funding_sources::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            goal_id: Set(goal.id),
+            plan_item_id: Set(*plan_item_id),
+            label: Set(label.clone()),
+            monthly_amount: Set(*monthly_amount),
+        }
+        .insert(&txn)
+        .await?;
+    }
+    let total: Decimal = rows.iter().map(|r| r.2).sum();
+    audit::Event::on(&ctx, "goal.funding_updated", Some(goal.id))
+        .after(json!({ "sources": rows.len(), "monthlyTotal": total }))
+        .record(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(Json(goal_detail(&state, goal).await?))
+}
+
+async fn list_contributions(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, goal_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<Vec<ContributionDto>>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::AccountView)?;
+    let goal = find_goal(&state.db, account_id, goal_id).await?;
+    let rows = goal_contributions::Entity::find()
+        .filter(goal_contributions::Column::GoalId.eq(goal.id))
+        .order_by_desc(goal_contributions::Column::Day)
+        .order_by_desc(goal_contributions::Column::CreatedAt)
+        .limit(500)
+        .all(&state.db)
+        .await?;
+    Ok(Json(rows.into_iter().map(Into::into).collect()))
+}
+
+/// Record money put aside (or withdrawn). Reaching the target sets `achievedAt`; falling below clears it.
+async fn contribute(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, goal_id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<NewContribution>,
+) -> ApiResult<(StatusCode, Json<ContributionResult>)> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::GoalsEdit)?;
+    ctx.require_writable()?;
+    req.validate()?;
+    let amount = money(req.amount);
+    if amount.is_zero() || amount.abs() > MAX_AMOUNT {
+        return Err(invalid("amount", "must not be zero"));
+    }
+    let goal = find_goal(&state.db, account_id, goal_id).await?;
+    require_not_archived(&goal)?;
+
+    let txn = state.db.begin().await?;
+    // Lock the goal so concurrent contributions add up.
+    let goal =
+        goals::Entity::find_by_id(goal.id).lock_exclusive().one(&txn).await?.ok_or(ApiError::NotFound("goal"))?;
+    let saved = goal.saved_amount + amount;
+    if saved < Decimal::ZERO {
+        return Err(invalid("amount", format!("cannot withdraw more than the {} saved", goal.saved_amount)));
+    }
+    let contribution = goal_contributions::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        goal_id: Set(goal.id),
+        day: Set(req.day.unwrap_or_else(|| Utc::now().date_naive())),
+        amount: Set(amount),
+        note: Set(req.note.filter(|n| !n.trim().is_empty())),
+        created_by: Set(Some(ctx.person_id())),
+        created_at: Set(Utc::now().into()),
+    }
+    .insert(&txn)
+    .await?;
+    let achieved = achieved_at(&goal, saved, goal.target_amount);
+    let just_reached = goal.achieved_at.is_none() && achieved.is_some();
+    let mut am = goal.into_active_model();
+    am.saved_amount = Set(saved);
+    am.achieved_at = Set(achieved);
+    let goal = am.update(&txn).await?;
+    audit::Event::on(&ctx, "goal.contribution_added", Some(goal.id))
+        .after(json!({ "amount": amount, "savedAmount": saved }))
+        .record(&txn)
+        .await?;
+    if just_reached {
+        audit::Event::on(&ctx, "goal.achieved", Some(goal.id)).after(&goal).record(&txn).await?;
+    }
+    txn.commit().await?;
+    let goal = to_dtos(&state.db, vec![goal]).await?.pop().ok_or(ApiError::NotFound("goal"))?;
+    Ok((StatusCode::CREATED, Json(ContributionResult { contribution: contribution.into(), goal })))
+}
+
+// ---------- helpers ----------
+
+fn check_enum(field: &str, value: &str, allowed: &[&str]) -> ApiResult<()> {
+    if allowed.contains(&value) { Ok(()) } else { Err(invalid(field, format!("unknown value `{value}`"))) }
+}
+
+fn check_target(v: Decimal) -> ApiResult<()> {
+    if v <= Decimal::ZERO || v > MAX_AMOUNT {
+        return Err(invalid("targetAmount", "must be positive"));
+    }
+    Ok(())
+}
+
+fn check_return(v: Decimal) -> ApiResult<()> {
+    if v < Decimal::from(-10) || v > Decimal::from(30) {
+        return Err(invalid("expectedReturnPct", "must be between -10 and 30"));
+    }
+    Ok(())
+}
+
+/// A deadline is a month, not in the past.
+fn parse_deadline(s: Option<&str>) -> ApiResult<Option<NaiveDate>> {
+    let Some(s) = s else { return Ok(None) };
+    let d = month::parse(s)?;
+    if d < month::current() {
+        return Err(invalid("deadline", "must not be in the past"));
+    }
+    Ok(Some(d))
+}
+
+fn achieved_at(goal: &goals::Model, saved: Decimal, target: Decimal) -> Option<DateTime<FixedOffset>> {
+    if saved >= target { Some(goal.achieved_at.unwrap_or_else(|| Utc::now().into())) } else { None }
+}
+
+fn require_not_archived(goal: &goals::Model) -> ApiResult<()> {
+    if goal.archived_at.is_some() { Err(ApiError::Conflict("goal is archived".into())) } else { Ok(()) }
+}
+
+async fn find_goal(db: &impl ConnectionTrait, account_id: Uuid, goal_id: Uuid) -> ApiResult<goals::Model> {
+    goals::Entity::find_by_id(goal_id)
+        .filter(goals::Column::AccountId.eq(account_id))
+        .one(db)
+        .await?
+        .ok_or(ApiError::NotFound("goal"))
+}
+
+async fn load_goals(db: &impl ConnectionTrait, account_id: Uuid, archived: bool) -> ApiResult<Vec<goals::Model>> {
+    let q = goals::Entity::find().filter(goals::Column::AccountId.eq(account_id));
+    let q = if archived {
+        q.filter(goals::Column::ArchivedAt.is_not_null())
+    } else {
+        q.filter(goals::Column::ArchivedAt.is_null())
+    };
+    Ok(q.order_by_asc(goals::Column::CreatedAt).all(db).await?)
+}
+
+async fn funding_of(
+    db: &impl ConnectionTrait,
+    goal_ids: Vec<Uuid>,
+) -> ApiResult<HashMap<Uuid, Vec<goal_funding_sources::Model>>> {
+    let mut out: HashMap<Uuid, Vec<_>> = HashMap::new();
+    if goal_ids.is_empty() {
+        return Ok(out);
+    }
+    for s in goal_funding_sources::Entity::find()
+        .filter(goal_funding_sources::Column::GoalId.is_in(goal_ids))
+        .order_by_asc(goal_funding_sources::Column::Id)
+        .all(db)
+        .await?
+    {
+        out.entry(s.goal_id).or_default().push(s);
+    }
+    Ok(out)
+}
+
+fn item_amount(item: &plan_items::Model, plan: &plan_versions::Model) -> Decimal {
+    crate::routes::plans::resolved_amount(item.pct, item.amount, plan.monthly_amount)
+}
+
+/// A plan item of the account's active or draft plan, or 422.
+async fn linkable_item(
+    db: &impl ConnectionTrait,
+    account_id: Uuid,
+    item_id: Uuid,
+) -> ApiResult<(plan_items::Model, plan_versions::Model)> {
+    let not_linkable = || invalid("planItemId", "must be an item of the account's active or draft plan");
+    let item = plan_items::Entity::find_by_id(item_id).one(db).await?.ok_or_else(not_linkable)?;
+    let plan = plan_versions::Entity::find_by_id(item.plan_version_id)
+        .filter(plan_versions::Column::AccountId.eq(account_id))
+        .filter(plan_versions::Column::Status.is_in(["active", "draft"]))
+        .one(db)
+        .await?
+        .ok_or_else(not_linkable)?;
+    Ok((item, plan))
+}
+
+async fn to_dtos(db: &impl ConnectionTrait, rows: Vec<goals::Model>) -> ApiResult<Vec<GoalDto>> {
+    let mut funding = funding_of(db, rows.iter().map(|g| g.id).collect()).await?;
+    let today = Utc::now().date_naive();
+    Ok(rows
+        .into_iter()
+        .map(|g| {
+            let sources = funding.remove(&g.id).unwrap_or_default();
+            let monthly: Decimal = sources.iter().map(|s| s.monthly_amount).sum();
+            let projection = projection::project(
+                &GoalInput {
+                    saved: g.saved_amount,
+                    target: g.target_amount,
+                    monthly,
+                    expected_return_pct: g.expected_return_pct,
+                    deadline: g.deadline,
+                },
+                today,
+            );
+            GoalDto {
+                id: g.id,
+                account_id: g.account_id,
+                name: g.name,
+                icon: g.icon,
+                color: g.color,
+                kind: g.kind,
+                target_amount: g.target_amount,
+                deadline: g.deadline,
+                holding_policy: g.holding_policy,
+                expected_return_pct: g.expected_return_pct,
+                saved_amount: g.saved_amount,
+                achieved_at: g.achieved_at,
+                archived_at: g.archived_at,
+                created_by: g.created_by,
+                created_at: g.created_at,
+                funding: sources
+                    .into_iter()
+                    .map(|s| FundingDto {
+                        id: s.id,
+                        plan_item_id: s.plan_item_id,
+                        label: s.label,
+                        monthly_amount: s.monthly_amount,
+                    })
+                    .collect(),
+                projection,
+            }
+        })
+        .collect())
+}
+
+fn summary(goals: &[GoalDto]) -> Summary {
+    Summary {
+        total_saved: goals.iter().map(|g| g.saved_amount).sum(),
+        total_monthly: goals.iter().map(|g| g.projection.monthly_funding).sum(),
+        on_track: goals
+            .iter()
+            .filter(|g| matches!(g.projection.status, GoalStatus::Reached | GoalStatus::OnTrack))
+            .count(),
+        total: goals.len(),
+    }
+}
+
+async fn goal_detail(state: &AppState, goal: goals::Model) -> ApiResult<GoalDetail> {
+    let account_id = goal.account_id;
+    let goal = to_dtos(&state.db, vec![goal]).await?.pop().ok_or(ApiError::NotFound("goal"))?;
+    Ok(GoalDetail { goal, coherence: coherence(&state.db, account_id).await? })
+}
+
+/// Goal funding of the account against its active plan (D6).
+pub async fn coherence(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<Coherence> {
+    let active_goals = load_goals(db, account_id, false).await?;
+    let names: HashMap<Uuid, String> = active_goals.iter().map(|g| (g.id, g.name.clone())).collect();
+    let sources: Vec<goal_funding_sources::Model> =
+        funding_of(db, names.keys().copied().collect()).await?.into_values().flatten().collect();
+    let funding_total: Decimal = sources.iter().map(|s| s.monthly_amount).sum();
+
+    let plan = crate::routes::plans::active_plan(db, account_id).await?;
+    let items: HashMap<Uuid, plan_items::Model> = match &plan {
+        Some(p) => crate::routes::plans::load_items(db, p.id).await?.into_iter().map(|i| (i.id, i)).collect(),
+        None => HashMap::new(),
+    };
+
+    let mut warnings = Vec::new();
+    match &plan {
+        None if funding_total > Decimal::ZERO => warnings.push(CoherenceWarning {
+            code: "no_active_plan",
+            message: "Gli obiettivi sono finanziati ma il conto non ha un piano attivo".into(),
+            plan_item_id: None,
+            goal_ids: active_goals.iter().map(|g| g.id).collect(),
+            excess: Some(funding_total),
+        }),
+        Some(p) if funding_total > p.monthly_amount => warnings.push(CoherenceWarning {
+            code: "funding_exceeds_plan",
+            message: format!(
+                "Gli obiettivi prenotano {funding_total} €/mese ma il piano ne mette da parte {}",
+                p.monthly_amount
+            ),
+            plan_item_id: None,
+            goal_ids: active_goals.iter().map(|g| g.id).collect(),
+            excess: Some(funding_total - p.monthly_amount),
+        }),
+        _ => {}
+    }
+
+    let mut per_item: HashMap<Uuid, (Decimal, Vec<Uuid>)> = HashMap::new();
+    let mut stale: Vec<&goal_funding_sources::Model> = Vec::new();
+    for s in &sources {
+        let Some(item_id) = s.plan_item_id else { continue };
+        if items.contains_key(&item_id) {
+            let entry = per_item.entry(item_id).or_default();
+            entry.0 += s.monthly_amount;
+            entry.1.push(s.goal_id);
+        } else {
+            stale.push(s);
+        }
+    }
+    if let Some(p) = &plan {
+        let mut over: Vec<_> = per_item
+            .into_iter()
+            .filter_map(|(item_id, (sum, goal_ids))| {
+                let item = items.get(&item_id)?;
+                let available = item_amount(item, p);
+                (sum > available).then(|| CoherenceWarning {
+                    code: "funding_exceeds_item",
+                    message: format!("Gli obiettivi prenotano {sum} €/mese da «{}», che vale {available}", item.label),
+                    plan_item_id: Some(item_id),
+                    goal_ids,
+                    excess: Some(sum - available),
+                })
+            })
+            .collect();
+        over.sort_by_key(|a| a.plan_item_id);
+        warnings.extend(over);
+    }
+    for s in stale {
+        warnings.push(CoherenceWarning {
+            code: "source_not_in_active_plan",
+            message: format!(
+                "La fonte «{}» di «{}» non è una voce del piano attivo",
+                s.label,
+                names.get(&s.goal_id).cloned().unwrap_or_default()
+            ),
+            plan_item_id: s.plan_item_id,
+            goal_ids: vec![s.goal_id],
+            excess: None,
+        });
+    }
+
+    Ok(Coherence {
+        plan_id: plan.as_ref().map(|p| p.id),
+        plan_monthly_amount: plan.as_ref().map(|p| p.monthly_amount),
+        funding_total,
+        unearmarked: plan.as_ref().map(|p| (p.monthly_amount - funding_total).max(Decimal::ZERO)),
+        warnings,
+    })
 }

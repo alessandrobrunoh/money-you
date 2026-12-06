@@ -1,0 +1,248 @@
+mod common;
+
+use std::collections::HashMap;
+
+use api::domain::month;
+use axum::http::StatusCode;
+use common::{Client, TestApp};
+use entity::asset_categories;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+async fn categories(app: &TestApp, account_id: Uuid) -> HashMap<String, Uuid> {
+    asset_categories::Entity::find()
+        .filter(asset_categories::Column::AccountId.eq(account_id))
+        .all(&app.db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.key, c.id))
+        .collect()
+}
+
+/// An active 1000 €/month plan with "Risparmio Revolut" (180 €) and "Trading" (20 €). Returns the plan detail.
+async fn active_plan(app: &TestApp, c: &Client<'_>) -> Value {
+    let cats = categories(app, c.account_id).await;
+    let (_, plan) = c.post(&c.acct("/plans"), json!({ "name": "Crescita", "monthlyAmount": 1000 })).await;
+    let id = plan["id"].as_str().unwrap().to_owned();
+    let targets: Vec<Value> = [("liquidita", 40), ("etf-core", 40), ("tematici", 10), ("crypto", 5), ("trading", 5)]
+        .iter()
+        .map(|(k, p)| json!({ "categoryId": cats[*k], "targetPct": p }))
+        .collect();
+    let (status, _) = c.put(&c.acct(&format!("/plans/{id}/targets")), json!({ "targets": targets })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = c
+        .put(
+            &c.acct(&format!("/plans/{id}/items")),
+            json!({ "items": [
+                { "kind": "savings", "label": "Risparmio Revolut", "pct": 18 },
+                { "kind": "trading", "label": "Trading", "amount": 20 }
+            ]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, plan) = c.post(&c.acct(&format!("/plans/{id}/submit")), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    plan
+}
+
+fn item_id(plan: &Value, label: &str) -> String {
+    plan["items"].as_array().unwrap().iter().find(|i| i["label"] == label).unwrap()["id"].as_str().unwrap().to_owned()
+}
+
+fn months_ahead(n: i32) -> String {
+    month::add(month::current(), n).format("%Y-%m").to_string()
+}
+
+#[tokio::test]
+async fn goal_projection_funding_and_contributions() {
+    let app = TestApp::new().await;
+    let c = app.register("Famiglia").await;
+    let plan = active_plan(&app, &c).await;
+    let risparmio = item_id(&plan, "Risparmio Revolut");
+    let trading = item_id(&plan, "Trading");
+
+    // Giappone: 1860 of 3000 saved, deadline in 8 months.
+    let (status, goal) = c
+        .post(
+            &c.acct("/goals"),
+            json!({
+                "name": "Giappone 2027",
+                "icon": "flight",
+                "targetAmount": 3000,
+                "savedAmount": 1860,
+                "deadline": months_ahead(8),
+                "holdingPolicy": "liquid"
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{goal}");
+    let goal_id = goal["id"].as_str().unwrap().to_owned();
+    assert_eq!(goal["projection"]["status"], "unfunded");
+    assert_eq!(goal["projection"]["monthsToDeadline"], 8);
+    assert_eq!(goal["projection"]["requiredMonthly"], 142.5);
+    assert_eq!(goal["projection"]["progressPct"], 62.0);
+
+    // Funded by 180 €/month of "Risparmio Revolut": 1140 / 180 → 7 months, on track.
+    let (status, goal) = c
+        .put(
+            &c.acct(&format!("/goals/{goal_id}/funding")),
+            json!({ "sources": [{ "planItemId": risparmio, "monthlyAmount": 180 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{goal}");
+    assert_eq!(goal["funding"][0]["label"], "Risparmio Revolut");
+    let p = &goal["projection"];
+    assert_eq!(p["monthlyFunding"], 180.0);
+    assert_eq!(p["monthsToTarget"], 7);
+    assert_eq!(p["projectedCompletion"], format!("{}-01", months_ahead(7)));
+    assert_eq!(p["onTrack"], true);
+    assert_eq!(p["status"], "on_track");
+    assert_eq!(p["shortHorizon"], true);
+    assert!(goal["coherence"]["warnings"].as_array().unwrap().is_empty());
+    assert_eq!(goal["coherence"]["fundingTotal"], 180.0);
+    assert_eq!(goal["coherence"]["unearmarked"], 820.0);
+
+    // A source cannot earmark more than its item, nor point to another account's plan.
+    let (status, _) = c
+        .put(
+            &c.acct(&format!("/goals/{goal_id}/funding")),
+            json!({ "sources": [{ "planItemId": trading, "monthlyAmount": 40 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let other = app.register("Altra famiglia").await;
+    let other_plan = active_plan(&app, &other).await;
+    let (status, _) = c
+        .put(
+            &c.acct(&format!("/goals/{goal_id}/funding")),
+            json!({ "sources": [{ "planItemId": item_id(&other_plan, "Trading"), "monthlyAmount": 10 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // A slower goal: MacBook with 20 €/month from Trading and a 6-month deadline is late.
+    let (_, mac) = c
+        .post(
+            &c.acct("/goals"),
+            json!({ "name": "MacBook Pro", "targetAmount": 2800, "savedAmount": 1150, "deadline": months_ahead(6) }),
+        )
+        .await;
+    let mac_id = mac["id"].as_str().unwrap().to_owned();
+    let (_, mac) = c
+        .put(
+            &c.acct(&format!("/goals/{mac_id}/funding")),
+            json!({ "sources": [{ "planItemId": trading, "monthlyAmount": 20 }, { "label": "Spese mensili", "monthlyAmount": 20 }] }),
+        )
+        .await;
+    assert_eq!(mac["projection"]["status"], "late");
+    assert_eq!(mac["projection"]["monthlyFunding"], 40.0);
+    assert_eq!(mac["projection"]["requiredMonthly"], 275.0);
+
+    // Two goals earmarking the same 180 € item trigger a coherence warning.
+    let (_, fondo) = c
+        .post(&c.acct("/goals"), json!({ "name": "Fondo emergenza", "kind": "emergency_fund", "targetAmount": 7200 }))
+        .await;
+    let fondo_id = fondo["id"].as_str().unwrap().to_owned();
+    let (_, fondo) = c
+        .put(
+            &c.acct(&format!("/goals/{fondo_id}/funding")),
+            json!({ "sources": [{ "planItemId": risparmio, "monthlyAmount": 100 }] }),
+        )
+        .await;
+    let warnings = fondo["coherence"]["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0]["code"], "funding_exceeds_item");
+    assert_eq!(warnings[0]["planItemId"], risparmio.as_str());
+    assert_eq!(warnings[0]["excess"], 100.0);
+
+    // List: summary and coherence.
+    let (status, list) = c.get(&c.acct("/goals")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["goals"].as_array().unwrap().len(), 3);
+    assert_eq!(list["summary"]["totalSaved"], 3010.0);
+    assert_eq!(list["summary"]["totalMonthly"], 320.0);
+    assert_eq!(list["summary"]["onTrack"], 1);
+    assert_eq!(list["coherence"]["fundingTotal"], 320.0);
+
+    // Contributions: reaching the target sets achievedAt.
+    let (status, res) =
+        c.post(&c.acct(&format!("/goals/{goal_id}/contributions")), json!({ "amount": 1140, "note": "bonus" })).await;
+    assert_eq!(status, StatusCode::CREATED, "{res}");
+    assert_eq!(res["goal"]["savedAmount"], 3000.0);
+    assert!(res["goal"]["achievedAt"].is_string());
+    assert_eq!(res["goal"]["projection"]["status"], "reached");
+    let (status, _) = c.post(&c.acct(&format!("/goals/{goal_id}/contributions")), json!({ "amount": -5000 })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, res) = c.post(&c.acct(&format!("/goals/{goal_id}/contributions")), json!({ "amount": -100 })).await;
+    assert!(res["goal"]["achievedAt"].is_null());
+    let (_, history) = c.get(&c.acct(&format!("/goals/{goal_id}/contributions"))).await;
+    assert_eq!(history.as_array().unwrap().len(), 2);
+
+    // Edit, then archive.
+    let (status, goal) = c
+        .patch(&c.acct(&format!("/goals/{goal_id}")), json!({ "targetAmount": 3500, "expectedReturnPct": 2.25 }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{goal}");
+    assert_eq!(goal["targetAmount"], 3500.0);
+    let (status, _) = c.patch(&c.acct(&format!("/goals/{goal_id}")), json!({ "kind": "vacation" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = c.post(&c.acct(&format!("/goals/{mac_id}/archive")), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = c.post(&c.acct(&format!("/goals/{mac_id}/archive")), json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, list) = c.get(&c.acct("/goals")).await;
+    assert_eq!(list["goals"].as_array().unwrap().len(), 2);
+    let (_, archived) = c.get(&c.acct("/goals?archived=true")).await;
+    assert_eq!(archived["goals"][0]["id"], mac_id.as_str());
+
+    // Household view.
+    let (status, hh) = c.get("/goals").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(hh["accounts"][0]["goals"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn goal_validation_and_access() {
+    let app = TestApp::new().await;
+    let c = app.register("Proprietario").await;
+    let stranger = app.register("Estraneo").await;
+
+    let (status, _) = c.post(&c.acct("/goals"), json!({ "name": "Zero", "targetAmount": 0 })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) =
+        c.post(&c.acct("/goals"), json!({ "name": "Passato", "targetAmount": 10, "deadline": "2020-01" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = c.post(&c.acct("/goals"), json!({ "name": "", "targetAmount": 10 })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Funding without a plan: label-only sources work and the coherence check flags the missing plan.
+    let (status, goal) = c.post(&c.acct("/goals"), json!({ "name": "Indipendenza", "targetAmount": 450000, "expectedReturnPct": 6, "deadline": months_ahead(300) })).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let goal_id = goal["id"].as_str().unwrap().to_owned();
+    let (_, goal) = c
+        .put(
+            &c.acct(&format!("/goals/{goal_id}/funding")),
+            json!({ "sources": [{ "label": "FTSE All-World", "monthlyAmount": 300 }] }),
+        )
+        .await;
+    assert_eq!(goal["projection"]["status"], "long_term");
+    assert!(goal["projection"]["monthsToTarget"].as_u64().unwrap() < 600);
+    let required = goal["projection"]["requiredMonthly"].as_f64().unwrap();
+    assert!((630.0..660.0).contains(&required), "required {required}");
+    assert_eq!(goal["coherence"]["warnings"][0]["code"], "no_active_plan");
+
+    // Strangers see nothing.
+    let (status, _) = stranger.get(&c.acct(&format!("/goals/{goal_id}"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = stranger.get(&c.acct("/goals")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = stranger.post(&c.acct(&format!("/goals/{goal_id}/contributions")), json!({ "amount": 10 })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // And a goal id under their own account is not found either.
+    let (status, _) = stranger.get(&stranger.acct(&format!("/goals/{goal_id}"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, hh) = stranger.get("/goals").await;
+    assert!(hh["accounts"][0]["goals"].as_array().unwrap().is_empty());
+}

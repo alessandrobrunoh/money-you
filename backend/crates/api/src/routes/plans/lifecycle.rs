@@ -1,0 +1,215 @@
+//! Plan lifecycle: submit, approve, reject, withdraw (4.3). Approvals need a recent strong auth (D8).
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    routing::post,
+};
+use chrono::Utc;
+use entity::{plan_approvals, plan_versions};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter, QuerySelect, Set,
+    TransactionTrait,
+};
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+use validator::Validate;
+
+use super::{
+    PlanSummary, find_plan, holders, put_in_force, require_status,
+    versions::{PlanDetail, build_detail, check_submittable},
+};
+use crate::{
+    audit,
+    auth::AuthUser,
+    authz::{self, AccountCtx, Permission},
+    error::{ApiError, ApiResult},
+    state::AppState,
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/accounts/{account_id}/plans/{plan_id}/submit", post(submit))
+        .route("/accounts/{account_id}/plans/{plan_id}/approve", post(approve))
+        .route("/accounts/{account_id}/plans/{plan_id}/reject", post(reject))
+        .route("/accounts/{account_id}/plans/{plan_id}/withdraw", post(withdraw))
+}
+
+/// How the server verified the signer: strong auth is a password (or TOTP) re-entry on the session.
+const SIGN_METHOD: &str = "password";
+
+#[derive(Debug, Default, Deserialize, Validate)]
+pub struct DecisionBody {
+    #[validate(length(max = 1000))]
+    pub comment: Option<String>,
+}
+
+/// Lock the version row for the rest of the transaction, so concurrent decisions serialise.
+async fn lock_plan(txn: &DatabaseTransaction, plan_id: Uuid) -> ApiResult<plan_versions::Model> {
+    plan_versions::Entity::find_by_id(plan_id).lock_exclusive().one(txn).await?.ok_or(ApiError::NotFound("plan"))
+}
+
+/// Send a draft for approval. With a single holder (who submits) it goes straight into force.
+async fn submit(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<PlanDetail>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::PlanEdit)?;
+    ctx.require_writable()?;
+    user.require_strong_auth()?;
+    let plan = find_plan(&state.db, account_id, plan_id).await?;
+    require_status(&plan, "draft")?;
+    check_submittable(&state.db, &plan).await?;
+    let approvers = holders(&state.db, account_id).await?;
+
+    let txn = state.db.begin().await?;
+    let plan = lock_plan(&txn, plan.id).await?;
+    require_status(&plan, "draft")?;
+    plan_approvals::Entity::delete_many().filter(plan_approvals::Column::PlanVersionId.eq(plan.id)).exec(&txn).await?;
+    let now = Utc::now();
+    let self_signs = ctx.can(Permission::PlanApprove);
+    let mut pending = 0;
+    for person in &approvers {
+        let signed = self_signs && person.id == ctx.person_id();
+        if !signed {
+            pending += 1;
+        }
+        plan_approvals::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            plan_version_id: Set(plan.id),
+            person_id: Set(person.id),
+            decision: Set(if signed { "approved" } else { "pending" }.into()),
+            method: Set(signed.then(|| SIGN_METHOD.into())),
+            comment: Set(None),
+            decided_at: Set(signed.then(|| now.into())),
+        }
+        .insert(&txn)
+        .await?;
+    }
+
+    let plan = if pending == 0 {
+        put_in_force(&txn, plan).await?
+    } else {
+        let mut am = plan.into_active_model();
+        am.status = Set("pending_approval".into());
+        am.update(&txn).await?
+    };
+    audit::Event::on(&ctx, "plan.submitted", Some(plan.id))
+        .after(json!({ "status": plan.status, "approvers": approvers.len(), "pending": pending }))
+        .record(&txn)
+        .await?;
+    if pending == 0 {
+        record_in_force(&ctx, &plan, &txn).await?;
+    }
+    txn.commit().await?;
+    Ok(Json(build_detail(&state, &ctx, plan).await?))
+}
+
+async fn approve(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
+    body: Option<Json<DecisionBody>>,
+) -> ApiResult<Json<PlanDetail>> {
+    decide(state, user, account_id, plan_id, body.map(|b| b.0).unwrap_or_default(), true).await
+}
+
+async fn reject(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
+    body: Option<Json<DecisionBody>>,
+) -> ApiResult<Json<PlanDetail>> {
+    decide(state, user, account_id, plan_id, body.map(|b| b.0).unwrap_or_default(), false).await
+}
+
+/// Record the caller's decision. All approvals → in force; any rejection → rejected.
+async fn decide(
+    state: AppState,
+    user: AuthUser,
+    account_id: Uuid,
+    plan_id: Uuid,
+    body: DecisionBody,
+    approved: bool,
+) -> ApiResult<Json<PlanDetail>> {
+    body.validate()?;
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::PlanApprove)?;
+    ctx.require_writable()?;
+    user.require_strong_auth()?;
+    let plan = find_plan(&state.db, account_id, plan_id).await?;
+    require_status(&plan, "pending_approval")?;
+
+    let txn = state.db.begin().await?;
+    let plan = lock_plan(&txn, plan.id).await?;
+    require_status(&plan, "pending_approval")?;
+    let rows =
+        plan_approvals::Entity::find().filter(plan_approvals::Column::PlanVersionId.eq(plan.id)).all(&txn).await?;
+    let mine = rows
+        .iter()
+        .find(|r| r.person_id == ctx.person_id())
+        .cloned()
+        .ok_or_else(|| ApiError::forbidden("not_an_approver"))?;
+    if mine.decision != "pending" {
+        return Err(ApiError::Conflict(format!("already {}", mine.decision)));
+    }
+    let mut am = mine.clone().into_active_model();
+    am.decision = Set(if approved { "approved" } else { "rejected" }.into());
+    am.method = Set(Some(SIGN_METHOD.into()));
+    am.comment = Set(body.comment.filter(|c| !c.trim().is_empty()));
+    am.decided_at = Set(Some(Utc::now().into()));
+    am.update(&txn).await?;
+
+    let still_pending = rows.iter().filter(|r| r.id != mine.id && r.decision != "approved").count();
+    let plan = if !approved {
+        let mut am = plan.into_active_model();
+        am.status = Set("rejected".into());
+        am.update(&txn).await?
+    } else if still_pending == 0 {
+        put_in_force(&txn, plan).await?
+    } else {
+        plan
+    };
+    audit::Event::on(&ctx, if approved { "plan.approval_given" } else { "plan.rejected" }, Some(plan.id))
+        .after(json!({ "status": plan.status, "pending": if approved { still_pending } else { 0 } }))
+        .record(&txn)
+        .await?;
+    if approved && still_pending == 0 {
+        record_in_force(&ctx, &plan, &txn).await?;
+    }
+    txn.commit().await?;
+    Ok(Json(build_detail(&state, &ctx, plan).await?))
+}
+
+/// The submitter takes a pending version back; it cannot be resubmitted (duplicate it as a new draft).
+async fn withdraw(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<PlanDetail>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::PlanEdit)?;
+    ctx.require_writable()?;
+    let plan = find_plan(&state.db, account_id, plan_id).await?;
+    require_status(&plan, "pending_approval")?;
+    if plan.created_by != Some(ctx.person_id()) {
+        return Err(ApiError::forbidden("only the submitter can withdraw"));
+    }
+    let txn = state.db.begin().await?;
+    let plan = lock_plan(&txn, plan.id).await?;
+    require_status(&plan, "pending_approval")?;
+    let mut am = plan.into_active_model();
+    am.status = Set("withdrawn".into());
+    let plan = am.update(&txn).await?;
+    audit::Event::on(&ctx, "plan.withdrawn", Some(plan.id)).after(PlanSummary::from(&plan)).record(&txn).await?;
+    txn.commit().await?;
+    Ok(Json(build_detail(&state, &ctx, plan).await?))
+}
+
+async fn record_in_force(ctx: &AccountCtx, plan: &plan_versions::Model, txn: &DatabaseTransaction) -> ApiResult<()> {
+    let action = if plan.status == "scheduled" { "plan.scheduled" } else { "plan.activated" };
+    audit::Event::on(ctx, action, Some(plan.id)).after(PlanSummary::from(plan)).record(txn).await
+}
