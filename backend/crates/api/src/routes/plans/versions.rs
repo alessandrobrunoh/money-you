@@ -16,6 +16,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -49,39 +50,52 @@ const MAX_TOLERANCE: Decimal = Decimal::from_parts(20, 0, 0, false, 0);
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Serialize)]
+/// A version in the account's plan history, with its item count and total.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanListItem {
     #[serde(flatten)]
     pub plan: PlanSummary,
     pub item_count: usize,
+    /// Σ resolved item amounts.
     pub items_total: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+/// The target of one asset category (stock allocation).
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PlanTarget)]
 pub struct TargetDto {
     pub category_id: Uuid,
+    #[schema(example = "equity")]
     pub key: String,
+    #[schema(example = "Azioni")]
     pub label: String,
+    #[schema(example = "#3B82F6")]
     pub color: String,
     /// `None` until the draft's targets are set.
     pub target_pct: Option<Decimal>,
 }
 
-#[derive(Debug, Serialize)]
+/// One holder's decision on a submitted version.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PlanApproval)]
 pub struct ApprovalDto {
     pub person_id: Uuid,
     pub display_name: String,
     pub initials: String,
+    /// `pending`, `approved`, `rejected`.
+    #[schema(example = "approved")]
     pub decision: String,
+    /// How the signer was verified (`password`).
     pub method: Option<String>,
     pub comment: Option<String>,
     pub decided_at: Option<DateTime<FixedOffset>>,
 }
 
-#[derive(Debug, Serialize)]
+/// A plan version with targets, items, approvals and, when active, live adherence.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanDetail {
     #[serde(flatten)]
@@ -99,53 +113,76 @@ pub struct PlanDetail {
     pub adherence: Option<Allocation>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// A new draft, empty or copied from another version.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatePlan {
+    /// Defaults to the base version's name, else `Piano v{number}`.
     #[validate(length(min = 1, max = 80))]
+    #[schema(min_length = 1, max_length = 80)]
     pub name: Option<String>,
     #[validate(length(max = 2000))]
+    #[schema(max_length = 2000)]
     pub note: Option<String>,
+    /// EUR, 0–1,000,000,000; defaults to the base version's amount, else 0.
     pub monthly_amount: Option<Decimal>,
+    /// Percentage points, 0–20; defaults to the base version's, else 2.
     pub tolerance_pts: Option<Decimal>,
     /// `YYYY-MM` (or a date, normalised to day 1).
+    #[schema(example = "2027-01")]
     pub effective_from: Option<String>,
     /// Copy targets and items from this version ("Duplica come bozza").
     pub based_on_id: Option<Uuid>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Draft changes; absent fields are kept, `null` clears `note` and `effectiveFrom`.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatePlan {
     #[validate(length(min = 1, max = 80))]
+    #[schema(min_length = 1, max_length = 80)]
     pub name: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
     pub note: Option<Option<String>>,
+    /// EUR, 0–1,000,000,000; the items must still fit.
     pub monthly_amount: Option<Decimal>,
+    /// Percentage points, 0–20.
     pub tolerance_pts: Option<Decimal>,
+    /// `YYYY-MM`.
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, example = "2027-01")]
     pub effective_from: Option<Option<String>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PlanTargetInput)]
 pub struct TargetInput {
     pub category_id: Uuid,
+    /// Percentage points, 0–100, at most 4 decimals.
+    #[schema(example = 60)]
     pub target_pct: Decimal,
 }
 
-#[derive(Debug, Deserialize)]
+/// Every category of the account, once, summing to 100.
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = PutPlanTargets)]
 pub struct PutTargets {
     pub targets: Vec<TargetInput>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PlanItemInput)]
 pub struct ItemInput {
     /// Keep an existing item (and the goal funding sources that point to it) instead of creating a new one.
     pub id: Option<Uuid>,
+    /// `spending`, `savings`, `investment`, `trading`.
+    #[schema(example = "investment")]
     pub kind: String,
     #[validate(length(min = 1, max = 120))]
+    #[schema(min_length = 1, max_length = 120)]
     pub label: String,
     pub category_id: Option<Uuid>,
     pub instrument_id: Option<Uuid>,
@@ -155,10 +192,13 @@ pub struct ItemInput {
     /// Fixed monthly amount in EUR.
     pub amount: Option<Decimal>,
     #[validate(range(min = 1, max = 28))]
+    #[schema(minimum = 1, maximum = 28)]
     pub pac_day: Option<i32>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// The draft's full item list (at most 100), in display order.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
+#[schema(as = PutPlanItems)]
 pub struct PutItems {
     #[validate(nested)]
     pub items: Vec<ItemInput>,
@@ -166,13 +206,16 @@ pub struct PutItems {
 
 const MAX_ITEMS: usize = 100;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct DiffQuery {
+    /// Version to compare against (default: the active one).
     pub against: Option<Uuid>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PlanTargetChange)]
 pub struct TargetChange {
     pub category_id: Uuid,
     pub key: String,
@@ -182,17 +225,20 @@ pub struct TargetChange {
     pub delta_pts: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PlanItemChange)]
 pub struct ItemChange {
     pub before: ItemDto,
     pub after: ItemDto,
     /// Changed fields: `label`, `kind`, `categoryId`, `instrumentId`, `platformId`, `pct`, `amount`, `pacDay`.
+    #[schema(value_type = Vec<String>, example = json!(["label", "pct"]))]
     pub fields: Vec<&'static str>,
     pub amount_delta: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+/// Changes of a version against another one.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanDiff {
     pub plan: PlanSummary,
@@ -208,7 +254,22 @@ pub struct PlanDiff {
 
 // ---------- handlers ----------
 
-async fn list(
+/// The account's plan versions, newest first. Scheduled versions whose month has arrived are activated first.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/plans",
+    operation_id = "listPlans",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Versioni del piano, dalla più recente", body = Vec<PlanListItem>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -245,7 +306,25 @@ async fn list(
     ))
 }
 
-async fn create(
+/// Create a draft, empty or copied from `basedOnId` (targets and items included).
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/plans",
+    operation_id = "createPlan",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreatePlan,
+    responses(
+        (status = 201, description = "Bozza creata", body = PlanDetail),
+        (status = 400, description = "Mese di partenza non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o versione di partenza non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -335,7 +414,25 @@ async fn create(
     Ok((StatusCode::CREATED, Json(build_detail(&state, &ctx, plan).await?)))
 }
 
-async fn detail(
+/// One version with targets, items, approvals and, when active (and with `balance.view`), live adherence.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/plans/{plan_id}",
+    operation_id = "getPlan",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("plan_id" = Uuid, Path, description = "Versione del piano"),
+    ),
+    responses(
+        (status = 200, description = "Versione del piano", body = PlanDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn detail(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
@@ -347,7 +444,29 @@ async fn detail(
     Ok(Json(build_detail(&state, &ctx, plan).await?))
 }
 
-async fn update(
+/// Edit a draft's name, note, monthly amount, tolerance or start month.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/plans/{plan_id}",
+    operation_id = "updatePlan",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("plan_id" = Uuid, Path, description = "Bozza del piano"),
+    ),
+    request_body = UpdatePlan,
+    responses(
+        (status = 200, description = "Bozza aggiornata", body = PlanDetail),
+        (status = 400, description = "Mese di partenza non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il piano non è una bozza", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi o voci oltre l'importo mensile", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
@@ -365,7 +484,7 @@ async fn update(
     if let Some(name) = req.name {
         let name = name.trim().to_owned();
         if name.is_empty() {
-            return Err(invalid("name", "length"));
+            return Err(invalid("name", "length", "Il nome non può essere vuoto"));
         }
         am.name = Set(name);
     }
@@ -377,7 +496,7 @@ async fn update(
         let items = load_items(&state.db, plan.id).await?;
         let total: Decimal = items.iter().map(|i| resolved_amount(i.pct, i.amount, monthly)).sum();
         if total > monthly {
-            return Err(invalid("monthlyAmount", items_exceed(total, monthly)));
+            return Err(invalid("monthlyAmount", "items_exceed_amount", items_exceed(total, monthly)));
         }
         am.monthly_amount = Set(monthly);
     }
@@ -399,7 +518,26 @@ async fn update(
     Ok(Json(build_detail(&state, &ctx, plan).await?))
 }
 
-async fn remove(
+/// Delete a draft.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/plans/{plan_id}",
+    operation_id = "deletePlan",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("plan_id" = Uuid, Path, description = "Bozza del piano"),
+    ),
+    responses(
+        (status = 204, description = "Bozza eliminata"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il piano non è una bozza", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn remove(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
@@ -417,7 +555,27 @@ async fn remove(
 }
 
 /// Replace the draft's targets. Every category of the account must appear once and the targets must sum to 100.
-async fn put_targets(
+#[utoipa::path(
+    put,
+    path = "/accounts/{account_id}/plans/{plan_id}/targets",
+    operation_id = "putPlanTargets",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("plan_id" = Uuid, Path, description = "Bozza del piano"),
+    ),
+    request_body = PutTargets,
+    responses(
+        (status = 200, description = "Target aggiornati", body = PlanDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il piano non è una bozza", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Categorie mancanti, ripetute o target che non sommano 100%", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn put_targets(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
@@ -433,24 +591,24 @@ async fn put_targets(
     let mut seen = HashSet::new();
     for t in &req.targets {
         if !categories.contains(&t.category_id) {
-            return Err(invalid("targets", format!("unknown category {}", t.category_id)));
+            return Err(invalid("targets", "unknown_category", "Una delle categorie non appartiene al conto"));
         }
         if !seen.insert(t.category_id) {
-            return Err(invalid("targets", format!("category {} listed twice", t.category_id)));
+            return Err(invalid("targets", "duplicate_category", "Ogni categoria va indicata una sola volta"));
         }
         if t.target_pct < Decimal::ZERO || t.target_pct > Decimal::ONE_HUNDRED {
-            return Err(invalid("targets", "targetPct must be between 0 and 100"));
+            return Err(invalid("targets", "range", "I target vanno da 0 a 100%"));
         }
         if t.target_pct.normalize().scale() > 4 {
-            return Err(invalid("targets", "targetPct has at most 4 decimals"));
+            return Err(invalid("targets", "precision", "I target hanno al massimo 4 decimali"));
         }
     }
     if seen.len() != categories.len() {
-        return Err(invalid("targets", "every category of the account must be listed"));
+        return Err(invalid("targets", "missing_category", "Indica un target per ogni categoria del conto"));
     }
     let total: Decimal = req.targets.iter().map(|t| t.target_pct).sum();
     if total != Decimal::ONE_HUNDRED {
-        return Err(invalid("targets", format!("I target sommano {} invece di 100%", fmt::pct(total))));
+        return Err(invalid("targets", "sum", format!("I target sommano {} invece di 100%", fmt::pct(total))));
     }
 
     let txn = state.db.begin().await?;
@@ -474,7 +632,27 @@ async fn put_targets(
 }
 
 /// Replace the draft's items. Items carrying the `id` of an existing item of this draft are updated in place.
-async fn put_items(
+#[utoipa::path(
+    put,
+    path = "/accounts/{account_id}/plans/{plan_id}/items",
+    operation_id = "putPlanItems",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("plan_id" = Uuid, Path, description = "Bozza del piano"),
+    ),
+    request_body = PutItems,
+    responses(
+        (status = 200, description = "Voci aggiornate", body = PlanDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il piano non è una bozza", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Voci non valide o oltre l'importo mensile", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn put_items(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
@@ -485,7 +663,7 @@ async fn put_items(
     ctx.require_writable()?;
     req.validate()?;
     if req.items.len() > MAX_ITEMS {
-        return Err(invalid("items", format!("at most {MAX_ITEMS} items")));
+        return Err(invalid("items", "too_many", format!("Al massimo {MAX_ITEMS} voci")));
     }
     let plan = find_plan(&state.db, account_id, plan_id).await?;
     require_status(&plan, "draft")?;
@@ -496,31 +674,35 @@ async fn put_items(
     let mut kept = HashSet::new();
     for item in &req.items {
         if !ITEM_KINDS.contains(&item.kind.as_str()) {
-            return Err(invalid("kind", format!("unknown kind `{}`", item.kind)));
+            return Err(invalid("kind", "one_of", format!("Tipo di voce sconosciuto: «{}»", item.kind)));
         }
         match (item.pct, item.amount) {
             (Some(p), None) if p > Decimal::ZERO && p <= Decimal::ONE_HUNDRED => {}
             (None, Some(a)) if a > Decimal::ZERO && a <= MAX_AMOUNT => {}
-            (Some(_), Some(_)) | (None, None) => return Err(invalid("items", "set exactly one of pct and amount")),
-            _ => return Err(invalid("items", "pct must be in (0, 100], amount must be positive")),
+            (Some(_), Some(_)) | (None, None) => {
+                return Err(invalid("items", "pct_or_amount", "Indica una percentuale o un importo, uno solo dei due"));
+            }
+            _ => {
+                return Err(invalid("items", "range", "La percentuale va da 0 a 100 e l'importo deve essere positivo"));
+            }
         }
         if let Some(c) = item.category_id
             && !categories.contains(&c)
         {
-            return Err(invalid("categoryId", format!("unknown category {c}")));
+            return Err(invalid("categoryId", "unknown_category", "La categoria non appartiene al conto"));
         }
         if let Some(id) = item.id {
             if !existing.contains(&id) {
-                return Err(invalid("id", format!("item {id} is not part of this draft")));
+                return Err(invalid("id", "unknown_item", "La voce non fa parte di questa bozza"));
             }
             if !kept.insert(id) {
-                return Err(invalid("id", format!("item {id} listed twice")));
+                return Err(invalid("id", "duplicate_item", "Ogni voce va indicata una sola volta"));
             }
         }
         total += resolved_amount(item.pct, item.amount, plan.monthly_amount);
     }
     if total > plan.monthly_amount {
-        return Err(invalid("items", items_exceed(total, plan.monthly_amount)));
+        return Err(invalid("items", "items_exceed_amount", items_exceed(total, plan.monthly_amount)));
     }
     check_catalog(&state.db, &req.items).await?;
 
@@ -558,7 +740,25 @@ async fn put_items(
 }
 
 /// Per-category target changes and item adds/removes/changes against another version (default: the active one).
-async fn diff(
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/plans/{plan_id}/diff",
+    operation_id = "diffPlan",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("plan_id" = Uuid, Path, description = "Versione del piano"),
+        DiffQuery,
+    ),
+    responses(
+        (status = 200, description = "Differenze rispetto all'altra versione", body = PlanDiff),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn diff(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
@@ -693,14 +893,14 @@ pub(super) async fn targets(db: &impl ConnectionTrait, plan_id: Uuid) -> ApiResu
 
 fn check_amount(field: &str, v: Decimal) -> ApiResult<()> {
     if v < Decimal::ZERO || v > MAX_AMOUNT {
-        return Err(invalid(field, "must be between 0 and 1e9"));
+        return Err(invalid(field, "range", "L'importo va da 0 a 1.000.000.000 €"));
     }
     Ok(())
 }
 
 fn check_tolerance(v: Decimal) -> ApiResult<()> {
     if v < Decimal::ZERO || v > MAX_TOLERANCE {
-        return Err(invalid("tolerancePts", "must be between 0 and 20"));
+        return Err(invalid("tolerancePts", "range", "La tolleranza va da 0 a 20 punti"));
     }
     Ok(())
 }
@@ -715,7 +915,7 @@ async fn check_catalog(db: &impl ConnectionTrait, items: &[ItemInput]) -> ApiRes
             .await?
             .len();
         if found != inst.len() {
-            return Err(invalid("instrumentId", "unknown instrument"));
+            return Err(invalid("instrumentId", "unknown_instrument", "Strumento non trovato"));
         }
     }
     let plat: HashSet<Uuid> = items.iter().filter_map(|i| i.platform_id).collect();
@@ -723,7 +923,7 @@ async fn check_catalog(db: &impl ConnectionTrait, items: &[ItemInput]) -> ApiRes
         let found =
             platforms::Entity::find().filter(platforms::Column::Id.is_in(plat.iter().copied())).all(db).await?.len();
         if found != plat.len() {
-            return Err(invalid("platformId", "unknown platform"));
+            return Err(invalid("platformId", "unknown_platform", "Piattaforma non trovata"));
         }
     }
     Ok(())
@@ -794,18 +994,18 @@ pub(super) async fn check_submittable(db: &impl ConnectionTrait, plan: &plan_ver
     let target_map = targets(db, plan.id).await?;
     let cats = categories(db, plan.account_id).await?;
     if cats.iter().any(|c| !target_map.contains_key(&c.id)) {
-        return Err(invalid("targets", "set a target for every category before submitting"));
+        return Err(invalid("targets", "missing_category", "Prima di inviare, imposta un target per ogni categoria"));
     }
     if target_map.values().copied().sum::<Decimal>() != Decimal::ONE_HUNDRED {
-        return Err(invalid("targets", "targets must sum to 100"));
+        return Err(invalid("targets", "sum", "I target devono sommare 100%"));
     }
     let items = load_items(db, plan.id).await?;
     if items.is_empty() {
-        return Err(invalid("items", "add at least one item before submitting"));
+        return Err(invalid("items", "required", "Prima di inviare, aggiungi almeno una voce"));
     }
     let total: Decimal = items.iter().map(|i| resolved_amount(i.pct, i.amount, plan.monthly_amount)).sum();
     if total > plan.monthly_amount {
-        return Err(invalid("items", items_exceed(total, plan.monthly_amount)));
+        return Err(invalid("items", "items_exceed_amount", items_exceed(total, plan.monthly_amount)));
     }
     Ok(())
 }

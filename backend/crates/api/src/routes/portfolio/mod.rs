@@ -8,6 +8,7 @@ use axum::Router;
 use entity::{holdings, instruments, platforms};
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, SqlErr};
 use serde_json::json;
+use utoipa::OpenApi;
 use uuid::Uuid;
 
 use crate::{
@@ -67,6 +68,14 @@ async fn ctx(state: &AppState, user: &AuthUser, account_id: Uuid, access: Access
     Ok(ctx)
 }
 
+/// Field messages shared by the validations of this module (Italian, shown next to the field).
+const MUST_BE_POSITIVE: &str = "Deve essere maggiore di zero";
+const NOT_NEGATIVE: &str = "Non può essere negativo";
+const NOT_IN_FUTURE: &str = "La data non può essere nel futuro";
+const REQUIRED: &str = "Campo obbligatorio";
+const UNKNOWN_KIND: &str = "Tipo non valido";
+const HOLDING_CLOSED: &str = "La posizione è chiusa: si può solo consultare";
+
 /// A 422 shaped like `validator` errors: `{ field: [{ code, message }] }`.
 fn invalid(field: &str, message: impl Into<String>) -> ApiError {
     ApiError::Validation(json!({ field: [{ "code": "invalid", "message": message.into(), "params": {} }] }))
@@ -77,7 +86,7 @@ fn one_of(field: &str, value: &str, allowed: &[&str]) -> ApiResult<()> {
     if allowed.contains(&value) {
         Ok(())
     } else {
-        Err(invalid(field, format!("must be one of: {}", allowed.join(", "))))
+        Err(invalid(field, format!("Valore non valido: scegli tra {}", allowed.join(", "))))
     }
 }
 
@@ -102,12 +111,18 @@ async fn find_holding(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> 
 
 /// A catalog instrument referenced by a request body, or 422.
 async fn find_instrument(db: &impl ConnectionTrait, field: &str, id: Uuid) -> ApiResult<instruments::Model> {
-    instruments::Entity::find_by_id(id).one(db).await?.ok_or_else(|| invalid(field, "unknown instrument"))
+    instruments::Entity::find_by_id(id)
+        .one(db)
+        .await?
+        .ok_or_else(|| invalid(field, "Strumento non trovato nel catalogo"))
 }
 
 /// A catalog platform referenced by a request body, or 422.
 async fn find_platform(db: &impl ConnectionTrait, field: &str, id: Uuid) -> ApiResult<platforms::Model> {
-    platforms::Entity::find_by_id(id).one(db).await?.ok_or_else(|| invalid(field, "unknown platform"))
+    platforms::Entity::find_by_id(id)
+        .one(db)
+        .await?
+        .ok_or_else(|| invalid(field, "Piattaforma non trovata nel catalogo"))
 }
 
 /// `Some(Some(v))` = set, `Some(None)` = clear (JSON `null`), `None` = leave unchanged.
@@ -119,7 +134,106 @@ where
     serde::Deserialize::deserialize(de).map(Some)
 }
 
-/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]).
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    utoipa::openapi::OpenApi::default()
+    #[derive(OpenApi)]
+    #[openapi(
+        paths(
+            summary::summary,
+            summary::history,
+            summary::take_snapshot,
+            categories::list,
+            categories::create,
+            categories::update,
+            categories::remove,
+            connections::list,
+            connections::create,
+            connections::update,
+            connections::remove,
+            connections::sync,
+            holdings_routes::list,
+            holdings_routes::create,
+            holdings_routes::detail,
+            holdings_routes::update,
+            holdings_routes::close,
+            transactions::list,
+            transactions::create,
+            transactions::reverse_handler,
+            recurring::list,
+            recurring::create,
+            recurring::update,
+            recurring::remove,
+            alerts::list,
+            alerts::create,
+            alerts::update,
+            alerts::remove,
+            imports::list,
+            imports::create,
+            imports::create_csv,
+            imports::detail,
+            imports::confirm,
+            imports::reject,
+            taxes::taxes,
+        ),
+        components(schemas(
+            summary::PlanRef,
+            summary::PlatformSlice,
+            summary::Counts,
+            summary::SummaryDto,
+            summary::HistoryPoint,
+            summary::HistoryDto,
+            summary::SnapshotDto,
+            crate::domain::valuation::Allocation,
+            crate::domain::valuation::CategoryAllocation,
+            categories::CategoryDto,
+            categories::CreateCategory,
+            categories::UpdateCategory,
+            connections::ConnectionDto,
+            connections::CreateConnection,
+            connections::UpdateConnection,
+            holdings_routes::CategoryRef,
+            holdings_routes::InstrumentRef,
+            holdings_routes::HoldingDto,
+            holdings_routes::HoldingDetailDto,
+            holdings_routes::CreateHolding,
+            holdings_routes::UpdateHolding,
+            transactions::TransactionDto,
+            transactions::HoldingStateDto,
+            transactions::RecordedDto,
+            transactions::TransactionPage,
+            transactions::CreateTransaction,
+            transactions::ReverseRequest,
+            recurring::RecurringDto,
+            recurring::CreateRecurring,
+            recurring::UpdateRecurring,
+            alerts::AlertDto,
+            alerts::CreateAlert,
+            alerts::UpdateAlert,
+            imports::ParsedRow,
+            imports::ImportRowInput,
+            imports::CreateImport,
+            imports::SelectedRow,
+            imports::ConfirmImport,
+            imports::ImportRowDto,
+            imports::ImportDto,
+            imports::CsvImport,
+            csv_parse::Detection,
+            taxes::GainLine,
+            taxes::GainSection,
+            taxes::RealizedSell,
+            taxes::StampDutyLine,
+            taxes::StampDuty,
+            taxes::FundCostLine,
+            taxes::FundCosts,
+            taxes::TaxTotals,
+            taxes::IncomeSummary,
+            taxes::LossCarryForward,
+            taxes::TaxReport,
+            crate::domain::tax::TaxRegime,
+            crate::domain::tax::IncomeClass,
+            crate::domain::tax::LossPool,
+        ))
+    )]
+    struct Doc;
+    Doc::openapi()
 }

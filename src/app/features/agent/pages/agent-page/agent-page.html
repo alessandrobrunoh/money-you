@@ -53,7 +53,7 @@
         valueSize="s"
         [valueSub]="runStatus[run.status].label"
         [valueSubTone]="runStatus[run.status].tone"
-        [tone]="run.status === 'later' ? 'lowest' : 'default'"
+        [tone]="run.status === 'later' || run.status === 'skipped' ? 'lowest' : 'default'"
       >
         <mu-list-icon leading [icon]="run.icon" [shape]="run.shape" [tone]="run.tone" />
       </a>

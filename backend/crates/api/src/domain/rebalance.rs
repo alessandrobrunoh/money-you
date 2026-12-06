@@ -17,8 +17,9 @@ use super::valuation::{money, pct, share_pct};
 
 const HUNDRED: Decimal = Decimal::ONE_HUNDRED;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = RebalanceMode)]
 pub enum Mode {
     /// Buy only with the new money.
     Contributions,

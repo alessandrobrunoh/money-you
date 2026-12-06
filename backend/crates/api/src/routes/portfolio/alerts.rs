@@ -17,10 +17,11 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
-use super::{Access, ctx, find_instrument, invalid, one_of};
+use super::{Access, MUST_BE_POSITIVE, ctx, find_instrument, invalid, one_of};
 use crate::{
     audit,
     auth::AuthUser,
@@ -38,35 +39,50 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/{account_id}/alerts/{id}", patch(update).delete(remove))
 }
 
-#[derive(Debug, Serialize)]
+/// A price or weight alert, with its current reading and whether it fires now.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PriceAlert)]
 pub struct AlertDto {
     pub id: Uuid,
     pub instrument_id: Uuid,
     pub instrument_name: Option<String>,
     pub ticker: Option<String>,
+    /// `below`, `above` (price in EUR) or `weight` (share of the portfolio, percent).
+    #[schema(example = "below")]
     pub kind: String,
+    #[schema(example = 100)]
     pub threshold: Decimal,
     pub active: bool,
     /// Latest price (`below`/`above`) or current weight in percent (`weight`).
     pub current: Option<Decimal>,
+    /// Active and the current reading meets the threshold.
     pub triggered: bool,
     pub last_triggered_at: Option<DateTime<FixedOffset>>,
     pub created_at: DateTime<FixedOffset>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = CreatePriceAlert)]
 pub struct CreateAlert {
     pub instrument_id: Uuid,
+    /// `below`, `above` or `weight`.
+    #[schema(example = "below")]
     pub kind: String,
+    /// > 0; at most 100 for `weight`.
+    #[schema(example = 100)]
     pub threshold: Decimal,
+    /// Defaults to `true`.
     pub active: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Alert changes; absent fields are kept. The threshold is checked against the resulting kind.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = UpdatePriceAlert)]
 pub struct UpdateAlert {
+    /// `below`, `above` or `weight`.
     pub kind: Option<String>,
     pub threshold: Option<Decimal>,
     pub active: Option<bool>,
@@ -74,10 +90,10 @@ pub struct UpdateAlert {
 
 fn check_threshold(kind: &str, threshold: Decimal) -> ApiResult<()> {
     if threshold <= Decimal::ZERO {
-        return Err(invalid("threshold", "must be > 0"));
+        return Err(invalid("threshold", MUST_BE_POSITIVE));
     }
     if kind == "weight" && threshold > Decimal::ONE_HUNDRED {
-        return Err(invalid("threshold", "a weight is a percentage (0–100]"));
+        return Err(invalid("threshold", "Il peso è una percentuale: al massimo 100"));
     }
     Ok(())
 }
@@ -156,7 +172,22 @@ async fn one_dto(db: &impl ConnectionTrait, account_id: Uuid, a: price_alerts::M
     Ok(readings.dto(a, instrument.as_ref()))
 }
 
-async fn list(
+/// The account's alerts, oldest first, with their current readings.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/alerts",
+    operation_id = "listPriceAlerts",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Avvisi", body = Vec<AlertDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -172,7 +203,24 @@ async fn list(
     Ok(Json(rows.into_iter().map(|(a, i)| readings.dto(a, i.as_ref())).collect()))
 }
 
-async fn create(
+/// Add a price or weight alert on an instrument.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/alerts",
+    operation_id = "createPriceAlert",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateAlert,
+    responses(
+        (status = 201, description = "Avviso creato", body = AlertDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Tipo o soglia non validi, o strumento non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -202,7 +250,27 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn update(
+/// Edit, pause or resume an alert.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/alerts/{id}",
+    operation_id = "updatePriceAlert",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Avviso"),
+    ),
+    request_body = UpdateAlert,
+    responses(
+        (status = 200, description = "Avviso aggiornato", body = AlertDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o avviso non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Tipo o soglia non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -230,7 +298,25 @@ async fn update(
     Ok(Json(dto))
 }
 
-async fn remove(
+/// Delete an alert.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/alerts/{id}",
+    operation_id = "deletePriceAlert",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Avviso"),
+    ),
+    responses(
+        (status = 204, description = "Avviso eliminato"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o avviso non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn remove(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,

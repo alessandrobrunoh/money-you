@@ -22,14 +22,21 @@ use sea_orm::{
     QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
-use super::{Access, constraint_conflict, ctx, find_holding, invalid, one_of};
+use super::{
+    Access, HOLDING_CLOSED, MUST_BE_POSITIVE, NOT_IN_FUTURE, NOT_NEGATIVE, UNKNOWN_KIND, constraint_conflict, ctx,
+    find_holding, invalid, one_of,
+};
 use crate::{
     audit,
     auth::AuthUser,
-    domain::position::{self, HoldingKind, PositionError, PositionState, Realized, TxKind, TxLine},
+    domain::{
+        format as fmt,
+        position::{self, HoldingKind, PositionError, PositionState, Realized, TxKind, TxLine},
+    },
     error::{ApiError, ApiResult},
     state::AppState,
 };
@@ -47,20 +54,28 @@ pub fn router() -> Router<AppState> {
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Clone, Serialize)]
+/// One entry of a holding's history. Entries are never edited: a mistake is cancelled by a reversal.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioTransaction)]
 pub struct TransactionDto {
     pub id: Uuid,
     pub holding_id: Uuid,
     pub holding_name: Option<String>,
+    /// `buy`, `sell`, `pac`, `gift`, `deposit`, `withdrawal`, `interest`, `dividend`, `fee`, `tax`, `value_update`,
+    /// `transfer_in`, `transfer_out`.
+    #[schema(example = "buy")]
     pub kind: String,
     pub trade_date: NaiveDate,
     pub quantity: Option<Decimal>,
     pub unit_price: Option<Decimal>,
+    /// EUR.
     pub amount: Decimal,
     pub fees: Decimal,
     pub taxes: Decimal,
     pub note: Option<String>,
+    /// `manual`, `sync`, `import`, `plan` or `agent`.
+    #[schema(example = "manual")]
     pub source: String,
     pub external_id: Option<String>,
     /// Set on a reversal entry: the entry it cancels.
@@ -96,8 +111,9 @@ impl TransactionDto {
 }
 
 /// The holding fields a transaction changed.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = HoldingState)]
 pub struct HoldingStateDto {
     pub id: Uuid,
     pub quantity: Option<Decimal>,
@@ -118,14 +134,17 @@ impl From<&holdings::Model> for HoldingStateDto {
     }
 }
 
-#[derive(Debug, Serialize)]
+/// The recorded entry and the holding it changed.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RecordedTransaction)]
 pub struct RecordedDto {
     pub transaction: TransactionDto,
     pub holding: HoldingStateDto,
 }
 
-#[derive(Debug, Serialize)]
+/// A page of transactions, newest first.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TransactionPage {
     pub items: Vec<TransactionDto>,
@@ -133,21 +152,32 @@ pub struct TransactionPage {
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
+    /// Holding id.
     pub holding: Option<Uuid>,
+    /// A transaction kind (`buy`, `sell`, ...).
     pub kind: Option<String>,
+    /// Trade date from (included).
     pub from: Option<NaiveDate>,
+    /// Trade date to (included).
     pub to: Option<NaiveDate>,
+    /// 1–200, default 50.
+    #[param(minimum = 1, maximum = 200)]
     pub limit: Option<u64>,
     /// Cursor `YYYY-MM-DD_<uuid>` from `nextCursor`.
     pub before: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// A new entry on a holding. Never moves money: it records what happened elsewhere.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateTransaction {
     pub holding_id: Uuid,
+    /// `buy`, `sell`, `pac`, `gift`, `deposit`, `withdrawal`, `interest`, `dividend`, `fee`, `tax`, `value_update`,
+    /// `transfer_in`, `transfer_out`.
+    #[schema(example = "buy")]
     pub kind: String,
     /// Defaults to today; cannot be in the future.
     pub trade_date: Option<NaiveDate>,
@@ -157,16 +187,21 @@ pub struct CreateTransaction {
     pub amount: Option<Decimal>,
     pub fees: Option<Decimal>,
     pub taxes: Option<Decimal>,
-    #[validate(length(max = 500))]
+    #[validate(length(max = 500, message = "La nota può avere al massimo 500 caratteri"))]
+    #[schema(max_length = 500)]
     pub note: Option<String>,
-    #[validate(length(min = 1, max = 120))]
+    /// Unique on the holding; the `reversal:` prefix is reserved.
+    #[validate(length(min = 1, max = 120, message = "L'identificativo esterno deve avere da 1 a 120 caratteri"))]
+    #[schema(min_length = 1, max_length = 120)]
     pub external_id: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, Validate)]
+#[derive(Debug, Default, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = ReverseTransactionRequest)]
 pub struct ReverseRequest {
-    #[validate(length(max = 500))]
+    #[validate(length(max = 500, message = "La nota può avere al massimo 500 caratteri"))]
+    #[schema(max_length = 500)]
     pub note: Option<String>,
 }
 
@@ -228,11 +263,21 @@ fn holding_kind(h: &holdings::Model) -> ApiResult<HoldingKind> {
 }
 
 fn position_error(err: PositionError) -> ApiError {
+    let qty = |q: Decimal| {
+        let q = q.normalize();
+        fmt::num(q, q.scale())
+    };
     match err {
-        PositionError::Oversold { .. } => ApiError::Conflict(err.to_string()),
-        PositionError::NotApplicable { .. } => invalid("kind", err.to_string()),
-        PositionError::MissingQuantity(_) => invalid("quantity", err.to_string()),
-        PositionError::MissingPrice(_) => invalid("unitPrice", err.to_string()),
+        PositionError::Oversold { held, requested } => ApiError::Conflict(format!(
+            "Non puoi togliere {} quote: in posizione ce ne sono {}",
+            qty(requested),
+            qty(held)
+        )),
+        PositionError::NotApplicable { .. } => {
+            invalid("kind", "Questa operazione non si può registrare su questo tipo di posizione")
+        }
+        PositionError::MissingQuantity(_) => invalid("quantity", "Indica una quantità maggiore di zero"),
+        PositionError::MissingPrice(_) => invalid("unitPrice", "Indica il prezzo unitario o l'importo"),
     }
 }
 
@@ -368,14 +413,14 @@ pub async fn record(
         .await?
         .ok_or(ApiError::NotFound("holding"))?;
     if holding.closed_at.is_some() {
-        return Err(ApiError::Conflict("holding is closed".into()));
+        return Err(ApiError::Conflict(HOLDING_CLOSED.into()));
     }
     let kind = holding_kind(&holding)?;
     let amount = match new.amount {
         Some(a) => a,
         None => match (new.quantity, new.unit_price) {
             (Some(q), Some(p)) => crate::domain::valuation::money(q * p),
-            _ => return Err(invalid("amount", "required (or quantity and unitPrice)")),
+            _ => return Err(invalid("amount", "Indica l'importo, oppure quantità e prezzo unitario")),
         },
     };
 
@@ -389,7 +434,7 @@ pub async fn record(
     let inserted = active_tx(account_id, holding.id, created_by, &new, amount)
         .insert(db)
         .await
-        .map_err(|e| constraint_conflict(e, "a transaction with this externalId already exists on the holding"))?;
+        .map_err(|e| constraint_conflict(e, "Questa operazione è già registrata sulla posizione"))?;
     txs.push(inserted.clone());
 
     let (state, _) = replay_holding(&holding, &txs)?;
@@ -411,7 +456,7 @@ pub async fn reverse(
         .await?
         .ok_or(ApiError::NotFound("transaction"))?;
     if reversal_target(&original).is_some() {
-        return Err(ApiError::Conflict("a reversal cannot be reversed; record the operation again".into()));
+        return Err(ApiError::Conflict("Uno storno non si può stornare: registra di nuovo l'operazione".into()));
     }
     let tag = format!("{REVERSAL_PREFIX}{}", original.id);
     let already = transactions::Entity::find()
@@ -420,7 +465,7 @@ pub async fn reverse(
         .one(db)
         .await?;
     if already.is_some() {
-        return Err(ApiError::Conflict("transaction already reversed".into()));
+        return Err(ApiError::Conflict("Il movimento è già stato stornato".into()));
     }
     let kind = line(&original)?.kind;
     let mut new = NewTransaction::new(kind.opposite(), Utc::now().date_naive());
@@ -498,12 +543,28 @@ pub async fn to_dtos(
 // ---------- handlers ----------
 
 fn parse_cursor(s: &str) -> ApiResult<(NaiveDate, Uuid)> {
-    let bad = || ApiError::BadRequest("invalid `before` cursor".into());
+    let bad = || ApiError::BadRequest("Cursore di paginazione non valido".into());
     let (day, id) = s.split_once('_').ok_or_else(bad)?;
     Ok((NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| bad())?, id.parse().map_err(|_| bad())?))
 }
 
-async fn list(
+/// The account's transactions, newest first, a page at a time.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/transactions",
+    operation_id = "listPortfolioTransactions",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto"), ListQuery),
+    responses(
+        (status = 200, description = "Movimenti", body = TransactionPage),
+        (status = 400, description = "Tipo di movimento o cursore non validi", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -521,7 +582,7 @@ async fn list(
     }
     if let Some(kind) = q.kind.as_deref().filter(|k| !k.is_empty()) {
         if TxKind::parse(kind).is_none() {
-            return Err(ApiError::BadRequest(format!("unknown transaction kind `{kind}`")));
+            return Err(ApiError::BadRequest(format!("Tipo di movimento «{kind}» non valido")));
         }
         select = select.filter(transactions::Column::Kind.eq(kind));
     }
@@ -551,12 +612,30 @@ async fn list(
 
 fn non_negative(field: &str, v: Option<Decimal>) -> ApiResult<()> {
     match v {
-        Some(v) if v.is_sign_negative() && !v.is_zero() => Err(invalid(field, "must be ≥ 0")),
+        Some(v) if v.is_sign_negative() && !v.is_zero() => Err(invalid(field, NOT_NEGATIVE)),
         _ => Ok(()),
     }
 }
 
-async fn create(
+/// Record a transaction on a holding and update its quantity, average price, balance or value.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/transactions",
+    operation_id = "createPortfolioTransaction",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateTransaction,
+    responses(
+        (status = 201, description = "Movimento registrato", body = RecordedDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o posizione non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Posizione chiusa, quote insufficienti o movimento già registrato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Campi non validi o incoerenti con il tipo di posizione", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -565,11 +644,11 @@ async fn create(
     req.validate()?;
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     one_of("kind", &req.kind, &TxKind::KEYS)?;
-    let kind = TxKind::parse(&req.kind).ok_or_else(|| invalid("kind", "unknown kind"))?;
+    let kind = TxKind::parse(&req.kind).ok_or_else(|| invalid("kind", UNKNOWN_KIND))?;
     if let Some(q) = req.quantity
         && q <= Decimal::ZERO
     {
-        return Err(invalid("quantity", "must be > 0"));
+        return Err(invalid("quantity", MUST_BE_POSITIVE));
     }
     non_negative("unitPrice", req.unit_price)?;
     non_negative("amount", req.amount)?;
@@ -578,10 +657,10 @@ async fn create(
     let today = Utc::now().date_naive();
     let trade_date = req.trade_date.unwrap_or(today);
     if trade_date > today {
-        return Err(invalid("tradeDate", "cannot be in the future"));
+        return Err(invalid("tradeDate", NOT_IN_FUTURE));
     }
     if req.external_id.as_deref().is_some_and(|e| e.starts_with(REVERSAL_PREFIX)) {
-        return Err(invalid("externalId", "the `reversal:` prefix is reserved"));
+        return Err(invalid("externalId", "Il prefisso «reversal:» è riservato"));
     }
     // 404 before anything else if the holding is not this account's.
     find_holding(&state.db, account_id, req.holding_id).await?;
@@ -606,7 +685,28 @@ async fn create(
     Ok((StatusCode::CREATED, Json(RecordedDto { transaction: dto, holding: (&holding).into() })))
 }
 
-async fn reverse_handler(
+/// Cancel a transaction with an opposite entry dated today; the body is optional.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/transactions/{id}/reverse",
+    operation_id = "reversePortfolioTransaction",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Movimento da stornare"),
+    ),
+    request_body = Option<ReverseRequest>,
+    responses(
+        (status = 201, description = "Storno registrato", body = RecordedDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o movimento non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Movimento già stornato, storno di uno storno, posizione chiusa o quote insufficienti", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Nota troppo lunga", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn reverse_handler(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,

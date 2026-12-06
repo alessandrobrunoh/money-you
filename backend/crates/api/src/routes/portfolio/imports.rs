@@ -25,11 +25,12 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
 use super::{
-    Access,
+    Access, MUST_BE_POSITIVE, NOT_NEGATIVE, UNKNOWN_KIND,
     csv_parse::{self, CsvLine, Detection},
     ctx, find_holding, find_instrument, find_platform,
     holdings_routes::default_category,
@@ -63,6 +64,7 @@ const PENALTY_WARNING: Decimal = dec!(0.15);
 /// Rows already imported (same external id on the holding) are kept but flagged.
 const PENALTY_DUPLICATE: Decimal = dec!(0.8);
 const MIN_CONFIDENCE: Decimal = dec!(0.05);
+const HOLDING_OR_INSTRUMENT: &str = "Indica una posizione o uno strumento";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -79,8 +81,9 @@ pub fn router() -> Router<AppState> {
 // ---------- DTOs ----------
 
 /// One parsed row: the operation it describes and where it goes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = ImportParsedRow)]
 pub struct ParsedRow {
     /// Existing holding of this account; otherwise matched or created from `instrumentId`.
     pub holding_id: Option<Uuid>,
@@ -90,6 +93,7 @@ pub struct ParsedRow {
     pub name: Option<String>,
     /// Transaction kind (default `buy`).
     #[serde(default = "default_kind")]
+    #[schema(default = "buy", example = "buy")]
     pub kind: String,
     pub trade_date: Option<NaiveDate>,
     pub quantity: Option<Decimal>,
@@ -103,59 +107,81 @@ fn default_kind() -> String {
     "buy".into()
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportRowInput {
     /// What was read, kept for review (e.g. `{"text": "2,8 LINK?"}`).
+    #[schema(value_type = Option<Object>, example = json!({ "text": "2,8 LINK?" }))]
     pub raw: Option<Value>,
     pub parsed: ParsedRow,
     /// 0–1.
+    #[schema(example = 0.95)]
     pub confidence: Decimal,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Rows already parsed by the client (on-device AI), to review before confirming.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateImport {
-    #[validate(length(min = 1, max = 200))]
+    #[validate(length(min = 1, max = 200, message = "Il nome del file deve avere da 1 a 200 caratteri"))]
+    #[schema(min_length = 1, max_length = 200, example = "estratto-conto.png")]
     pub file_name: String,
+    /// `csv` or `screenshot_ai`.
+    #[schema(example = "screenshot_ai")]
     pub source: String,
     pub platform_id: Option<Uuid>,
+    /// 1–500 rows.
     pub rows: Vec<ImportRowInput>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = ImportSelectedRow)]
 pub struct SelectedRow {
     pub id: Uuid,
     /// Corrected quantity (required for rows under the review threshold).
     pub quantity: Option<Decimal>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfirmImport {
     /// Rows to save; the others are rejected.
     pub rows: Vec<SelectedRow>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = ImportRow)]
 pub struct ImportRowDto {
     pub id: Uuid,
+    /// What was read, as sent or as the CSV line's `header → value`.
+    #[schema(value_type = Object)]
     pub raw: Value,
+    /// An `ImportParsedRow`.
+    #[schema(value_type = Object)]
     pub parsed: Value,
+    /// 0–1.
     pub confidence: Decimal,
+    /// Under the review threshold (0.9): confirm only with a corrected quantity.
     pub needs_review: bool,
+    /// `pending`, `confirmed`, `rejected`.
+    #[schema(example = "pending")]
     pub status: String,
 }
 
-#[derive(Debug, Serialize)]
+/// An import batch and its rows.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioImport)]
 pub struct ImportDto {
     pub id: Uuid,
+    /// `csv` or `screenshot_ai`.
     pub source: String,
     pub file_name: String,
     pub platform_id: Option<Uuid>,
+    /// `pending`, `confirmed`, `rejected`.
+    #[schema(example = "pending")]
     pub status: String,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<FixedOffset>,
@@ -168,10 +194,12 @@ pub struct ImportDto {
     pub csv: Option<Detection>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// A bank or broker CSV export, parsed and matched to the catalog by the server.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CsvImport {
-    #[validate(length(min = 1, max = 200))]
+    #[validate(length(min = 1, max = 200, message = "Il nome del file deve avere da 1 a 200 caratteri"))]
+    #[schema(min_length = 1, max_length = 200, example = "movimenti.csv")]
     pub file_name: String,
     pub platform_id: Option<Uuid>,
     /// The CSV text (at most 2 MB).
@@ -227,6 +255,16 @@ async fn import_dto(
     })
 }
 
+/// 409 for an import that was already confirmed or rejected.
+fn already_closed(batch: &import_batches::Model) -> ApiError {
+    let message = match batch.status.as_str() {
+        "confirmed" => "L'importazione è già stata confermata",
+        "rejected" => "L'importazione è già stata scartata",
+        _ => "L'importazione è già chiusa",
+    };
+    ApiError::Conflict(message.into())
+}
+
 /// Field name of row `i` for validation errors.
 fn row_field(i: usize, field: &str) -> String {
     format!("rows[{i}].{field}")
@@ -235,31 +273,31 @@ fn row_field(i: usize, field: &str) -> String {
 async fn check_row(db: &impl ConnectionTrait, account_id: Uuid, i: usize, row: &ImportRowInput) -> ApiResult<()> {
     let p = &row.parsed;
     if row.confidence < Decimal::ZERO || row.confidence > Decimal::ONE {
-        return Err(invalid(&row_field(i, "confidence"), "must be between 0 and 1"));
+        return Err(invalid(&row_field(i, "confidence"), "L'affidabilità deve essere tra 0 e 1"));
     }
     one_of(&row_field(i, "parsed.kind"), &p.kind, &TxKind::KEYS)?;
     if p.quantity.is_some_and(|q| q <= Decimal::ZERO) {
-        return Err(invalid(&row_field(i, "parsed.quantity"), "must be > 0"));
+        return Err(invalid(&row_field(i, "parsed.quantity"), MUST_BE_POSITIVE));
     }
     for (name, v) in [("unitPrice", p.unit_price), ("amount", p.amount), ("fees", p.fees)] {
         if v.is_some_and(|v| v < Decimal::ZERO) {
-            return Err(invalid(&row_field(i, &format!("parsed.{name}")), "must be ≥ 0"));
+            return Err(invalid(&row_field(i, &format!("parsed.{name}")), NOT_NEGATIVE));
         }
     }
     if p.external_id.as_deref().is_some_and(|e| e.starts_with(REVERSAL_PREFIX) || e.len() > 120) {
-        return Err(invalid(&row_field(i, "parsed.externalId"), "invalid external id"));
+        return Err(invalid(&row_field(i, "parsed.externalId"), "Identificativo esterno non valido"));
     }
     match (p.holding_id, p.instrument_id) {
         (Some(h), _) => {
             find_holding(db, account_id, h)
                 .await
-                .map_err(|_| invalid(&row_field(i, "parsed.holdingId"), "unknown holding"))?;
+                .map_err(|_| invalid(&row_field(i, "parsed.holdingId"), "Posizione non trovata"))?;
         }
         (None, Some(instrument)) => {
             find_instrument(db, &row_field(i, "parsed.instrumentId"), instrument).await?;
         }
         (None, None) => {
-            return Err(invalid(&row_field(i, "parsed"), "needs a holdingId or an instrumentId"));
+            return Err(invalid(&row_field(i, "parsed"), HOLDING_OR_INSTRUMENT));
         }
     }
     Ok(())
@@ -276,8 +314,7 @@ async fn resolve_holding(
     if let Some(h) = parsed.holding_id {
         return Ok(find_holding(db, account_id, h).await?.id);
     }
-    let instrument_id =
-        parsed.instrument_id.ok_or_else(|| invalid("parsed", "needs a holdingId or an instrumentId"))?;
+    let instrument_id = parsed.instrument_id.ok_or_else(|| invalid("parsed", HOLDING_OR_INSTRUMENT))?;
     let mut existing = holdings::Entity::find()
         .filter(holdings::Column::AccountId.eq(account_id))
         .filter(holdings::Column::InstrumentId.eq(instrument_id))
@@ -299,7 +336,9 @@ async fn resolve_holding(
         }
         None => default_category(db, account_id, &instrument).await?,
     }
-    .ok_or_else(|| invalid("parsed.categoryId", format!("needed to create a holding for {}", instrument.name)))?;
+    .ok_or_else(|| {
+        invalid("parsed.categoryId", format!("Scegli una categoria per creare la posizione su {}", instrument.name))
+    })?;
     let now = Utc::now();
     let h = holdings::ActiveModel {
         id: Set(Uuid::now_v7()),
@@ -346,7 +385,22 @@ fn corrected(mut p: ParsedRow, quantity: Option<Decimal>) -> ParsedRow {
 
 // ---------- handlers ----------
 
-async fn list(
+/// The account's imports, newest first, with their rows.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/imports",
+    operation_id = "listImports",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Importazioni", body = Vec<ImportDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -364,7 +418,25 @@ async fn list(
     Ok(Json(out))
 }
 
-async fn detail(
+/// One import with its rows.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/imports/{id}",
+    operation_id = "getImport",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Importazione"),
+    ),
+    responses(
+        (status = 200, description = "Importazione", body = ImportDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o importazione non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn detail(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -374,7 +446,24 @@ async fn detail(
     Ok(Json(import_dto(&state.db, b, Vec::new()).await?))
 }
 
-async fn create(
+/// Start an import from rows parsed by the client; they wait for review.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/imports",
+    operation_id = "createImport",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateImport,
+    responses(
+        (status = 201, description = "Importazione in attesa di revisione", body = ImportDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Origine, righe, posizioni o strumenti non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -384,7 +473,7 @@ async fn create(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     one_of("source", &req.source, &SOURCES)?;
     if req.rows.is_empty() || req.rows.len() > MAX_ROWS {
-        return Err(invalid("rows", format!("between 1 and {MAX_ROWS} rows per import")));
+        return Err(invalid("rows", format!("Da 1 a {MAX_ROWS} righe per importazione")));
     }
     if let Some(p) = req.platform_id {
         find_platform(&state.db, "platformId", p).await?;
@@ -479,7 +568,23 @@ fn csv_external_id(line: &CsvLine, seen: &mut HashMap<String, usize>) -> String 
 }
 
 /// `POST /imports/csv`: parse a bank or broker export into a pending import (the same review and confirm flow).
-async fn create_csv(
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/imports/csv",
+    operation_id = "createCsvImport",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CsvImport,
+    responses(
+        (status = 201, description = "Importazione in attesa di revisione, con quanto rilevato nel file", body = ImportDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "File vuoto, troppo grande, illeggibile o con troppe operazioni", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create_csv(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -488,17 +593,17 @@ async fn create_csv(
     req.validate()?;
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     if req.content.len() > MAX_CSV_BYTES {
-        return Err(invalid("content", "file too large (max 2 MB)"));
+        return Err(invalid("content", "File troppo grande (massimo 2 MB)"));
     }
     if req.content.trim().is_empty() {
-        return Err(invalid("content", "the file is empty"));
+        return Err(invalid("content", "Il file è vuoto"));
     }
     if let Some(p) = req.platform_id {
         find_platform(&state.db, "platformId", p).await?;
     }
     let (detection, lines) = csv_parse::parse(&req.content).map_err(|m| invalid("content", m))?;
     if lines.is_empty() || lines.len() > MAX_ROWS {
-        return Err(invalid("content", format!("between 1 and {MAX_ROWS} operations per import")));
+        return Err(invalid("content", format!("Da 1 a {MAX_ROWS} operazioni per importazione")));
     }
 
     // Catalog matches: ISIN, then ticker, then exact name (case-insensitive).
@@ -620,7 +725,28 @@ async fn create_csv(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn confirm(
+/// Save the selected rows as transactions and reject the others.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/imports/{id}/confirm",
+    operation_id = "confirmImport",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Importazione"),
+    ),
+    request_body = ConfirmImport,
+    responses(
+        (status = 200, description = "Importazione confermata, con i movimenti creati", body = ImportDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto, importazione o posizione non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Importazione già chiusa, posizione chiusa o quote insufficienti", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Nessuna riga scelta, riga estranea o quantità da correggere", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn confirm(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -630,22 +756,22 @@ async fn confirm(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let batch = find(&state.db, account_id, id).await?;
     if batch.status != "pending" {
-        return Err(ApiError::Conflict(format!("import already {}", batch.status)));
+        return Err(already_closed(&batch));
     }
     if req.rows.is_empty() {
-        return Err(invalid("rows", "select at least one row, or reject the import"));
+        return Err(invalid("rows", "Seleziona almeno una riga, oppure scarta l'importazione"));
     }
     let rows = rows_of(&state.db, batch.id).await?;
     for (i, sel) in req.rows.iter().enumerate() {
         let row = rows
             .iter()
             .find(|r| r.id == sel.id)
-            .ok_or_else(|| invalid(&row_field(i, "id"), "not a row of this import"))?;
+            .ok_or_else(|| invalid(&row_field(i, "id"), "Questa riga non fa parte dell'importazione"))?;
         if row.confidence < REVIEW_THRESHOLD && sel.quantity.is_none() {
-            return Err(invalid(&row_field(i, "quantity"), "low-confidence row: confirm or correct the quantity"));
+            return Err(invalid(&row_field(i, "quantity"), "Lettura incerta: conferma o correggi la quantità"));
         }
         if sel.quantity.is_some_and(|q| q <= Decimal::ZERO) {
-            return Err(invalid(&row_field(i, "quantity"), "must be > 0"));
+            return Err(invalid(&row_field(i, "quantity"), MUST_BE_POSITIVE));
         }
     }
 
@@ -661,7 +787,7 @@ async fn confirm(
                 let parsed: ParsedRow = serde_json::from_value(row.parsed.clone()).map_err(anyhow::Error::from)?;
                 let mut parsed = corrected(parsed, sel.quantity);
                 let holding_id = resolve_holding(&txn, &ctx, &batch, &parsed).await?;
-                let kind = TxKind::parse(&parsed.kind).ok_or_else(|| invalid("parsed.kind", "unknown kind"))?;
+                let kind = TxKind::parse(&parsed.kind).ok_or_else(|| invalid("parsed.kind", UNKNOWN_KIND))?;
                 let mut new = NewTransaction::new(kind, parsed.trade_date.unwrap_or(today).min(today));
                 new.quantity = parsed.quantity;
                 new.unit_price = parsed.unit_price;
@@ -691,7 +817,26 @@ async fn confirm(
     Ok(Json(dto))
 }
 
-async fn reject(
+/// Reject the whole import; nothing is saved.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/imports/{id}/reject",
+    operation_id = "rejectImport",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Importazione"),
+    ),
+    responses(
+        (status = 200, description = "Importazione scartata", body = ImportDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o importazione non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Importazione già chiusa", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn reject(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -699,7 +844,7 @@ async fn reject(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let batch = find(&state.db, account_id, id).await?;
     if batch.status != "pending" {
-        return Err(ApiError::Conflict(format!("import already {}", batch.status)));
+        return Err(already_closed(&batch));
     }
     let txn = state.db.begin().await?;
     import_rows::Entity::update_many()

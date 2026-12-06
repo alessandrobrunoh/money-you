@@ -93,8 +93,9 @@ async fn platforms_filter_by_kind_and_name() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.as_array().unwrap().is_empty());
 
-    let (status, _) = user.get("/platforms?kind=spaceship").await;
+    let (status, body) = user.get("/platforms?kind=spaceship").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["message"], "Tipo di piattaforma «spaceship» non valido");
 }
 
 #[tokio::test]

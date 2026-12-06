@@ -20,6 +20,7 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set, sea_query::OnConflict,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::{Access, ctx};
@@ -39,19 +40,24 @@ pub fn router() -> Router<AppState> {
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Serialize)]
+/// The account's active plan, which allocation targets come from.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioPlanRef)]
 pub struct PlanRef {
     pub id: Uuid,
     pub name: String,
     pub number: i32,
 }
 
-#[derive(Debug, Serialize)]
+/// Value held on one platform.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioPlatformSlice)]
 pub struct PlatformSlice {
     /// `null` groups holdings without a platform.
     pub platform_id: Option<Uuid>,
+    #[schema(example = "Directa")]
     pub name: String,
     pub initials: Option<String>,
     pub color: Option<String>,
@@ -60,41 +66,54 @@ pub struct PlatformSlice {
     pub holdings: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioCounts)]
 pub struct Counts {
+    /// Open holdings.
     pub holdings: usize,
     pub platforms: usize,
+    /// Connections that are not disconnected.
     pub connections: u64,
     pub categories_off_target: usize,
 }
 
-#[derive(Debug, Serialize)]
+/// Live value of the account: totals, gains, day change, allocation against the active plan, platforms.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioSummary)]
 pub struct SummaryDto {
+    /// EUR.
+    #[schema(example = 48250.4)]
     pub total: Decimal,
+    /// Cost of the open securities.
     pub cost_basis: Decimal,
     pub unrealized_gain: Decimal,
     pub unrealized_gain_pct: Decimal,
     pub day_change: Decimal,
     pub day_change_pct: Decimal,
+    /// 0–100; `null` without an active plan.
     pub adherence_pct: Option<Decimal>,
     pub active_plan: Option<PlanRef>,
     pub allocation: Allocation,
+    /// By value, largest first.
     pub platforms: Vec<PlatformSlice>,
     pub counts: Counts,
     /// Oldest quote used (how fresh the valuation is).
     pub prices_as_of: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct HistoryQuery {
     /// `1m`, `3m`, `ytd` (from 1 January, Europe/Rome), `1y` or `all` (default `1y`).
+    #[param(example = "ytd")]
     pub range: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioHistoryPoint)]
 pub struct HistoryPoint {
     pub day: NaiveDate,
     pub total_value: Decimal,
@@ -103,9 +122,12 @@ pub struct HistoryPoint {
     pub live: bool,
 }
 
-#[derive(Debug, Serialize)]
+/// Daily values over a range (snapshots, then today's live point) and the period's change and return.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioHistory)]
 pub struct HistoryDto {
+    #[schema(example = "1y")]
     pub range: String,
     pub points: Vec<HistoryPoint>,
     pub start_value: Decimal,
@@ -119,12 +141,17 @@ pub struct HistoryDto {
     pub return_pct: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+/// The day's stored value of the account.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioSnapshot)]
 pub struct SnapshotDto {
     pub day: NaiveDate,
     pub total_value: Decimal,
+    /// Cost of securities + value of cash and manual holdings.
     pub net_contributions: Decimal,
+    /// Value per category key.
+    #[schema(value_type = Object, example = json!({ "etf-core": 30000, "liquidita": 5000 }))]
     pub by_category: serde_json::Value,
 }
 
@@ -201,7 +228,22 @@ fn period(points: &[HistoryPoint]) -> (Decimal, Decimal, Decimal, Decimal, Decim
 
 // ---------- handlers ----------
 
-async fn summary(
+/// Live summary of the portfolio (Home, Posizioni).
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/portfolio",
+    operation_id = "getPortfolioSummary",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Riepilogo del portafoglio", body = SummaryDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn summary(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -277,7 +319,23 @@ async fn summary(
     }))
 }
 
-async fn history(
+/// Value history of the portfolio over a range, ending with today's live value.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/portfolio/history",
+    operation_id = "getPortfolioHistory",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto"), HistoryQuery),
+    responses(
+        (status = 200, description = "Andamento del portafoglio", body = HistoryDto),
+        (status = 400, description = "Intervallo non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn history(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -348,7 +406,22 @@ pub async fn snapshot(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<
     Ok(dto)
 }
 
-async fn take_snapshot(
+/// Store today's snapshot of the portfolio; a second call on the same day overwrites it.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/portfolio/snapshots",
+    operation_id = "takePortfolioSnapshot",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Istantanea di oggi salvata", body = SnapshotDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn take_snapshot(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,

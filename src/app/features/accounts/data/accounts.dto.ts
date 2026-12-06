@@ -65,8 +65,19 @@ export interface ApprovalDto {
   expiresAt: string | null;
   createdAt: string;
   resolvedAt: string | null;
+  /** One row per approver, the requester included (already `approved`). */
+  decisions: ApprovalDecisionDto[];
   myDecision: 'pending' | 'approved' | 'rejected' | null;
 }
+
+export interface ApprovalDecisionDto {
+  person: PersonRefDto | null;
+  decision: 'pending' | 'approved' | 'rejected';
+  decidedAt: string | null;
+}
+
+/** `GET /approvals?scope=`: waiting for my decision (`mine`), opened by me (`created`), or both (`all`). */
+export type ApprovalScope = 'mine' | 'created' | 'all';
 
 export type InvitationRole = 'co_owner' | 'viewer' | 'guardian';
 

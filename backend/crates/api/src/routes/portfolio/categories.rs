@@ -12,6 +12,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -29,13 +30,20 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/{account_id}/categories/{id}", patch(update).delete(remove))
 }
 
-#[derive(Debug, Serialize)]
+/// An allocation bucket of the account (ETF core, thematic, cash...).
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AssetCategory)]
 pub struct CategoryDto {
     pub id: Uuid,
+    #[schema(example = "etf-core")]
     pub key: String,
+    #[schema(example = "ETF core")]
     pub label: String,
+    /// Theme color token.
+    #[schema(example = "primary")]
     pub color: String,
+    /// Display order, ascending.
     pub sort: i32,
 }
 
@@ -45,25 +53,34 @@ impl From<asset_categories::Model> for CategoryDto {
     }
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = CreateAssetCategory)]
 pub struct CreateCategory {
-    /// Lowercase slug: `a-z`, `0-9`, `-`, `_`.
-    #[validate(length(min = 1, max = 40))]
+    /// Lowercase slug: `a-z`, `0-9`, `-`, `_`; unique in the account.
+    #[validate(length(min = 1, max = 40, message = "La chiave deve avere da 1 a 40 caratteri"))]
+    #[schema(min_length = 1, max_length = 40, example = "etf-core")]
     pub key: String,
-    #[validate(length(min = 1, max = 60))]
+    #[validate(length(min = 1, max = 60, message = "Il nome deve avere da 1 a 60 caratteri"))]
+    #[schema(min_length = 1, max_length = 60, example = "ETF core")]
     pub label: String,
-    #[validate(length(min = 1, max = 30))]
+    #[validate(length(min = 1, max = 30, message = "Il colore deve avere da 1 a 30 caratteri"))]
+    #[schema(min_length = 1, max_length = 30, example = "primary")]
     pub color: String,
+    /// Defaults to last.
     pub sort: Option<i32>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Category changes; absent fields are kept. The key cannot change.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = UpdateAssetCategory)]
 pub struct UpdateCategory {
-    #[validate(length(min = 1, max = 60))]
+    #[validate(length(min = 1, max = 60, message = "Il nome deve avere da 1 a 60 caratteri"))]
+    #[schema(min_length = 1, max_length = 60)]
     pub label: Option<String>,
-    #[validate(length(min = 1, max = 30))]
+    #[validate(length(min = 1, max = 30, message = "Il colore deve avere da 1 a 30 caratteri"))]
+    #[schema(min_length = 1, max_length = 30)]
     pub color: Option<String>,
     pub sort: Option<i32>,
 }
@@ -80,7 +97,22 @@ async fn find(db: &impl sea_orm::ConnectionTrait, account_id: Uuid, id: Uuid) ->
         .ok_or(ApiError::NotFound("category"))
 }
 
-async fn list(
+/// The account's asset categories, in display order.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/categories",
+    operation_id = "listAssetCategories",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Categorie del portafoglio", body = Vec<CategoryDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -95,7 +127,25 @@ async fn list(
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
-async fn create(
+/// Add an asset category.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/categories",
+    operation_id = "createAssetCategory",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateCategory,
+    responses(
+        (status = 201, description = "Categoria creata", body = CategoryDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Esiste già una categoria con questa chiave", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Chiave, nome o colore non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -105,7 +155,7 @@ async fn create(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let key = req.key.trim();
     if !is_slug(key) {
-        return Err(invalid("key", "use lowercase letters, digits, `-` or `_`"));
+        return Err(invalid("key", "Usa solo lettere minuscole, cifre, «-» o «_»"));
     }
     let sort = match req.sort {
         Some(s) => s,
@@ -127,14 +177,34 @@ async fn create(
     }
     .insert(&txn)
     .await
-    .map_err(|e| constraint_conflict(e, "a category with this key already exists"))?;
+    .map_err(|e| constraint_conflict(e, "Esiste già una categoria con questa chiave"))?;
     let dto = CategoryDto::from(row);
     audit::Event::on(&ctx, "category.created", Some(dto.id)).after(&dto).record(&txn).await?;
     txn.commit().await?;
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn update(
+/// Rename, recolor or reorder an asset category.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/categories/{id}",
+    operation_id = "updateAssetCategory",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Categoria"),
+    ),
+    request_body = UpdateCategory,
+    responses(
+        (status = 200, description = "Categoria aggiornata", body = CategoryDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o categoria non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Nome o colore non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -161,7 +231,26 @@ async fn update(
     Ok(Json(dto))
 }
 
-async fn remove(
+/// Delete an asset category that no holding or plan uses.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/categories/{id}",
+    operation_id = "deleteAssetCategory",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Categoria"),
+    ),
+    responses(
+        (status = 204, description = "Categoria eliminata"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o categoria non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "La categoria ha ancora posizioni o è usata da un piano", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn remove(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -171,20 +260,20 @@ async fn remove(
     let db = &state.db;
     // Closed holdings count too: their history still points at the category.
     if holdings::Entity::find().filter(holdings::Column::CategoryId.eq(id)).count(db).await? > 0 {
-        return Err(ApiError::Conflict("the category still has holdings; move them first".into()));
+        return Err(ApiError::Conflict("La categoria ha ancora delle posizioni: spostale prima".into()));
     }
     let targets =
         allocation_targets::Entity::find().filter(allocation_targets::Column::CategoryId.eq(id)).count(db).await?;
     let items = plan_items::Entity::find().filter(plan_items::Column::CategoryId.eq(id)).count(db).await?;
     if targets + items > 0 {
-        return Err(ApiError::Conflict("the category is used by a plan".into()));
+        return Err(ApiError::Conflict("La categoria è usata da un piano".into()));
     }
     let txn = state.db.begin().await?;
     let before = CategoryDto::from(existing.clone());
     asset_categories::Entity::delete_by_id(id)
         .exec(&txn)
         .await
-        .map_err(|e| constraint_conflict(e, "the category is still referenced"))?;
+        .map_err(|e| constraint_conflict(e, "La categoria è ancora in uso"))?;
     audit::Event::on(&ctx, "category.deleted", Some(id)).before(&before).record(&txn).await?;
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)

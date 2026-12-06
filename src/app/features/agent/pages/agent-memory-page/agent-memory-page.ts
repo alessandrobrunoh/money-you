@@ -90,7 +90,7 @@ export class AgentMemoryPage {
     this.editOpen.set(true);
   }
 
-  /** The API has no update: a corrected entry is saved as a new one written by the person, then the old one goes. */
+  /** Corrects the entry in place (`PATCH /agent/memory/{id}`): it keeps its scope, source and date. */
   protected async saveEdit(): Promise<void> {
     const target = this.editTarget();
     const text = this.draft().trim();
@@ -100,8 +100,7 @@ export class AgentMemoryPage {
       return;
     }
     await this.mutate(async () => {
-      await this.agent.createMemory({ kind: target.kind, text, scope: target.scope });
-      await this.agent.deleteMemory(target.id);
+      await this.agent.updateMemory(target.id, { text });
       this.editOpen.set(false);
     });
   }

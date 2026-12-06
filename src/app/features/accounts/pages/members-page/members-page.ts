@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
 import { Permission, ROLE_LABEL, Role } from '../../../../core/api/models';
 import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
@@ -30,7 +31,6 @@ import {
   PERMISSION_ROWS,
   PERSON_SHAPES,
   ROLE_DESCRIPTION,
-  accountErrorMessage,
   approvalTitle,
   assignableRoles,
   expiresIn,
@@ -108,7 +108,8 @@ export class MembersPage {
   private readonly membersRes = this.api.membersResource(() => this.id());
   private readonly sharesRes = this.api.sharesResource(() => this.id());
   private readonly invitationsRes = this.api.invitationsResource(() => this.id());
-  private readonly approvalsRes = this.api.approvalsResource(() => !!this.id());
+  /** Requests waiting for the caller's signature and the ones the caller opened (still waiting for others). */
+  private readonly approvalsRes = this.api.approvalsResource(() => !!this.id(), 'all');
 
   protected readonly members = computed<MemberView[]>(() =>
     (this.membersRes.hasValue() ? this.membersRes.value() : []).map((m, i) => ({
@@ -152,7 +153,19 @@ export class MembersPage {
       })),
   );
   protected readonly deciding = signal<string | null>(null);
-  protected readonly notices = signal<PendingNotice[]>([]);
+  /** 202s answered on this visit, shown until the server list catches up. */
+  private readonly sentNotices = signal<PendingNotice[]>([]);
+  /**
+   * Requests on this account that the caller opened and that still wait for the other holders. Share changes are
+   * left out: the shares card already shows its pending split.
+   */
+  protected readonly notices = computed<PendingNotice[]>(() => {
+    const fromServer = (this.approvalsRes.hasValue() ? this.approvalsRes.value() : [])
+      .filter((a) => a.accountId === this.id() && a.myDecision !== 'pending' && a.action !== 'shares.update')
+      .map((a) => this.noticeOf(a, waitingFor(a)));
+    const seen = new Set(fromServer.map((n) => n.id));
+    return [...fromServer, ...this.sentNotices().filter((n) => !seen.has(n.id))];
+  });
 
   // ---------- permissions ----------
 
@@ -286,7 +299,7 @@ export class MembersPage {
       this.membersRes.reload();
     } catch (err) {
       this.permissions.set(restore);
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.savingPermission.set(false);
     }
@@ -313,7 +326,7 @@ export class MembersPage {
       else this.personalMembersRes.reload();
     } catch (err) {
       this.permissions.set(restore);
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.savingPermission.set(false);
     }
@@ -337,7 +350,7 @@ export class MembersPage {
       if (!result.applied) this.addNotice(result.approval, `${member.displayName} deve confermare`);
       this.membersRes.reload();
     } catch (err) {
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
       this.sheetMember.set(null);
     } finally {
       this.savingMember.set(false);
@@ -357,7 +370,7 @@ export class MembersPage {
       this.membersRes.reload();
       this.sharesRes.reload();
     } catch (err) {
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
       this.sheetMember.set(null);
     } finally {
       this.savingMember.set(false);
@@ -373,7 +386,7 @@ export class MembersPage {
       await this.api.revokeInvitation(id, invitation.id);
       this.invitationsRes.reload();
     } catch (err) {
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.revoking.set(null);
     }
@@ -394,7 +407,7 @@ export class MembersPage {
         void this.router.navigateByUrl('/family');
       }
     } catch (err) {
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.deciding.set(null);
     }
@@ -427,7 +440,7 @@ export class MembersPage {
       this.sharesRes.reload();
       this.membersRes.reload();
     } catch (err) {
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.savingShares.set(false);
     }
@@ -450,7 +463,7 @@ export class MembersPage {
       }
     } catch (err) {
       this.closeOpen.set(false);
-      this.error.set(accountErrorMessage(err));
+      this.error.set(errorMessage(err));
     } finally {
       this.closing.set(false);
     }
@@ -465,9 +478,22 @@ export class MembersPage {
   }
 
   private addNotice(approval: ApprovalDto, who: string): void {
-    this.notices.update((list) => [
-      ...list.filter((n) => n.id !== approval.id),
-      { id: approval.id, title: `${approvalTitle(approval.action)} in attesa di approvazione`, detail: who },
-    ]);
+    this.sentNotices.update((list) => [...list.filter((n) => n.id !== approval.id), this.noticeOf(approval, who)]);
+    this.approvalsRes.reload();
   }
+
+  private noticeOf(approval: ApprovalDto, who: string): PendingNotice {
+    return { id: approval.id, title: `${approvalTitle(approval.action)} in attesa di approvazione`, detail: who };
+  }
+}
+
+/** "Giulia deve confermare · 1/2" from the approvers that have not decided yet. */
+function waitingFor(approval: ApprovalDto): string {
+  const names = (approval.decisions ?? [])
+    .filter((d) => d.decision === 'pending' && d.person)
+    .map((d) => d.person!.displayName);
+  const who = names.length
+    ? `${names.join(', ')} ${names.length > 1 ? 'devono' : 'deve'} confermare`
+    : 'Gli altri titolari devono confermare';
+  return `${who} · ${approval.approvals}/${approval.minApprovals}`;
 }

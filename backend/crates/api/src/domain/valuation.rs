@@ -50,7 +50,8 @@ pub fn share_pct(part: Decimal, whole: Decimal) -> Decimal {
     if whole.is_zero() { Decimal::ZERO } else { part / whole * HUNDRED }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// One asset category: live value and weight, against the plan target when there is one.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CategoryAllocation {
     pub category_id: Uuid,
@@ -64,7 +65,8 @@ pub struct CategoryAllocation {
     pub off_target: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Allocation of an account by asset category, with plan adherence (0–100).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Allocation {
     pub total: Decimal,

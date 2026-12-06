@@ -174,11 +174,11 @@ export class PlansApi {
 /** The 409 a run item answers when it should record a purchase but the instrument has no price. */
 export function isNoPrice(err: unknown): boolean {
   const e = err ? ApiError.from(err) : null;
-  return e?.status === 409 && /no price/i.test(e.message);
+  return e?.status === 409 && /non c'è un prezzo/i.test(e.message);
 }
 
 /** The 409 the monthly run and rebalance endpoints return when the account has no active plan. */
 export function isNoActivePlan(err: unknown): boolean {
   const e = err ? ApiError.from(err) : null;
-  return e?.status === 409 && /no active plan/i.test(e.message);
+  return e?.status === 409 && /non ha un piano attivo/i.test(e.message);
 }

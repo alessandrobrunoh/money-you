@@ -46,7 +46,7 @@ pub const CRYPTO_RATE_PCT_UNTIL_2025: Decimal = dec!(26);
 pub const CRYPTO_33_FROM_YEAR: i32 = 2026;
 
 /// `instruments.tax_regime`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaxRegime {
     Standard,
@@ -169,7 +169,9 @@ pub fn value_on(changes: &[(NaiveDate, Decimal)], day: NaiveDate) -> Decimal {
 
 // ---------- gains: redditi di capitale vs redditi diversi ----------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+/// Italian income class of a gain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, utoipa::ToSchema)]
+#[schema(as = TaxIncomeClass)]
 pub enum IncomeClass {
     /// ETF and funds (OICR): taxed in full, cannot absorb losses.
     #[serde(rename = "redditi_capitale")]
@@ -228,8 +230,9 @@ pub struct RegimeTax {
 }
 
 /// Losses of one year and how they were used up to the assessed year.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = TaxLossPool)]
 pub struct LossPool {
     /// Year the losses were realized.
     pub year: i32,

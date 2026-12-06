@@ -16,6 +16,7 @@ use sea_orm::{
     QueryOrder, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -42,13 +43,19 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/{account_id}/connections/{id}/sync", post(sync))
 }
 
-#[derive(Debug, Serialize)]
+/// A data source feeding the account: a platform and the method used to read it. Never carries credentials.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PortfolioConnection)]
 pub struct ConnectionDto {
     pub id: Uuid,
     pub platform: Option<PlatformDto>,
     pub platform_id: Uuid,
+    /// `api_key`, `psd2`, `csv`, `screenshot_ai`, `manual`, `wallet`.
+    #[schema(example = "csv")]
     pub method: String,
+    /// `active`, `syncing`, `error`, `expired`, `disconnected`.
+    #[schema(example = "active")]
     pub status: String,
     pub has_credentials: bool,
     pub verified_read_only: bool,
@@ -56,24 +63,34 @@ pub struct ConnectionDto {
     pub consent_expires_at: Option<DateTime<FixedOffset>>,
     /// Whole days until the PSD2 consent expires (negative once expired).
     pub consent_days_left: Option<i64>,
+    /// Open holdings fed by this connection.
     pub holdings: u64,
     pub created_at: DateTime<FixedOffset>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = CreatePortfolioConnection)]
 pub struct CreateConnection {
     pub platform_id: Uuid,
+    /// `api_key`, `psd2`, `csv`, `screenshot_ai`, `manual`, `wallet`; one active connection per platform and method.
+    #[schema(example = "csv")]
     pub method: String,
+    /// PSD2 consent expiry, when known.
     pub consent_expires_at: Option<DateTime<FixedOffset>>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Reconnect or disconnect, or renew the consent; absent fields are kept, `null` clears `consentExpiresAt`.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = UpdatePortfolioConnection)]
 pub struct UpdateConnection {
+    /// `active` or `disconnected`.
+    #[schema(example = "disconnected")]
     pub status: Option<String>,
     /// Renewing a PSD2 consent moves this forward.
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<DateTime<FixedOffset>>)]
     pub consent_expires_at: Option<Option<DateTime<FixedOffset>>>,
 }
 
@@ -108,7 +125,22 @@ async fn find(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiResul
         .ok_or(ApiError::NotFound("connection"))
 }
 
-async fn list(
+/// The account's connections, oldest first.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/connections",
+    operation_id = "listPortfolioConnections",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Collegamenti", body = Vec<ConnectionDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -126,7 +158,25 @@ async fn list(
     Ok(Json(out))
 }
 
-async fn create(
+/// Connect a platform with a method. No credentials are accepted.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/connections",
+    operation_id = "createPortfolioConnection",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateConnection,
+    responses(
+        (status = 201, description = "Collegamento creato", body = ConnectionDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Piattaforma già collegata con questo metodo", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Metodo non valido o piattaforma non trovata", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -144,7 +194,7 @@ async fn create(
         .count(&state.db)
         .await?;
     if duplicate > 0 {
-        return Err(ApiError::Conflict("this platform is already connected with this method".into()));
+        return Err(ApiError::Conflict("Questa piattaforma è già collegata con questo metodo".into()));
     }
     let txn = state.db.begin().await?;
     let row = connections::ActiveModel {
@@ -167,7 +217,27 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn update(
+/// Reconnect, disconnect or renew the consent of a connection.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/connections/{id}",
+    operation_id = "updatePortfolioConnection",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Collegamento"),
+    ),
+    request_body = UpdateConnection,
+    responses(
+        (status = 200, description = "Collegamento aggiornato", body = ConnectionDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o collegamento non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Stato non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -194,7 +264,25 @@ async fn update(
     Ok(Json(dto))
 }
 
-async fn remove(
+/// Delete a connection; its holdings keep their data.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/connections/{id}",
+    operation_id = "deletePortfolioConnection",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Collegamento"),
+    ),
+    responses(
+        (status = 204, description = "Collegamento eliminato"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o collegamento non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn remove(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -213,7 +301,25 @@ async fn remove(
 }
 
 /// No provider is called in v1: mark the sync and return the connection.
-async fn sync(
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/connections/{id}/sync",
+    operation_id = "syncPortfolioConnection",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Collegamento"),
+    ),
+    responses(
+        (status = 200, description = "Sincronizzazione registrata", body = ConnectionDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o collegamento non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Collegamento disattivato o consenso scaduto", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn sync(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -221,13 +327,13 @@ async fn sync(
     ctx(&state, &user, account_id, Access::Write).await?;
     let existing = find(&state.db, account_id, id).await?;
     if existing.status == "disconnected" {
-        return Err(ApiError::Conflict("connection is disconnected".into()));
+        return Err(ApiError::Conflict("Il collegamento è disattivato: riattivalo prima di sincronizzare".into()));
     }
     if existing.consent_expires_at.is_some_and(|at| at.with_timezone(&Utc) <= Utc::now()) {
         let mut am = existing.into_active_model();
         am.status = Set("expired".into());
         am.update(&state.db).await?;
-        return Err(ApiError::Conflict("consent expired: renew it before syncing".into()));
+        return Err(ApiError::Conflict("Il consenso è scaduto: rinnovalo prima di sincronizzare".into()));
     }
     let mut am = existing.into_active_model();
     am.status = Set("active".into());

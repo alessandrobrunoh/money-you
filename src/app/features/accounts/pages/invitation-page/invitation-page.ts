@@ -23,7 +23,6 @@ import {
   INVITATION_ROLE_NOTE,
   INVITE_ROLES,
   ROLE_DESCRIPTION,
-  accountErrorMessage,
   expiresIn,
   invitationClosed,
   toneOf,
@@ -165,7 +164,7 @@ export class InvitationPage {
       this.error.set(`Questo invito è per ${this.view()?.email ?? 'un altro indirizzo'}: accedi con quell'email.`);
       return;
     }
-    this.error.set(accountErrorMessage(e));
+    this.error.set(errorMessage(e));
     // Accepted, declined or revoked meanwhile: show the current state.
     if (e.code === 'conflict') this.previewRes.reload();
   }

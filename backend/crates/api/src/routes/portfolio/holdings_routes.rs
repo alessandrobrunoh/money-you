@@ -20,11 +20,13 @@ use sea_orm::{
     Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
 use super::{
-    Access, ctx, double_option, find_holding, find_instrument, find_platform, invalid, one_of,
+    Access, HOLDING_CLOSED, NOT_IN_FUTURE, NOT_NEGATIVE, REQUIRED, UNKNOWN_KIND, ctx, double_option, find_holding,
+    find_instrument, find_platform, invalid, one_of,
     transactions::{self as tx, NewTransaction, TransactionDto},
 };
 use crate::{
@@ -40,6 +42,8 @@ use crate::{
 };
 
 const RECENT_TRANSACTIONS: u64 = 20;
+const ONLY_CASH_HAS_BALANCE: &str = "Solo conti correnti e depositi hanno un saldo";
+const ONLY_MANUAL_HAS_VALUE: &str = "Solo i beni inseriti a mano hanno un valore manuale";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -49,33 +53,45 @@ pub fn router() -> Router<AppState> {
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = HoldingCategoryRef)]
 pub struct CategoryRef {
     pub id: Uuid,
+    #[schema(example = "etf-core")]
     pub key: String,
     pub label: String,
     pub color: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = HoldingInstrumentRef)]
 pub struct InstrumentRef {
     pub id: Uuid,
     pub name: String,
+    #[schema(example = "VWCE")]
     pub ticker: String,
     pub isin: Option<String>,
+    /// `etf`, `etc`, `stock`, `crypto`, `bond`, `fund`, `cash`.
     pub kind: String,
     pub ter_pct: Option<Decimal>,
+    /// `standard`, `government_bond`, `crypto`.
     pub tax_regime: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// What the account owns: a security, a cash or deposit account, or a manually valued asset.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Holding)]
 pub struct HoldingDto {
     pub id: Uuid,
+    #[schema(example = "Vanguard FTSE All-World")]
     pub name: String,
+    /// `security`, `cash`, `deposit`, `manual`.
+    #[schema(example = "security")]
     pub kind: String,
+    /// Where a manual asset is kept; empty when not set.
     pub location: String,
     pub category_id: Uuid,
     pub category: Option<CategoryRef>,
@@ -103,33 +119,45 @@ pub struct HoldingDto {
     pub updated_at: DateTime<FixedOffset>,
 }
 
-#[derive(Debug, Serialize)]
+/// A holding with its latest transactions (newest first).
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = HoldingDetail)]
 pub struct HoldingDetailDto {
     #[serde(flatten)]
     pub holding: HoldingDto,
     pub recent_transactions: Vec<TransactionDto>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
     /// Category id or key.
+    #[param(example = "etf-core")]
     pub category: Option<String>,
+    /// Platform id.
     pub platform: Option<Uuid>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// A new holding. Securities need `instrumentId`; a starting quantity is recorded as an opening buy at `avgPrice`,
+/// a balance or manual value as a `value_update`.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateHolding {
+    /// `security`, `cash`, `deposit`, `manual`.
+    #[schema(example = "security")]
     pub kind: String,
-    #[validate(length(min = 1, max = 120))]
+    /// Defaults to the instrument's name.
+    #[validate(length(min = 1, max = 120, message = "Il nome deve avere da 1 a 120 caratteri"))]
+    #[schema(min_length = 1, max_length = 120)]
     pub name: Option<String>,
     /// Defaults to the account category matching the instrument's default category.
     pub category_id: Option<Uuid>,
     pub platform_id: Option<Uuid>,
     pub connection_id: Option<Uuid>,
     pub instrument_id: Option<Uuid>,
-    #[validate(length(max = 120))]
+    #[validate(length(max = 120, message = "Il luogo può avere al massimo 120 caratteri"))]
+    #[schema(max_length = 120)]
     pub location: Option<String>,
     /// Securities: starting quantity, recorded as an opening buy at `avgPrice`.
     pub quantity: Option<Decimal>,
@@ -143,17 +171,23 @@ pub struct CreateHolding {
     pub interest_rate: Option<Decimal>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Holding changes; absent fields are kept, `null` clears `platformId` and `interestRate`. Quantities change only
+/// through transactions.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateHolding {
-    #[validate(length(min = 1, max = 120))]
+    #[validate(length(min = 1, max = 120, message = "Il nome deve avere da 1 a 120 caratteri"))]
+    #[schema(min_length = 1, max_length = 120)]
     pub name: Option<String>,
     pub category_id: Option<Uuid>,
-    #[validate(length(max = 120))]
+    #[validate(length(max = 120, message = "Il luogo può avere al massimo 120 caratteri"))]
+    #[schema(max_length = 120)]
     pub location: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<Uuid>)]
     pub platform_id: Option<Option<Uuid>>,
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<f64>)]
     pub interest_rate: Option<Option<Decimal>>,
     /// Manual assets only; recorded as a `value_update`.
     pub manual_value: Option<Decimal>,
@@ -292,7 +326,7 @@ async fn category_of(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> A
         .filter(asset_categories::Column::AccountId.eq(account_id))
         .one(db)
         .await?
-        .ok_or_else(|| invalid("categoryId", "unknown category"))
+        .ok_or_else(|| invalid("categoryId", "Categoria non trovata"))
 }
 
 /// The account category for an instrument's `default_category` key.
@@ -313,7 +347,22 @@ pub(super) async fn default_category(
 
 // ---------- handlers ----------
 
-async fn list(
+/// Open holdings of the account, by value, optionally filtered by category and platform.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/holdings",
+    operation_id = "listHoldings",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto"), ListQuery),
+    responses(
+        (status = 200, description = "Posizioni aperte", body = Vec<HoldingDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o categoria non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -340,7 +389,25 @@ async fn list(
     Ok(Json(out))
 }
 
-async fn detail(
+/// One holding, open or closed, with its latest transactions.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/holdings/{id}",
+    operation_id = "getHolding",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Posizione"),
+    ),
+    responses(
+        (status = 200, description = "Posizione con gli ultimi movimenti", body = HoldingDetailDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o posizione non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn detail(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -359,7 +426,24 @@ async fn detail(
     Ok(Json(HoldingDetailDto { holding, recent_transactions }))
 }
 
-async fn create(
+/// Add a holding, with its opening entry when a quantity, balance or value is given.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/holdings",
+    operation_id = "createHolding",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateHolding,
+    responses(
+        (status = 201, description = "Posizione creata", body = HoldingDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Campi non validi o incoerenti con il tipo di posizione", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -368,7 +452,7 @@ async fn create(
     req.validate()?;
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     one_of("kind", &req.kind, &HoldingKind::KEYS)?;
-    let kind = HoldingKind::parse(&req.kind).ok_or_else(|| invalid("kind", "unknown kind"))?;
+    let kind = HoldingKind::parse(&req.kind).ok_or_else(|| invalid("kind", UNKNOWN_KIND))?;
     let db = &state.db;
 
     let instrument = match req.instrument_id {
@@ -376,43 +460,43 @@ async fn create(
         None => None,
     };
     if kind == HoldingKind::Security && instrument.is_none() {
-        return Err(invalid("instrumentId", "required for a security"));
+        return Err(invalid("instrumentId", "Scegli lo strumento del titolo"));
     }
     if kind != HoldingKind::Security && (req.quantity.is_some() || req.avg_price.is_some()) {
-        return Err(invalid("quantity", "only securities have a quantity"));
+        return Err(invalid("quantity", "Solo i titoli hanno una quantità"));
     }
     if req.balance.is_some() && !matches!(kind, HoldingKind::Cash | HoldingKind::Deposit) {
-        return Err(invalid("balance", "only cash and deposit accounts have a balance"));
+        return Err(invalid("balance", ONLY_CASH_HAS_BALANCE));
     }
     if req.manual_value.is_some() && kind != HoldingKind::Manual {
-        return Err(invalid("manualValue", "only manual assets have a manual value"));
+        return Err(invalid("manualValue", ONLY_MANUAL_HAS_VALUE));
     }
     if req.quantity.is_some_and(|q| q < Decimal::ZERO) {
-        return Err(invalid("quantity", "must be ≥ 0"));
+        return Err(invalid("quantity", NOT_NEGATIVE));
     }
     if req.avg_price.is_some_and(|p| p < Decimal::ZERO) {
-        return Err(invalid("avgPrice", "must be ≥ 0"));
+        return Err(invalid("avgPrice", NOT_NEGATIVE));
     }
     let opening_qty = req.quantity.filter(|q| *q > Decimal::ZERO);
     if opening_qty.is_some() && req.avg_price.is_none() {
-        return Err(invalid("avgPrice", "required with a starting quantity"));
+        return Err(invalid("avgPrice", "Indica il prezzo medio della quantità iniziale"));
     }
     if req.manual_value.is_some_and(|v| v < Decimal::ZERO) {
-        return Err(invalid("manualValue", "must be ≥ 0"));
+        return Err(invalid("manualValue", NOT_NEGATIVE));
     }
     let today = Utc::now().date_naive();
     let opened_on = req.opened_on.unwrap_or(today);
     if opened_on > today {
-        return Err(invalid("openedOn", "cannot be in the future"));
+        return Err(invalid("openedOn", NOT_IN_FUTURE));
     }
 
     let category = match req.category_id {
         Some(id) => category_of(db, account_id, id).await?,
         None => match &instrument {
-            Some(i) => default_category(db, account_id, i)
-                .await?
-                .ok_or_else(|| invalid("categoryId", "required: the instrument has no matching default category"))?,
-            None => return Err(invalid("categoryId", "required")),
+            Some(i) => default_category(db, account_id, i).await?.ok_or_else(|| {
+                invalid("categoryId", "Scegli una categoria: lo strumento non ne ha una predefinita in questo conto")
+            })?,
+            None => return Err(invalid("categoryId", REQUIRED)),
         },
     };
     if let Some(p) = req.platform_id {
@@ -423,12 +507,12 @@ async fn create(
             .filter(connections::Column::AccountId.eq(account_id))
             .one(db)
             .await?
-            .ok_or_else(|| invalid("connectionId", "unknown connection"))?;
+            .ok_or_else(|| invalid("connectionId", "Collegamento non trovato"))?;
     }
     let name = match (req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()), &instrument) {
         (Some(n), _) => n.to_owned(),
         (None, Some(i)) => i.name.clone(),
-        (None, None) => return Err(invalid("name", "required")),
+        (None, None) => return Err(invalid("name", REQUIRED)),
     };
 
     let now = Utc::now();
@@ -486,7 +570,28 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn update(
+/// Edit an open holding; a new balance or manual value is recorded as a `value_update`.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/holdings/{id}",
+    operation_id = "updateHolding",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Posizione"),
+    ),
+    request_body = UpdateHolding,
+    responses(
+        (status = 200, description = "Posizione aggiornata", body = HoldingDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o posizione non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "La posizione è chiusa", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Campi non validi o incoerenti con il tipo di posizione", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -496,17 +601,17 @@ async fn update(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let existing = find_holding(&state.db, account_id, id).await?;
     if existing.closed_at.is_some() {
-        return Err(ApiError::Conflict("holding is closed".into()));
+        return Err(ApiError::Conflict(HOLDING_CLOSED.into()));
     }
     let kind = HoldingKind::parse(&existing.kind).ok_or_else(|| anyhow::anyhow!("unknown holding kind"))?;
     if req.manual_value.is_some() && kind != HoldingKind::Manual {
-        return Err(invalid("manualValue", "only manual assets have a manual value; record a transaction instead"));
+        return Err(invalid("manualValue", format!("{ONLY_MANUAL_HAS_VALUE}: registra un movimento")));
     }
     if req.balance.is_some() && !matches!(kind, HoldingKind::Cash | HoldingKind::Deposit) {
-        return Err(invalid("balance", "only cash and deposit accounts have a balance"));
+        return Err(invalid("balance", ONLY_CASH_HAS_BALANCE));
     }
     if req.manual_value.is_some_and(|v| v < Decimal::ZERO) {
-        return Err(invalid("manualValue", "must be ≥ 0"));
+        return Err(invalid("manualValue", NOT_NEGATIVE));
     }
     if let Some(c) = req.category_id {
         category_of(&state.db, account_id, c).await?;
@@ -548,7 +653,26 @@ async fn update(
     Ok(Json(dto))
 }
 
-async fn close(
+/// Close a holding; its history stays for taxes.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/holdings/{id}",
+    operation_id = "closeHolding",
+    tag = "portfolio",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Posizione"),
+    ),
+    responses(
+        (status = 204, description = "Posizione chiusa"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o posizione non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "La posizione è già chiusa", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn close(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -556,7 +680,7 @@ async fn close(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let existing = find_holding(&state.db, account_id, id).await?;
     if existing.closed_at.is_some() {
-        return Err(ApiError::Conflict("holding already closed".into()));
+        return Err(ApiError::Conflict("La posizione è già chiusa".into()));
     }
     let txn = state.db.begin().await?;
     let mut am = existing.into_active_model();
