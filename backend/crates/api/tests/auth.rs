@@ -29,7 +29,7 @@ async fn register_creates_household_and_personal_account() {
 async fn duplicate_email_is_rejected_case_insensitively() {
     let app = common::TestApp::new().await;
     let user = app.register("Anna").await;
-    let (status, _) = app
+    let (status, body) = app
         .send(
             Method::POST,
             "/auth/register",
@@ -40,6 +40,7 @@ async fn duplicate_email_is_rejected_case_insensitively() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["message"], "Questa email è già registrata");
 }
 
 #[tokio::test]
