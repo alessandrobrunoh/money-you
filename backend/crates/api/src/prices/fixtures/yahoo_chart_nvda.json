@@ -1,0 +1,45 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "USD",
+          "symbol": "NVDA",
+          "exchangeName": "NMS",
+          "fullExchangeName": "NasdaqGS",
+          "instrumentType": "EQUITY",
+          "firstTradeDate": 917015400,
+          "regularMarketTime": 1796418000,
+          "hasPrePostMarketData": true,
+          "gmtoffset": -18000,
+          "timezone": "EST",
+          "exchangeTimezoneName": "America/New_York",
+          "regularMarketPrice": 177.55,
+          "regularMarketDayHigh": 178.2,
+          "regularMarketDayLow": 174.9,
+          "regularMarketVolume": 201447812,
+          "longName": "NVIDIA Corporation",
+          "shortName": "NVIDIA Corporation",
+          "chartPreviousClose": 172.1,
+          "priceHint": 2,
+          "dataGranularity": "1d",
+          "range": "5d"
+        },
+        "timestamp": [1796049000, 1796135400, 1796221800, 1796308200, 1796394600],
+        "indicators": {
+          "quote": [
+            {
+              "open": [172.3, 173.9, 174.2, 174.1, 175.6],
+              "close": [173.71, 174.02, 173.5, 175.44, 177.55],
+              "high": [174.2, 174.9, 175.1, 176.0, 178.2],
+              "low": [171.8, 172.9, 172.6, 173.4, 174.9],
+              "volume": [188201334, 176220981, 190112093, 210993001, 201447812]
+            }
+          ],
+          "adjclose": [{ "adjclose": [173.71, 174.02, 173.5, 175.44, 177.55] }]
+        }
+      }
+    ],
+    "error": null
+  }
+}
