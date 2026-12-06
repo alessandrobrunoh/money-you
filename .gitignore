@@ -40,6 +40,11 @@ testem.log
 __screenshots__/
 .playwright-mcp/
 
+# Local and production settings with secrets (the .env.example files are versioned)
+.env
+.env.*
+!.env.example
+
 # System files
 .DS_Store
 Thumbs.db

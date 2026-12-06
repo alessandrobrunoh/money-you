@@ -44,8 +44,9 @@ Da dove arrivano le impostazioni dell'API nello stack:
 3. `docker-compose.yml` imposta sempre i valori che dipendono dalla topologia: `APP_ADDR=0.0.0.0:8080`,
    `DATABASE_URL` (verso il servizio `postgres`) e `PUBLIC_APP_URL` (default `http://localhost:8081`).
 
-Variabili lette da Compose stesso (dalla shell o da un `.env` nella radice): `POSTGRES_USER`, `POSTGRES_PASSWORD`,
-`POSTGRES_DB` (default `money_you`), `PUBLIC_APP_URL`, `WEB_PORT` (default `8081`). Se la password contiene
+Variabili lette da Compose stesso (dalla shell o da un `.env` nella radice, modello in
+[`.env.example`](../.env.example)): `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (default `money_you`),
+`PUBLIC_APP_URL`, `WEB_PORT` (default `8081`). Se la password contiene
 caratteri speciali (`@`, `:`, `/`…) va codificata per l'URL in `DATABASE_URL`.
 
 PostgreSQL e API non sono pubblicati sull'host: `docker compose exec postgres psql -U money_you` per il database,
@@ -57,6 +58,88 @@ Le immagini si costruiscono anche da sole:
 ```sh
 docker build -t money-you-api backend
 docker build -f Dockerfile.web -t money-you-web .
+```
+
+## Produzione: balance.alessandrobrunoh.it
+
+Lo stack di produzione è [`deploy/docker-compose.yml`](../deploy/docker-compose.yml). Usa le immagini pubblicate su
+GHCR dalla CI (sotto) e sta dietro un Traefik già presente sul server, collegato alla rete Docker esterna `proxy`, con
+entrypoint `websecure` e certificate resolver `le`.
+
+```
+Internet ──► Traefik ──Host(balance…) && /api──►  api      ──(rete interna "database")──►  postgres
+                     └─Host(balance…)──────────►  web (nginx, solo file statici)
+```
+
+Traefik manda `/api` direttamente all'API: così l'ultimo `X-Forwarded-For` che l'API riceve è l'indirizzo del
+client aggiunto da Traefik, e il limite sui tentativi di login conta per IP (con nginx in mezzo l'ultimo indirizzo
+sarebbe sempre quello di Traefik).
+
+### Primo avvio
+
+```sh
+docker network create proxy                       # solo se Traefik non l'ha già creata
+cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
+#   POSTGRES_PASSWORD: openssl rand -hex 32  (finisce dentro DATABASE_URL: niente @ : / ?)
+#   JWT_SECRET:        openssl rand -base64 48
+docker compose -f deploy/docker-compose.yml pull
+docker compose -f deploy/docker-compose.yml up -d
+curl https://balance.alessandrobrunoh.it/api/v1/health
+```
+
+Il DNS di `balance.alessandrobrunoh.it` deve puntare al server prima dell'avvio, altrimenti Let's Encrypt non
+rilascia il certificato. Per un altro dominio basta `APP_DOMAIN` in `deploy/.env`: cambia le regole di Traefik,
+`PUBLIC_APP_URL` e `CORS_ORIGINS`.
+
+Le impostazioni arrivano **solo** dalle variabili `${…}` del compose, lette da `deploy/.env`, da `--env-file` o
+dall'ambiente del tool di deploy. Non c'è `env_file`, quindi una variabile in più nella shell non cambia il
+comportamento dell'API. `POSTGRES_PASSWORD` e `JWT_SECRET` sono obbligatorie: se mancano, `docker compose` si ferma
+subito. Modello con tutti i valori: [`deploy/.env.example`](../deploy/.env.example).
+
+### Aggiornamento
+
+```sh
+docker compose -f deploy/docker-compose.yml pull && docker compose -f deploy/docker-compose.yml up -d
+```
+
+`IMAGE_TAG` (default `latest`) blocca una versione: `1.2.3` dopo un tag `v1.2.3`, oppure `sha-<commit>` per una
+build precisa. Per tornare indietro si rimette il tag precedente e si rilancia `up -d`. Attenzione: le migrazioni non si
+annullano da sole, quindi prima di un aggiornamento con migrazioni serve un backup.
+
+### Immagini private su GHCR
+
+Il package GHCR eredita la visibilità del repository: se il repository è privato, il server deve autenticarsi prima
+del `pull`. Serve un token GitHub *classic* con il solo scope `read:packages` (o un fine-grained token con accesso in
+lettura ai package):
+
+```sh
+echo "$GHCR_TOKEN" | docker login ghcr.io -u alessandrobrunoh --password-stdin
+```
+
+Le credenziali restano in `~/.docker/config.json` dell'utente che lancia Compose. In alternativa si rendono pubblici
+i due package (*GitHub → Packages → money-you-api / money-you-web → Package settings → Change visibility*): le
+immagini non contengono segreti.
+
+### Sicurezza dello stack
+
+| Misura | Dove |
+|---|---|
+| Nessuna porta pubblicata: si entra solo da Traefik con HTTPS | tutti i servizi |
+| PostgreSQL su una rete `internal` senza uscita verso Internet, raggiunta solo dall'API | `postgres`, `api` |
+| Filesystem di root in sola lettura, `tmpfs` solo dove serve scrivere | tutti i servizi |
+| Nessuna capability Linux (`cap_drop: ALL`); PostgreSQL ha solo quelle che servono al suo entrypoint | tutti i servizi |
+| `no-new-privileges`, utenti non root (API uid 10001, nginx uid 101, PostgreSQL `postgres`) | tutti i servizi |
+| Limiti di memoria e di processi, log ruotati (`json-file` 10 MB × 5) | tutti i servizi |
+| HSTS sul dominio; `nosniff`, `X-Frame-Options`, `Referrer-Policy` sulle risposte dell'API; CSP e header di sicurezza da nginx | middleware Traefik, nginx |
+| Corpo delle richieste API al massimo di 10 MB; rate limit di 20 richieste/s (burst 100) per IP, oltre al limite dell'API sui login | middleware Traefik |
+| Nomi DNS univoci (`money-you-api`, `money-you-postgres`): sulla rete condivisa `proxy` un nome generico come `api` potrebbe risolversi nel container di un altro stack | reti Compose |
+| `SEED_DEMO=false` per default, segreti solo in `deploy/.env` (non versionato, `chmod 600`) | `.env` |
+
+Il database non è raggiungibile dall'host. Per una shell SQL o un backup:
+
+```sh
+docker compose -f deploy/docker-compose.yml exec postgres psql -U money_you
+docker compose -f deploy/docker-compose.yml exec -T postgres pg_dump -U money_you -Fc money_you > money_you-$(date +%F).dump
 ```
 
 ## Variabili d'ambiente dell'API
@@ -88,7 +171,8 @@ Segreti: `JWT_SECRET` è l'unico obbligatorio. Sono segreti anche `ANTHROPIC_API
 credenziali) e la password dentro `DATABASE_URL`. Opzionali, ma con effetti all'esterno: `PRICE_PROVIDER`,
 `AI_PROVIDER`/`ANTHROPIC_API_KEY`, `SMTP_URL`.
 
-Variabili dell'immagine web: `API_UPSTREAM` (default `http://api:8080`, schema + host + porta senza path) indica
+Variabili dell'immagine web: `API_UPSTREAM` (default `http://api:8080`, schema + host + porta senza path; in produzione
+`http://money-you-api:8080`) indica
 dove nginx trova l'API. Il nome viene risolto a ogni richiesta con i DNS del container, quindi nginx parte anche se
 l'API non è ancora su.
 
