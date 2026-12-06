@@ -641,6 +641,10 @@ impl AgentEngine for AnthropicEngine {
         format!("{} · {}", self.model, self.mode.label())
     }
 
+    fn model_id(&self) -> String {
+        self.model.clone()
+    }
+
     fn estimate_run_cost(&self, req: &RunRequest) -> Decimal {
         let mut mapping = Mapping::new(&req.ctx, self.mode);
         self.estimate(Task::Run, context_json(&req.ctx, &mut mapping).to_string().len() + 1_000)

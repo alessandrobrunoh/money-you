@@ -97,7 +97,8 @@ pub struct RunDetail {
     #[serde(flatten)]
     pub run: RunSummary,
     pub duration_ms: Option<i64>,
-    /// The engine the caller's agent uses now (the schema keeps no per-run model).
+    /// The model that ran it (`mock` or the Claude model id); for runs recorded before the model was stored, the
+    /// engine the caller's agent uses now.
     pub model: String,
     pub steps: Vec<StepDto>,
     pub sources: Vec<SourceDto>,
@@ -148,7 +149,10 @@ async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uu
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("run"))?;
-    let model = shared::engine_for(&state, &scope).await?.model_label();
+    let model = match &run.model {
+        Some(model) => model.clone(),
+        None => shared::engine_for(&state, &scope).await?.model_label(),
+    };
     Ok(Json(load_detail(&state.db, run, model).await?))
 }
 
@@ -213,6 +217,7 @@ pub async fn execute(
     shared::ensure_budget(db, &settings, engine.estimate_run_cost(&request)).await?;
     let started = Utc::now();
     let outcome = engine.run(&request).await;
+    let model = engine.model_id();
     let account_id = spec.account.as_ref().map(|(a, _)| a.id);
     let automation_model = spec.automation.as_ref().map(|(m, _)| *m);
 
@@ -241,13 +246,14 @@ pub async fn execute(
                 scheduled_at: Set(started.into()),
                 status: Set("done".into()),
                 created_at: Set(started.into()),
+                skip_reason: Set(None),
             }
             .insert(&txn)
             .await?
             .id
         }
     };
-    let ids = RunIds { wake_id, account_id, automation: automation_model };
+    let ids = RunIds { wake_id, account_id, automation: automation_model, model: model.clone() };
     let run = match outcome {
         Ok(outcome) => record_outcome(&txn, scope, &spec.trigger_label, ids, started, outcome).await?,
         Err(e) => {
@@ -269,20 +275,22 @@ pub async fn execute(
                 )),
                 account_id: Set(account_id),
                 automation_id: Set(automation_model.map(|a| a.id)),
+                model: Set(Some(model.clone())),
             }
             .insert(&txn)
             .await?
         }
     };
     txn.commit().await?;
-    load_detail(db, run, engine.model_label()).await
+    load_detail(db, run, model).await
 }
 
-/// Where a run belongs.
+/// Where a run belongs, and the model that ran it.
 struct RunIds<'a> {
     wake_id: Uuid,
     account_id: Option<Uuid>,
     automation: Option<&'a automations::Model>,
+    model: String,
 }
 
 async fn watched_quote(db: &DatabaseConnection, trigger: &TriggerSpec) -> ApiResult<Option<WatchedQuote>> {
@@ -309,7 +317,7 @@ async fn record_outcome(
     outcome: RunOutcome,
 ) -> ApiResult<agent_runs::Model> {
     let hid = scope.household_id();
-    let RunIds { wake_id, account_id, automation } = ids;
+    let RunIds { wake_id, account_id, automation, model } = ids;
     let run = agent_runs::ActiveModel {
         id: Set(Uuid::now_v7()),
         household_id: Set(hid),
@@ -323,6 +331,7 @@ async fn record_outcome(
         conclusion: Set(Some(outcome.conclusion.clone())),
         account_id: Set(account_id),
         automation_id: Set(automation.map(|a| a.id)),
+        model: Set(Some(model)),
     }
     .insert(txn)
     .await?;

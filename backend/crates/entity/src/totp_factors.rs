@@ -13,6 +13,7 @@ pub struct Model {
     pub secret: String,
     pub confirmed_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
+    pub last_used_step: Option<i64>,
     #[sea_orm(
         belongs_to,
         from = "user_id",

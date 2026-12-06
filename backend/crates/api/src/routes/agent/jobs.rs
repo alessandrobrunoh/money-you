@@ -6,11 +6,12 @@
 //!   `pending` to `running`, so two workers never run the same wake, and a wake that already ran is never pending;
 //! - the run completes the wake only if it is still `running` (see [`super::runs::execute`]);
 //! - the next wake of a schedule automation is created while holding the automation row lock, and only when
-//!   the automation has no pending wake, so there is never more than one.
+//!   the automation has no pending wake; a unique partial index (one pending wake per automation) backs this up
+//!   and the insert is `ON CONFLICT DO NOTHING`, so there is never more than one.
 //!
-//! A wake that is not run is marked `skipped`; the reason (`paused`, `quiet_hours`, `daily_limit`, `budget`,
-//! `missed`, `automation_disabled`, `invalid_rule`, `no_person`, `no_access`, `stale`, `error`) is recorded in the
-//! audit trail as `agent.wake_skipped`, since the wakes table has no column for it.
+//! A wake that is not run is marked `skipped` with its reason in `wakes.skip_reason` (`paused`, `quiet_hours`,
+//! `daily_limit`, `budget`, `missed`, `automation_disabled`, `invalid_rule`, `no_person`, `no_access`, `stale`,
+//! `error`), also recorded in the audit trail as `agent.wake_skipped`.
 
 use std::collections::HashMap;
 
@@ -18,8 +19,9 @@ use chrono::{DateTime, Datelike, Duration, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use entity::{audit_events, automations, persons, wakes};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set, Statement, TransactionTrait, sea_query::Expr,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, Statement, TransactionTrait,
+    sea_query::{Expr, OnConflict},
 };
 use uuid::Uuid;
 
@@ -105,11 +107,12 @@ async fn recover_stale(db: &DatabaseConnection) -> ApiResult<()> {
     Ok(())
 }
 
-/// `running` → `skipped`, guarded so a wake completed meanwhile is left alone, plus the reason in the audit.
+/// `running` → `skipped` with its reason, guarded so a wake completed meanwhile is left alone, plus an audit event.
 async fn skip(db: &DatabaseConnection, wake: &wakes::Model, reason: &str) -> ApiResult<()> {
     let txn = db.begin().await?;
     let res = wakes::Entity::update_many()
         .col_expr(wakes::Column::Status, Expr::value("skipped"))
+        .col_expr(wakes::Column::SkipReason, Expr::value(reason))
         .filter(wakes::Column::Id.eq(wake.id))
         .filter(wakes::Column::Status.eq("running"))
         .exec(&txn)
@@ -269,8 +272,9 @@ async fn schedule_next(db: &DatabaseConnection, now: DateTime<Utc>) -> ApiResult
         let Some(at) = next_occurrence(now, tz, time, days) else {
             continue;
         };
-        let wake = wakes::ActiveModel {
-            id: Set(Uuid::now_v7()),
+        let wake_id = Uuid::now_v7();
+        let inserted = wakes::Entity::insert(wakes::ActiveModel {
+            id: Set(wake_id),
             household_id: Set(a.household_id),
             automation_id: Set(Some(a.id)),
             kind: Set("scheduled".into()),
@@ -278,9 +282,18 @@ async fn schedule_next(db: &DatabaseConnection, now: DateTime<Utc>) -> ApiResult
             scheduled_at: Set(at.fixed_offset()),
             status: Set("pending".into()),
             created_at: Set(Utc::now().into()),
-        }
-        .insert(&txn)
+            skip_reason: Set(None),
+        })
+        .on_conflict(one_pending_wake_per_automation())
+        .exec_without_returning(&txn)
         .await?;
+        if inserted == 0 {
+            // A pending wake appeared meanwhile (e.g. created through `POST /agent/wakes`): it is the next one.
+            continue;
+        }
+        let Some(wake) = wakes::Entity::find_by_id(wake_id).one(&txn).await? else {
+            continue;
+        };
         audit::Event {
             household_id: a.household_id,
             account_id: a.account_id,
@@ -296,6 +309,15 @@ async fn schedule_next(db: &DatabaseConnection, now: DateTime<Utc>) -> ApiResult
         created += 1;
     }
     Ok(created)
+}
+
+/// `ON CONFLICT (automation_id) WHERE status = 'pending' AND automation_id IS NOT NULL DO NOTHING`: matches the
+/// unique partial index `wakes_one_pending_per_automation_key`.
+pub(super) fn one_pending_wake_per_automation() -> OnConflict {
+    OnConflict::column(wakes::Column::AutomationId)
+        .target_and_where(Expr::cust("status = 'pending' AND automation_id IS NOT NULL"))
+        .do_nothing()
+        .to_owned()
 }
 
 fn weekday(d: chrono::Weekday) -> Weekday {

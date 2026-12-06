@@ -320,7 +320,7 @@ async fn on_device_mode_never_calls_the_model() {
     assert_eq!(ex["reply"]["rich"]["kind"], "impact", "{ex}");
     let (status, run) = mario.post("/agent/runs", json!({})).await;
     assert_eq!(status, StatusCode::CREATED, "{run}");
-    assert_eq!(run["model"], "mock deterministico");
+    assert_eq!(run["model"], "mock", "the run stores the model that ran it");
     assert!(recorded(&k).is_empty());
 }
 
@@ -388,7 +388,7 @@ async fn runs_and_rule_parsing_go_through_the_model() {
     assert_eq!(run["conclusion"], "Conclusione scritta dal modello.");
     assert_eq!(run["costEur"], json!(COST));
     assert_eq!(run["steps"][0]["title"], "Ho letto il portafoglio");
-    assert_eq!(run["model"], "claude-sonnet-5-5 · cloud anonimizzato");
+    assert_eq!(run["model"], "claude-sonnet-5-5", "the run stores the Claude model id");
     // The deterministic numbers stay: the rebalance proposal is still computed on the server.
     assert_eq!(run["suggestionIds"].as_array().unwrap().len(), 1, "{run}");
     let sent = recorded(&k);

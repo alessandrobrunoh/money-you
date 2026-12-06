@@ -3,11 +3,10 @@
 //! The TOTP secret sits in `totp_factors.secret` as base32 plain text for now. The schema documents the column as
 //! encrypted ("cifrato"): before production it must be encrypted at rest with a KMS-held key and decrypted only in
 //! [`load_secret`]. Recovery codes are stored as SHA-256 hashes and shown once.
-
-use std::{
-    collections::HashMap,
-    sync::{LazyLock, Mutex},
-};
+//!
+//! Replay protection is durable: `totp_factors.last_used_step` keeps the last accepted time step and a code is
+//! accepted only for a later one, with a conditional UPDATE, so two instances (or two concurrent requests) can
+//! never both accept the same code.
 
 use axum::{
     Json,
@@ -17,8 +16,8 @@ use axum::{
 use chrono::Utc;
 use entity::{recovery_codes, totp_factors, users};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set,
-    TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
+    QueryFilter, Set, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -88,11 +87,11 @@ pub(super) async fn setup(State(state): State<AppState>, user: AuthUser) -> ApiR
         secret: Set(secret.clone()),
         confirmed_at: Set(None),
         created_at: Set(Utc::now().into()),
+        last_used_step: Set(None),
     }
     .insert(&txn)
     .await?;
     txn.commit().await?;
-    forget_steps(user.user_id);
     Ok(Json(TotpSetupResponse {
         otpauth_uri: totp::otpauth_uri(&secret, &account.email),
         secret,
@@ -117,11 +116,12 @@ pub(super) async fn confirm(
     if factor.confirmed_at.is_some() {
         return Err(ApiError::Conflict("two-step verification is already enabled".into()).into());
     }
-    if !check_code(user.user_id, &factor, &req.code)? {
+    if !check_code(&state.db, user.user_id, &factor, &req.code).await? {
         return Err(ApiError::forbidden("invalid_code").into());
     }
 
     let txn = state.db.begin().await?;
+    // Only `confirmed_at` is written: the step the check just stored stays.
     let mut active = factor.into_active_model();
     active.confirmed_at = Set(Some(Utc::now().into()));
     active.update(&txn).await?;
@@ -164,7 +164,6 @@ pub(super) async fn disable(
     let (subject, body) = mail::templates::totp_disabled(&state.config.public_app_url);
     mail::enqueue(&txn, &account.email, &subject, &body, "totp_disabled").await?;
     txn.commit().await?;
-    forget_steps(user.user_id);
     mail::spawn_delivery(&state);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -190,7 +189,7 @@ pub(super) async fn regenerate_recovery_codes(
 // ---------- checks used by login and strong auth ----------
 
 /// Check a code against the user's confirmed factor. Wrong codes are counted (10 per 5 minutes, then 429) and a
-/// code is accepted at most once (no replay within its validity window).
+/// code is accepted at most once (no replay within its validity window, see [`accept_step`]).
 pub(super) async fn verify_code(db: &impl ConnectionTrait, user_id: Uuid, code: &str) -> AuthResult<bool> {
     throttle::check_code_attempts(user_id)?;
     let factor = totp_factors::Entity::find_by_id(user_id)
@@ -198,7 +197,7 @@ pub(super) async fn verify_code(db: &impl ConnectionTrait, user_id: Uuid, code: 
         .one(db)
         .await?;
     match factor {
-        Some(factor) => check_code(user_id, &factor, code),
+        Some(factor) => check_code(db, user_id, &factor, code).await,
         None => {
             throttle::record_code_failure(user_id);
             Ok(false)
@@ -236,10 +235,18 @@ pub(super) async fn remaining_recovery_codes(db: &impl ConnectionTrait, user_id:
         .await?)
 }
 
-fn check_code(user_id: Uuid, factor: &totp_factors::Model, code: &str) -> AuthResult<bool> {
+async fn check_code(
+    db: &impl ConnectionTrait,
+    user_id: Uuid,
+    factor: &totp_factors::Model,
+    code: &str,
+) -> AuthResult<bool> {
     throttle::check_code_attempts(user_id)?;
     let key = load_secret(factor)?;
-    let ok = totp::verify(&key, code, Utc::now().timestamp()).is_some_and(|step| accept_step(user_id, step));
+    let ok = match totp::verify(&key, code, Utc::now().timestamp()) {
+        Some(step) => accept_step(db, user_id, step).await?,
+        None => false,
+    };
     if !ok {
         throttle::record_code_failure(user_id);
     }
@@ -280,38 +287,19 @@ async fn replace_recovery_codes(db: &impl ConnectionTrait, user_id: Uuid) -> Api
 
 // ---------- replay guard ----------
 
-/// Last accepted time step per user. In memory, so it only guards one process; a `totp_factors.last_used_step`
-/// column would make it durable and shared between instances.
-static LAST_STEP: LazyLock<Mutex<HashMap<Uuid, i64>>> = LazyLock::new(Default::default);
-
-/// Accept `step` only if it is later than the last one this user used.
-fn accept_step(user_id: Uuid, step: i64) -> bool {
-    let mut last = LAST_STEP.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    match last.get(&user_id) {
-        Some(previous) if *previous >= step => false,
-        _ => {
-            last.insert(user_id, step);
-            true
-        }
-    }
-}
-
-fn forget_steps(user_id: Uuid) {
-    LAST_STEP.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&user_id);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_step_is_accepted_once_and_never_an_earlier_one() {
-        let user = Uuid::now_v7();
-        assert!(accept_step(user, 100));
-        assert!(!accept_step(user, 100));
-        assert!(!accept_step(user, 99));
-        assert!(accept_step(user, 101));
-        forget_steps(user);
-        assert!(accept_step(user, 50));
-    }
+/// Accept `step` only if it is later than the last one this user used, recording it in the same statement
+/// (`UPDATE … WHERE last_used_step IS NULL OR last_used_step < step`): of two concurrent checks of one code, on
+/// any instance, exactly one wins. A new secret (setup) starts with no step.
+async fn accept_step(db: &impl ConnectionTrait, user_id: Uuid, step: i64) -> ApiResult<bool> {
+    let result = totp_factors::Entity::update_many()
+        .col_expr(totp_factors::Column::LastUsedStep, Expr::value(step))
+        .filter(totp_factors::Column::UserId.eq(user_id))
+        .filter(
+            Condition::any()
+                .add(totp_factors::Column::LastUsedStep.is_null())
+                .add(totp_factors::Column::LastUsedStep.lt(step)),
+        )
+        .exec(db)
+        .await?;
+    Ok(result.rows_affected == 1)
 }

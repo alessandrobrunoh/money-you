@@ -174,8 +174,8 @@ impl From<goal_contributions::Model> for ContributionDto {
             id: c.id,
             day: c.day,
             amount: c.amount,
-            monthly_run_item_id: c.monthly_run_item_id.or_else(|| credits::tagged_item(c.note.as_deref())),
-            note: credits::visible_note(c.note),
+            monthly_run_item_id: c.monthly_run_item_id,
+            note: c.note,
             created_by: c.created_by,
             created_at: c.created_at,
         }

@@ -50,6 +50,7 @@ sql_migration!(m06_budget, "m20261206_000006_budget", "006_budget");
 sql_migration!(m07_goals, "m20261206_000007_goals", "007_goals");
 sql_migration!(m08_agent, "m20261206_000008_agent", "008_agent");
 sql_migration!(m09_v1_hardening, "m20261206_000009_v1_hardening", "009_v1_hardening");
+sql_migration!(m10_integrity, "m20261206_000010_integrity", "010_integrity");
 
 pub struct Migrator;
 
@@ -66,6 +67,7 @@ impl MigratorTrait for Migrator {
             Box::new(m07_goals::Migration),
             Box::new(m08_agent::Migration),
             Box::new(m09_v1_hardening::Migration),
+            Box::new(m10_integrity::Migration),
         ]
     }
 }

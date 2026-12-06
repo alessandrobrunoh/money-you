@@ -24,6 +24,8 @@ pub struct Model {
     pub conclusion: Option<String>,
     pub account_id: Option<Uuid>,
     pub automation_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub model: Option<String>,
     #[sea_orm(
         belongs_to,
         from = "account_id",
