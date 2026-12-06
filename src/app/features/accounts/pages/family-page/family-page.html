@@ -17,9 +17,9 @@
         <span class="mu-body-s">conti</span>
       </mu-donut-chart>
       <div class="hero-text">
-        <span class="mu-label-m hero-caption">{{ hero.caption }}</span>
+        <span class="mu-label-m hero-caption">{{ caption() }}</span>
         <span class="hero-total">{{ total() }}</span>
-        <mu-badge tone="success" filled [radius]="12">{{ delta() }}</mu-badge>
+        <mu-badge [tone]="deltaTone()" filled [radius]="12">{{ delta() }}</mu-badge>
         <span class="mu-body-s">da inizio anno</span>
       </div>
     </div>
@@ -37,7 +37,7 @@
           [supporting]="row.subtitle"
           [value]="row.amount"
           [valueSub]="row.share"
-          (click)="openRow(row.accountId)"
+          (click)="openRow(row)"
         >
           <mu-avatar leading [initials]="row.initials" [shape]="row.shape" [color]="row.color" contentColor="var(--mu-on-surface)" />
         </a>
@@ -52,32 +52,25 @@
   <mu-card [gap]="12">
     <div class="owners-head">
       <h2 class="mu-title-m">Di chi è</h2>
-      <span class="mu-body-s mu-text-variant">cointestato 50/50</span>
+      <span class="mu-body-s mu-text-variant">{{ ownersNote() }}</span>
     </div>
     <mu-stacked-bar [height]="20" [gap]="4" [segments]="ownerSegments()" ariaLabel="Patrimonio per persona" />
     <mu-legend [items]="ownerLegend()" />
   </mu-card>
 
-  <mu-section-header title="Obiettivi condivisi" />
-  <div class="goals">
-    @for (g of sharedGoals(); track g.name) {
-      @if (g.link) {
+  @if (sharedGoals().length) {
+    <mu-section-header title="Obiettivi condivisi" />
+    <div class="goals">
+      @for (g of sharedGoals(); track g.id) {
         <a mu-card [routerLink]="g.link" [padding]="12" [gap]="8" align="center" class="goal">
           <mu-progress-ring [value]="g.pct" [size]="72" [thickness]="5.76" [color]="g.color" [ariaLabel]="g.name">
             <span class="mu-title-s">{{ g.pct }}%</span>
           </mu-progress-ring>
           <span class="mu-label-m goal-name">{{ g.name }}</span>
         </a>
-      } @else {
-        <mu-card [padding]="12" [gap]="8" align="center" class="goal">
-          <mu-progress-ring [value]="g.pct" [size]="72" [thickness]="5.76" [color]="g.color" [ariaLabel]="g.name">
-            <span class="mu-title-s">{{ g.pct }}%</span>
-          </mu-progress-ring>
-          <span class="mu-label-m goal-name">{{ g.name }}</span>
-        </mu-card>
       }
-    }
-  </div>
+    </div>
+  }
 
   <mu-callout tone="secondary" icon="lock">
     Ognuno vede solo i conti a cui è stato invitato. I conti personali restano privati se non li condividi.

@@ -22,8 +22,8 @@
     type="email"
     autocomplete="email"
     leadingIcon="mail"
-    trailingIcon="contacts"
-    trailingAction
+    [trailingIcon]="canPickContact ? 'contacts' : undefined"
+    [trailingAction]="canPickContact"
     trailingLabel="Scegli dai contatti"
     [error]="emailError()"
     [(value)]="email"
@@ -31,8 +31,8 @@
   />
 
   <mu-section-header title="Ruolo" />
-  <mu-radio-group label="Ruolo" appearance="tiles" [(value)]="role">
-    @for (r of roles; track r.value) {
+  <mu-radio-group label="Ruolo" appearance="tiles" [(value)]="selectedRole">
+    @for (r of roles(); track r.value) {
       <mu-radio-card [option]="r.value" [icon]="r.icon" [headline]="r.headline" [description]="r.description" />
     }
   </mu-radio-group>
@@ -43,8 +43,46 @@
   <mu-callout tone="secondary" icon="verified_user">
     {{ invitee() }} riceverà un'email e dovrà confermare la sua identità prima di accedere.
   </mu-callout>
+
+  @if (error(); as e) {
+    <p class="mu-body-s mu-text-error error" role="alert">{{ e }}</p>
+  }
+
+  @if (pending().length) {
+    <mu-section-header title="Inviti in attesa" />
+    @for (inv of pending(); track inv.id) {
+      <div class="invite" role="status">
+        <mu-icon name="schedule_send" class="invite-icon" />
+        <div class="invite-text">
+          <span class="mu-title-s">{{ inv.email }}</span>
+          <span class="mu-body-s">{{ inv.roleLabel }} · {{ inv.expires }}</span>
+        </div>
+        @if (canManage()) {
+          <button mu-button="tonal" [disabled]="revoking() === inv.id" (click)="revoke(inv)">Annulla</button>
+        }
+      </div>
+    }
+  }
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full icon="send" [disabled]="!valid()" (click)="send()">Invia invito</button>
+  <button mu-button size="l" full icon="send" [disabled]="!valid() || busy() || !canManage()" (click)="send()">Invia invito</button>
 </mu-bottom-actions>
+
+<mu-bottom-sheet [open]="createdOpen()" (openChange)="!$event && done()" title="Invito creato">
+  <p class="mu-body-m mu-text-variant sheet-text">
+    L'invito per {{ created()?.email }} è pronto. Condividi questo link: vale una sola volta e {{ createdExpires() }}.
+  </p>
+  <div class="link" aria-label="Link dell'invito">
+    <mu-icon name="link" class="link-icon" />
+    <span class="mu-body-s link-text">{{ createdLink() }}</span>
+  </div>
+  <ng-container actions>
+    <button mu-button="outlined" size="m" [icon]="copied() ? 'check' : 'content_copy'" (click)="copyLink()">
+      {{ copied() ? 'Copiato' : 'Copia link' }}
+    </button>
+    <button mu-button size="m" (click)="done()">Fatto</button>
+  </ng-container>
+</mu-bottom-sheet>
+
+<mu-strong-auth-sheet />

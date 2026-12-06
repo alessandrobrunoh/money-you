@@ -1,9 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal, viewChild } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { Permission, ROLE_LABEL, Role } from '../../../../core/api/models';
+import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
 import { ChartSegment, StackedBar } from '../../../../shared/charts';
+import { formatEuro } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { Badge } from '../../../../shared/ui/badge/badge';
+import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Card } from '../../../../shared/ui/card/card';
 import { Icon } from '../../../../shared/ui/icon/icon';
@@ -12,18 +16,71 @@ import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
+import { RadioCard } from '../../../../shared/ui/radio/radio-card';
+import { RadioGroup } from '../../../../shared/ui/radio/radio-group';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
 import { Slider } from '../../../../shared/ui/slider/slider';
 import { Switch } from '../../../../shared/ui/switch/switch';
+import { MuTone } from '../../../../shared/ui/tone/tone';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { ACCOUNT_MEMBERS } from '../../data/accounts.mock';
+import { AccountsApi, Outcome } from '../../data/accounts-api';
+import { ApprovalDto, InvitationDto, MemberDto } from '../../data/accounts.dto';
+import {
+  PERMISSION_ROWS,
+  PERSON_SHAPES,
+  ROLE_DESCRIPTION,
+  accountErrorMessage,
+  approvalTitle,
+  assignableRoles,
+  expiresIn,
+  formatDayMonth,
+  invitationRoleLabel,
+  strongColor,
+  toneOf,
+} from '../../data/accounts.config';
+import { StrongAuthSheet } from '../../ui/strong-auth-sheet/strong-auth-sheet';
 
-/** 8.4 Membri e permessi — members, pending invite, permission switches and editable shares. */
+interface MemberView {
+  dto: MemberDto;
+  name: string;
+  initials: string;
+  shape: ShapeName;
+  tone: MuTone;
+  filled: boolean;
+  role: string;
+  /** Share or access note under the role ("50%", "fino al 30 giu"). */
+  note: string;
+  /** The caller may change this member's role and permissions or remove them. */
+  manageable: boolean;
+}
+
+interface PermissionView {
+  id: Permission | 'personal';
+  icon: string;
+  headline: string;
+  supporting?: string;
+  enabled: boolean;
+}
+
+/** A change sent from this screen that now waits for the other holders (202). */
+interface PendingNotice {
+  id: string;
+  title: string;
+  detail: string;
+}
+
+/**
+ * 8.4 Membri e permessi — members (`/members`), pending invitations (revocable), the permission switches of one
+ * member (grant overrides), ownership shares (`/shares`) and closing the account. Tapping a member opens a sheet to
+ * change their role or remove them. Writes that restrict another holder, change shares or close a shared account
+ * need strong auth and may come back as an approval request (202): the screen then shows it as waiting.
+ */
 @Component({
   selector: 'mu-members-page',
   imports: [
     RouterLink, TopAppBar, Page, Card, Avatar, Badge, Icon, Button, IconButton, SectionHeader, List, ListItem, ListIcon,
-    Switch, StackedBar, Slider,
+    Switch, StackedBar, Slider, BottomSheet, RadioGroup, RadioCard, StrongAuthSheet,
   ],
   templateUrl: './members-page.html',
   styleUrl: './members-page.scss',
@@ -31,27 +88,150 @@ import { ACCOUNT_MEMBERS } from '../../data/accounts.mock';
 })
 export class MembersPage {
   private readonly household = inject(HouseholdStore);
+  private readonly session = inject(SessionService);
+  private readonly api = inject(AccountsApi);
+  private readonly router = inject(Router);
+  private readonly auth = viewChild.required(StrongAuthSheet);
 
-  /** Route param `:id`. */
-  readonly id = input<string>('cointestato');
+  /** Route param `:id` (account UUID). */
+  readonly id = input<string>();
 
-  protected readonly data = computed(() => ACCOUNT_MEMBERS[this.id() ?? ''] ?? ACCOUNT_MEMBERS['cointestato']!);
-  protected readonly title = computed(
-    () => this.household.accounts().find((a) => a.id === this.id())?.name ?? this.data().title,
+  private readonly account = computed(() => this.household.accountRows().find((a) => a.id === this.id()));
+  protected readonly title = computed(() => this.account()?.name ?? '');
+  private readonly myRole = computed<Role | undefined>(() => this.account()?.role);
+  private readonly isHolder = computed(() => this.myRole() === 'owner' || this.myRole() === 'co_owner');
+  protected readonly canManage = computed(() => !!this.id() && this.session.can('members.manage', this.id()));
+  protected readonly canClose = computed(
+    () => !!this.id() && this.session.can('account.manage', this.id()) && this.account()?.status === 'active',
   );
 
-  protected readonly invite = linkedSignal(() => this.data().invite ?? null);
-  protected readonly permissions = linkedSignal(() => this.data().permissions.map((p) => ({ ...p })));
+  private readonly membersRes = this.api.membersResource(() => this.id());
+  private readonly sharesRes = this.api.sharesResource(() => this.id());
+  private readonly invitationsRes = this.api.invitationsResource(() => this.id());
+  private readonly approvalsRes = this.api.approvalsResource(() => !!this.id());
 
+  protected readonly members = computed<MemberView[]>(() =>
+    (this.membersRes.hasValue() ? this.membersRes.value() : []).map((m, i) => ({
+      dto: m,
+      name: m.isMe ? `${m.displayName} (tu)` : m.displayName,
+      initials: m.initials,
+      shape: PERSON_SHAPES[i % PERSON_SHAPES.length]!,
+      tone: toneOf(m.color),
+      filled: m.role !== 'viewer' && m.role !== 'beneficiary',
+      role: ROLE_LABEL[m.role],
+      note:
+        m.shareBp !== null
+          ? `${Math.round(m.shareBp / 100)}%`
+          : m.expiresAt
+            ? `fino al ${formatDayMonth(new Date(m.expiresAt))}`
+            : '',
+      // Owners and co-owners manage everyone; other managers (guardians) only viewers.
+      manageable: this.canManage() && !m.isMe && (this.isHolder() || m.role === 'viewer'),
+    })),
+  );
+
+  // ---------- invitations & approvals ----------
+
+  protected readonly invitations = computed(() =>
+    (this.invitationsRes.hasValue() ? this.invitationsRes.value() : []).map((i) => ({
+      ...i,
+      roleLabel: invitationRoleLabel(i.role, i.permissionOverrides),
+      expires: expiresIn(i.inviteExpiresAt),
+    })),
+  );
+  protected readonly revoking = signal<string | null>(null);
+
+  /** Requests on this account waiting for the caller's signature. */
+  protected readonly toDecide = computed(() =>
+    (this.approvalsRes.hasValue() ? this.approvalsRes.value() : [])
+      .filter((a) => a.accountId === this.id() && a.myDecision === 'pending')
+      .map((a) => ({
+        ...a,
+        title: approvalTitle(a.action),
+        detail: `${a.requestedBy?.displayName ?? 'Un titolare'} chiede la tua firma · ${a.approvals}/${a.minApprovals}`,
+      })),
+  );
+  protected readonly deciding = signal<string | null>(null);
+  protected readonly notices = signal<PendingNotice[]>([]);
+
+  // ---------- permissions ----------
+
+  /** Whose permissions are listed: picked by tapping a member; by default the first other holder. */
+  protected readonly subjectId = linkedSignal<string | null>(() => {
+    const others = this.members().filter((m) => !m.dto.isMe);
+    return (others.find((m) => m.dto.isHolder) ?? others[0])?.dto.grantId ?? null;
+  });
+  protected readonly subject = computed(() => this.members().find((m) => m.dto.grantId === this.subjectId()));
+
+  /** The caller's own personal account in this household, for "Vedere i tuoi conti personali". */
+  private readonly myPersonal = computed(() => {
+    const account = this.account();
+    return this.household
+      .accountRows()
+      .find(
+        (a) =>
+          a.kind === 'personal' &&
+          a.role === 'owner' &&
+          a.householdId === account?.householdId &&
+          a.id !== account?.id &&
+          a.status === 'active',
+      );
+  });
+  private readonly personalMembersRes = this.api.membersResource(() => {
+    const s = this.subject();
+    return s && s.dto.personKind === 'adult' ? this.myPersonal()?.id : undefined;
+  });
+  private readonly personalGrant = computed(() => {
+    const s = this.subject();
+    const members = this.personalMembersRes.hasValue() ? this.personalMembersRes.value() : [];
+    return s ? members.find((m) => m.personId === s.dto.personId) : undefined;
+  });
+
+  /** Local copy of the switches, so a refused or pending change can be put back. */
+  protected readonly permissions = linkedSignal<PermissionView[]>(() => {
+    const s = this.subject()?.dto;
+    if (!s) return [];
+    const rows: PermissionView[] = PERMISSION_ROWS.map((r) => ({
+      ...r,
+      supporting:
+        r.id === 'portfolio.write' && s.approvalThreshold !== null
+          ? `Oltre ${formatEuro(s.approvalThreshold)} serve la tua conferma`
+          : r.supporting,
+      enabled: s.permissions.includes(r.id),
+    }));
+    if (this.myPersonal() && s.personKind === 'adult') {
+      rows.push({ id: 'personal', icon: 'lock', headline: 'Vedere i tuoi conti personali', enabled: !!this.personalGrant() });
+    }
+    return rows;
+  });
+  protected readonly savingPermission = signal(false);
+
+  // ---------- shares ----------
+
+  protected readonly shareRows = computed(() =>
+    (this.sharesRes.hasValue() ? this.sharesRes.value().shares : []).map((s) => ({
+      ...s,
+      name: s.displayName,
+      pct: Math.round(s.shareBp / 100),
+      color: strongColor(s.color),
+    })),
+  );
+  protected readonly sharesPending = computed(() => (this.sharesRes.hasValue() ? this.sharesRes.value().pending : null));
+  /** The slider edits a two-way split; ownership is decided by owners and co-owners. */
+  protected readonly canEditShares = computed(
+    () => this.isHolder() && this.shareRows().length === 2 && !this.sharesPending(),
+  );
   /** First owner's share in %, the second gets the rest. */
-  protected readonly firstShare = linkedSignal(() => this.data().shares[0]?.pct ?? 50);
+  protected readonly firstShare = linkedSignal(() => this.shareRows()[0]?.pct ?? 50);
   protected readonly editingShares = signal(false);
+  protected readonly savingShares = signal(false);
   protected readonly shares = computed(() => {
-    const [a, b] = this.data().shares;
+    const rows = this.shareRows();
+    if (rows.length !== 2) return rows;
     const first = this.firstShare();
     return [
-      { ...a!, pct: first },
-      { ...b!, pct: 100 - first },
+      { ...rows[0]!, pct: first },
+      { ...rows[1]!, pct: 100 - first },
     ];
   });
   protected readonly shareSegments = computed<ChartSegment[]>(() =>
@@ -59,7 +239,235 @@ export class MembersPage {
   );
   protected readonly pct = (v: number) => `${v}%`;
 
-  protected setPermission(id: string, enabled: boolean): void {
-    this.permissions.update((list) => list.map((p) => (p.id === id ? { ...p, enabled } : p)));
+  // ---------- member sheet ----------
+
+  protected readonly sheetMember = signal<MemberView | null>(null);
+  protected readonly sheetOpen = computed(() => this.sheetMember() !== null);
+  protected readonly roleDraft = linkedSignal<Role | null>(() => this.sheetMember()?.dto.role ?? null);
+  protected readonly roleOptions = computed(() => {
+    const member = this.sheetMember();
+    const kind = this.account()?.kind ?? 'personal';
+    const roles = assignableRoles(kind).filter((r) => this.isHolder() || r === 'viewer');
+    if (member && !roles.includes(member.dto.role)) roles.unshift(member.dto.role);
+    return roles.map((r) => ({ value: r, headline: ROLE_LABEL[r], description: ROLE_DESCRIPTION[r] }));
+  });
+  protected readonly savingMember = signal(false);
+
+  // ---------- close ----------
+
+  protected readonly closeOpen = signal(false);
+  protected readonly closing = signal(false);
+
+  protected readonly error = signal<string | null>(null);
+
+  // ---------- actions ----------
+
+  protected openMember(m: MemberView): void {
+    this.subjectId.set(m.dto.grantId);
+    if (m.manageable) this.sheetMember.set(m);
+  }
+
+  protected async setPermission(row: PermissionView, enabled: boolean): Promise<void> {
+    const subject = this.subject()?.dto;
+    const id = this.id();
+    if (!subject || !id || this.savingPermission()) return;
+    if (row.id === 'personal') {
+      await this.setPersonalAccess(enabled);
+      return;
+    }
+    const restore = this.permissions();
+    this.permissions.update((list) => list.map((p) => (p.id === row.id ? { ...p, enabled } : p)));
+    this.savingPermission.set(true);
+    this.error.set(null);
+    try {
+      const overrides = { ...subject.permissionOverrides, [row.id]: enabled };
+      const result = await this.auth().run(() => this.api.updateGrant(id, subject.grantId, { permissionOverrides: overrides }));
+      if (!this.settle(result, restore, `${subject.displayName} deve confermare`)) return;
+      this.membersRes.reload();
+    } catch (err) {
+      this.permissions.set(restore);
+      this.error.set(accountErrorMessage(err));
+    } finally {
+      this.savingPermission.set(false);
+    }
+  }
+
+  /** Read access to the caller's personal account: on = invite as viewer, off = revoke that grant. */
+  private async setPersonalAccess(enabled: boolean): Promise<void> {
+    const personal = this.myPersonal();
+    if (!personal) return;
+    if (enabled) {
+      // A grant comes only from an accepted invitation: open 8.5 on the personal account, read-only preselected.
+      void this.router.navigate(['/accounts', personal.id, 'invite'], { queryParams: { role: 'readonly' } });
+      return;
+    }
+    const grant = this.personalGrant();
+    if (!grant) return;
+    const restore = this.permissions();
+    this.permissions.update((list) => list.map((p) => (p.id === 'personal' ? { ...p, enabled: false } : p)));
+    this.savingPermission.set(true);
+    this.error.set(null);
+    try {
+      const done = await this.auth().run(() => this.api.revokeGrant(personal.id, grant.grantId).then(() => true));
+      if (!done) this.permissions.set(restore);
+      else this.personalMembersRes.reload();
+    } catch (err) {
+      this.permissions.set(restore);
+      this.error.set(accountErrorMessage(err));
+    } finally {
+      this.savingPermission.set(false);
+    }
+  }
+
+  protected async saveMember(): Promise<void> {
+    const member = this.sheetMember()?.dto;
+    const role = this.roleDraft();
+    const id = this.id();
+    if (!member || !role || !id || this.savingMember()) return;
+    if (role === member.role) {
+      this.sheetMember.set(null);
+      return;
+    }
+    this.savingMember.set(true);
+    this.error.set(null);
+    try {
+      const result = await this.auth().run(() => this.api.updateGrant(id, member.grantId, { role }));
+      if (result === undefined) return;
+      this.sheetMember.set(null);
+      if (!result.applied) this.addNotice(result.approval, `${member.displayName} deve confermare`);
+      this.membersRes.reload();
+    } catch (err) {
+      this.error.set(accountErrorMessage(err));
+      this.sheetMember.set(null);
+    } finally {
+      this.savingMember.set(false);
+    }
+  }
+
+  protected async removeMember(): Promise<void> {
+    const member = this.sheetMember()?.dto;
+    const id = this.id();
+    if (!member || !id || this.savingMember()) return;
+    this.savingMember.set(true);
+    this.error.set(null);
+    try {
+      const done = await this.auth().run(() => this.api.revokeGrant(id, member.grantId).then(() => true));
+      if (!done) return;
+      this.sheetMember.set(null);
+      this.membersRes.reload();
+      this.sharesRes.reload();
+    } catch (err) {
+      this.error.set(accountErrorMessage(err));
+      this.sheetMember.set(null);
+    } finally {
+      this.savingMember.set(false);
+    }
+  }
+
+  protected async revokeInvitation(invitation: InvitationDto): Promise<void> {
+    const id = this.id();
+    if (!id || this.revoking()) return;
+    this.revoking.set(invitation.id);
+    this.error.set(null);
+    try {
+      await this.api.revokeInvitation(id, invitation.id);
+      this.invitationsRes.reload();
+    } catch (err) {
+      this.error.set(accountErrorMessage(err));
+    } finally {
+      this.revoking.set(null);
+    }
+  }
+
+  protected async decide(approval: ApprovalDto, decision: 'approved' | 'rejected'): Promise<void> {
+    if (this.deciding()) return;
+    this.deciding.set(approval.id);
+    this.error.set(null);
+    try {
+      const result = await this.auth().run(() => this.api.decide(approval.id, decision));
+      if (!result) return;
+      this.approvalsRes.reload();
+      this.membersRes.reload();
+      this.sharesRes.reload();
+      if (result.status === 'approved' && approval.action === 'account.close') {
+        this.household.reload();
+        void this.router.navigateByUrl('/family');
+      }
+    } catch (err) {
+      this.error.set(accountErrorMessage(err));
+    } finally {
+      this.deciding.set(null);
+    }
+  }
+
+  /** "Modifica" opens the slider; "Fatto" saves the new split when it changed. */
+  protected async toggleShares(): Promise<void> {
+    if (!this.editingShares()) {
+      this.editingShares.set(true);
+      return;
+    }
+    const rows = this.shareRows();
+    const id = this.id();
+    const first = this.firstShare();
+    if (!id || rows.length !== 2 || first === rows[0]!.pct) {
+      this.editingShares.set(false);
+      return;
+    }
+    this.savingShares.set(true);
+    this.error.set(null);
+    try {
+      const result = await this.auth().run(() =>
+        this.api.putShares(id, [
+          { personId: rows[0]!.personId, shareBp: first * 100 },
+          { personId: rows[1]!.personId, shareBp: (100 - first) * 100 },
+        ]),
+      );
+      if (result === undefined) return;
+      this.editingShares.set(false);
+      this.sharesRes.reload();
+      this.membersRes.reload();
+    } catch (err) {
+      this.error.set(accountErrorMessage(err));
+    } finally {
+      this.savingShares.set(false);
+    }
+  }
+
+  protected async closeAccount(): Promise<void> {
+    const id = this.id();
+    if (!id || this.closing()) return;
+    this.closing.set(true);
+    this.error.set(null);
+    try {
+      const result = await this.auth().run(() => this.api.closeAccount(id));
+      if (result === undefined) return;
+      this.closeOpen.set(false);
+      if (result.applied) {
+        this.household.reload();
+        void this.router.navigateByUrl('/family');
+      } else {
+        this.addNotice(result.approval, 'Gli altri titolari devono confermare');
+      }
+    } catch (err) {
+      this.closeOpen.set(false);
+      this.error.set(accountErrorMessage(err));
+    } finally {
+      this.closing.set(false);
+    }
+  }
+
+  /** Applied → true. Pending or cancelled → restore the switches (and note the pending request), false. */
+  private settle<T>(result: Outcome<T> | undefined, restore: PermissionView[], who: string): boolean {
+    if (result?.applied) return true;
+    this.permissions.set(restore);
+    if (result) this.addNotice(result.approval, who);
+    return false;
+  }
+
+  private addNotice(approval: ApprovalDto, who: string): void {
+    this.notices.update((list) => [
+      ...list.filter((n) => n.id !== approval.id),
+      { id: approval.id, title: `${approvalTitle(approval.action)} in attesa di approvazione`, detail: who },
+    ]);
   }
 }
