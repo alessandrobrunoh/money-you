@@ -5,6 +5,7 @@ import { SessionService } from '../../../core/auth/session';
 import {
   ApplySuggestionDto,
   ArticleDto,
+  AutomationDraftDto,
   AutomationDto,
   CreateAutomationDto,
   CreateMemoryDto,
@@ -20,11 +21,12 @@ import {
   RunSummaryDto,
   SettingsDto,
   SuggestionDto,
+  SuggestionSnooze,
   ThreadDto,
   UpdateSettingsDto,
   WakeDto,
 } from './agent.dto';
-import { isoWithOffset, tzOffsetMinutes } from './agent-time';
+import { isoWithOffset } from './agent-time';
 
 /** The resource's value, or `fallback` while loading / on error (`value()` throws in the error state). */
 export function valueOr<T, F>(res: HttpResourceRef<T | undefined>, fallback: F): T | F {
@@ -52,7 +54,7 @@ export class AgentApi {
   // ---------- reads (call from an injection context) ----------
 
   hub(): HttpResourceRef<HubDto | undefined> {
-    return httpResource<HubDto>(this.when(() => api(`/agent/hub?tzOffsetMinutes=${tzOffsetMinutes()}`)));
+    return httpResource<HubDto>(this.when(() => api('/agent/hub')));
   }
 
   settings(): HttpResourceRef<SettingsDto | undefined> {
@@ -61,6 +63,16 @@ export class AgentApi {
 
   automations(): HttpResourceRef<AutomationDto[] | undefined> {
     return httpResource<AutomationDto[]>(this.when(() => api('/agent/automations')));
+  }
+
+  /** One automation (7.11 in edit mode); idle while `id()` is undefined. */
+  automation(id: Signal<string | undefined>): HttpResourceRef<AutomationDto | undefined> {
+    return httpResource<AutomationDto>(
+      this.when(() => {
+        const automationId = id();
+        return automationId ? api(`/agent/automations/${encodeURIComponent(automationId)}`) : undefined;
+      }),
+    );
   }
 
   /** Wakes in `[from, to)` (max 92 days). */
@@ -142,6 +154,11 @@ export class AgentApi {
     return this.client.patch<AutomationDto>(`/agent/automations/${id}`, body);
   }
 
+  /** Owner or household admin only. Past runs stay (they lose the link to the automation). */
+  deleteAutomation(id: string): Promise<void> {
+    return this.client.delete(`/agent/automations/${id}`);
+  }
+
   runAutomation(id: string): Promise<RunDetailDto> {
     return this.client.post<RunDetailDto>(`/agent/automations/${id}/run`);
   }
@@ -158,8 +175,9 @@ export class AgentApi {
     return this.client.post<ApplySuggestionDto>(`/agent/suggestions/${id}/apply`);
   }
 
-  ignoreSuggestion(id: string): Promise<SuggestionDto> {
-    return this.client.post<SuggestionDto>(`/agent/suggestions/${id}/ignore`);
+  /** "Ignora"; with `snooze` the agent also stops proposing this kind on the account for a month or for good. */
+  ignoreSuggestion(id: string, snooze?: SuggestionSnooze): Promise<SuggestionDto> {
+    return this.client.post<SuggestionDto>(`/agent/suggestions/${id}/ignore`, snooze ? { snooze } : {});
   }
 
   threads(): Promise<ThreadDto[]> {
@@ -195,11 +213,19 @@ export class AgentApi {
   }
 
   /**
-   * `POST /agent/automations/parse` (natural language → QUANDO / FA / AVVISA). It may not be deployed yet: callers
-   * fall back to the local parser when this throws.
+   * Natural language → a validated QUANDO / FA / AVVISA draft (nothing is saved). Throws a 422 on `text` when the
+   * sentence is not a rule the agent can follow; see `parseProblem`.
    */
-  parseAutomation(text: string): Promise<unknown> {
-    return this.client.post<unknown>('/agent/automations/parse', { text });
+  parseAutomation(text: string, accountId?: string | null): Promise<AutomationDraftDto> {
+    return this.client.post<AutomationDraftDto>('/agent/automations/parse', {
+      text,
+      accountId: accountId ?? undefined,
+    });
+  }
+
+  /** Catalog entry (name for the QUANDO block of price and news rules). */
+  instrument(id: string): Promise<InstrumentHitDto> {
+    return this.client.get<InstrumentHitDto>(`/instruments/${encodeURIComponent(id)}`);
   }
 
   /** The active account when the person may use the agent on it, else `null` (the server picks a default). */

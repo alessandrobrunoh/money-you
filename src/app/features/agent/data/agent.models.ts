@@ -38,7 +38,7 @@ export interface AgentAutomation {
   readonly icon: string;
   readonly shape: ShapeName;
   readonly enabled: boolean;
-  /** Owner or household admin: may switch it on/off. */
+  /** Owner or household admin: may switch it on/off, edit or delete it. */
   readonly canManage: boolean;
 }
 

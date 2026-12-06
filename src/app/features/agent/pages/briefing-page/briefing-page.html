@@ -43,17 +43,4 @@
   }
 </mu-page>
 
-<mu-bottom-sheet [(open)]="authOpen" title="Conferma la tua identità" (closed)="onAuthClosed()">
-  <mu-text-field
-    label="Password"
-    type="password"
-    autocomplete="current-password"
-    [error]="authError()"
-    [(value)]="password"
-    (enter)="confirmIdentity()"
-  />
-  <ng-container actions>
-    <button mu-button="text" (click)="authOpen.set(false)">Annulla</button>
-    <button mu-button [disabled]="!password() || busy() !== null" (click)="confirmIdentity()">Conferma</button>
-  </ng-container>
-</mu-bottom-sheet>
+<mu-strong-auth-sheet message="Per approvare una proposta dell'agente inserisci la password." />

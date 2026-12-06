@@ -52,7 +52,7 @@ export function dayOffset(d: Date, from: Date = new Date()): number {
   return Math.round((startOfDay(d).getTime() - startOfDay(from).getTime()) / DAY_MS);
 }
 
-/** The client's UTC offset in minutes (60 for CET), as `/agent/hub?tzOffsetMinutes=` wants it. */
+/** The client's UTC offset in minutes (60 for CET). */
 export function tzOffsetMinutes(d: Date = new Date()): number {
   return -d.getTimezoneOffset();
 }

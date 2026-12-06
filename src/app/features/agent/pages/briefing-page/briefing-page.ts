@@ -1,15 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal, viewChild } from '@angular/core';
 import { ApiError, errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
-import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
-import { Button } from '../../../../shared/ui/button/button';
 import { Card } from '../../../../shared/ui/card/card';
 import { Feedback, FeedbackValue } from '../../../../shared/ui/feedback/feedback';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
-import { TextField } from '../../../../shared/ui/text-field/text-field';
+import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { ActionResolution, AgentBActionCard } from '../../components/agent-b-action-card/agent-b-action-card';
 import { AgentReportsApi } from '../../data/agent-reports-api';
@@ -25,11 +23,12 @@ const STATUS_STATE: Record<SuggestionDto['status'], ActionResolution> = {
 
 /**
  * 7.8 Briefing AI: "In 30 secondi" summary and actionable suggestion cards. Shows the latest briefing, or the one
- * in `?id=`. Cards tied to an agent suggestion are applied/ignored on the server; `info` cards stay local.
+ * in `?id=`. Cards tied to an agent suggestion are applied/ignored on the server ("Ignora" snoozes the kind until
+ * next month, as the card says); `info` cards stay local.
  */
 @Component({
   selector: 'mu-briefing-page',
-  imports: [TopAppBar, IconButton, Menu, Page, Card, ListIcon, AgentBActionCard, Feedback, BottomSheet, TextField, Button],
+  imports: [TopAppBar, IconButton, Menu, Page, Card, ListIcon, AgentBActionCard, Feedback, StrongAuthSheet],
   templateUrl: './briefing-page.html',
   styleUrl: './briefing-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -83,11 +82,8 @@ export class BriefingPage {
     { value: 'share', label: 'Condividi', icon: 'share' },
   ];
 
-  /** Strong authentication sheet, opened when "Applica" needs a recent password confirmation. */
-  protected readonly authOpen = signal(false);
-  protected readonly password = signal('');
-  protected readonly authError = signal<string | null>(null);
-  private pendingApply: { action: BriefingAction; suggestion: SuggestionDto } | null = null;
+  /** Asks for the password (or authenticator code) when "Applica" needs a recent strong authentication. */
+  private readonly auth = viewChild.required(StrongAuthSheet);
 
   /** The suggestion a card applies: same kind, preferring the briefing's run, then open ones, then the newest. */
   private suggestionFor(a: BriefingAction, all: readonly SuggestionDto[], runId: string | null): SuggestionDto | null {
@@ -110,7 +106,7 @@ export class BriefingPage {
     }
     this.busy.set(action.id);
     try {
-      await this.api.ignoreSuggestion(suggestion.id);
+      await this.api.ignoreSuggestion(suggestion.id, 'month');
       this.setLocal(action.id, 'ignored');
       this.suggestionsRes.reload();
     } catch (err) {
@@ -123,42 +119,15 @@ export class BriefingPage {
   private async apply(action: BriefingAction, suggestion: SuggestionDto): Promise<void> {
     this.busy.set(action.id);
     try {
-      await this.api.applySuggestion(suggestion.id);
+      const res = await this.auth().run(() => this.api.applySuggestion(suggestion.id));
+      if (res === undefined) return; // identity check cancelled
       this.setLocal(action.id, 'applied');
       this.suggestionsRes.reload();
     } catch (err) {
-      if (err instanceof ApiError && err.needsStrongAuth) {
-        this.pendingApply = { action, suggestion };
-        this.password.set('');
-        this.authError.set(null);
-        this.authOpen.set(true);
-      } else {
-        this.fail(action.id, err);
-      }
+      this.fail(action.id, err);
     } finally {
       this.busy.set(null);
     }
-  }
-
-  protected async confirmIdentity(): Promise<void> {
-    const pending = this.pendingApply;
-    if (!pending || !this.password()) return;
-    this.busy.set(pending.action.id);
-    try {
-      await this.session.strongAuth({ password: this.password() });
-    } catch (err) {
-      this.authError.set(errorMessage(err));
-      this.busy.set(null);
-      return;
-    }
-    this.authOpen.set(false);
-    this.pendingApply = null;
-    await this.apply(pending.action, pending.suggestion);
-  }
-
-  protected onAuthClosed(): void {
-    this.password.set('');
-    this.pendingApply = null;
   }
 
   private fail(actionId: string, err: unknown): void {

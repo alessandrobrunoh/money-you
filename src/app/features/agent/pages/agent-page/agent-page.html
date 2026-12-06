@@ -71,6 +71,18 @@
     @for (a of automations(); track a.id) {
       <mu-list-item [headline]="a.title" [supporting]="a.detail">
         <mu-list-icon leading [icon]="a.icon" [shape]="a.shape" />
+        @if (a.canManage) {
+          <a
+            trailing
+            mu-icon-button
+            icon="edit"
+            [size]="40"
+            [iconSize]="20"
+            [label]="'Modifica ' + a.title"
+            routerLink="/agent/automations/new"
+            [queryParams]="{ id: a.id }"
+          ></a>
+        }
         <mu-switch
           trailing
           [checked]="enabled(a)"
