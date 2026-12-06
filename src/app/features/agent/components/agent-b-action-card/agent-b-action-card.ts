@@ -1,11 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, input, model } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { ProgressBar, StackedBar } from '../../../../shared/charts';
 import { Button } from '../../../../shared/ui/button/button';
 import { Card } from '../../../../shared/ui/card/card';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { Shape } from '../../../../shared/ui/shape/shape';
 import { MU_TONES } from '../../../../shared/ui/tone/tone';
-import { BriefingAction } from '../../data/agent-b-briefing.mock';
+import { BriefingAction } from '../../data/agent-reports.models';
 
 /** Local resolution of a briefing card. */
 export type ActionResolution = 'open' | 'ignored' | 'applied';
@@ -49,15 +49,22 @@ export type ActionResolution = 'open' | 'ignored' | 'applied';
           }
         }
         <div class="actions">
-          <button mu-button="tonal" (click)="state.set('ignored')">Ignora</button>
-          <button [mu-button]="action().ctaVariant" (click)="state.set('applied')">{{ action().cta }}</button>
+          <button mu-button="tonal" [disabled]="busy()" (click)="decide.emit('ignored')">Ignora</button>
+          @if (canApply()) {
+            <button [mu-button]="action().ctaVariant" [disabled]="busy()" (click)="decide.emit('applied')">{{ action().cta }}</button>
+          }
         </div>
       } @else {
         <div class="status" role="status">
           <mu-icon [name]="state() === 'applied' ? 'check_circle' : 'do_not_disturb_on'" [size]="20" />
           <span class="status-text">{{ state() === 'applied' ? action().appliedText : 'Ignorato: non te lo ripropongo questo mese' }}</span>
-          <button mu-button="text" size="xs" (click)="state.set('open')">Annulla</button>
+          @if (undoable()) {
+            <button mu-button="text" size="xs" (click)="decide.emit('open')">Annulla</button>
+          }
         </div>
+      }
+      @if (error(); as e) {
+        <p class="error" role="alert">{{ e }}</p>
       }
     </mu-card>
   `,
@@ -105,14 +112,30 @@ export type ActionResolution = 'open' | 'ignored' | 'applied';
     .status-text {
       flex: 1 1 0;
     }
+    .error {
+      margin: 0;
+      font-size: 12px;
+      letter-spacing: 0.3px;
+      color: var(--mu-error);
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AgentBActionCard {
   /** Card content. */
   readonly action = input.required<BriefingAction>();
-  /** Local resolution state (two-way bindable). */
-  readonly state = model<ActionResolution>('open');
+  /** Resolution state, owned by the parent. */
+  readonly state = input<ActionResolution>('open');
+  /** A decision is being saved: buttons are disabled. */
+  readonly busy = input(false);
+  /** Show "Annulla" once resolved (only for decisions that are not saved on the server). */
+  readonly undoable = input(true);
+  /** Show the primary CTA (hidden without `agent.approve`). */
+  readonly canApply = input(true);
+  /** Error of the last decision, shown under the card's actions. */
+  readonly error = input<string | null>(null);
+  /** The person chose "Ignora" (`ignored`), the CTA (`applied`) or "Annulla" (`open`). */
+  readonly decide = output<ActionResolution>();
 
   protected readonly shapeColors = computed(() => {
     const a = this.action();

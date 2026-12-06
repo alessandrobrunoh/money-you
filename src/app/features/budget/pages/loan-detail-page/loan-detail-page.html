@@ -5,6 +5,10 @@
 </mu-top-app-bar>
 
 <mu-page>
+  @if (loadError()) {
+    <mu-callout tone="error" icon="error">{{ loadError() }}</mu-callout>
+  }
+
   <mu-card tone="primary" [radius]="36" [padding]="22">
     <div class="hero-row">
       <div class="hero-text">
@@ -12,8 +16,8 @@
         <mu-amount [value]="l.residual" size="xl" />
         <span class="mu-body-s">di {{ l.principal | euro }}</span>
       </div>
-      <mu-progress-ring [value]="paidPct()" [size]="100" [thickness]="8" trackColor="#fff" ariaLabel="Prestito estinto">
-        <span class="ring-value">{{ paidPct() | pct: { decimals: 0 } }}</span>
+      <mu-progress-ring [value]="l.paidPct" [size]="100" [thickness]="8" trackColor="#fff" ariaLabel="Prestito estinto">
+        <span class="ring-value">{{ l.paidPct | pct: { decimals: 0 } }}</span>
         <span class="mu-body-s mu-text-variant">estinto</span>
       </mu-progress-ring>
     </div>
@@ -33,27 +37,37 @@
     <mu-stat-tile size="m" label="TAEG" [value]="l.taeg | pct" />
   </mu-stat-grid>
 
+  @if (l.warning) {
+    <mu-callout tone="warning" icon="warning">{{ l.warning }}</mu-callout>
+  }
+
   <mu-card [gap]="12">
     <h2 class="mu-title-m card-title">Interessi totali che pagherai</h2>
     <div class="interest-row">
       <mu-donut-chart [size]="88" [thickness]="14" [segments]="interestSegments()">
-        <span class="mu-title-s">{{ interestTotal() | euro }}</span>
+        <span class="mu-title-s">{{ l.interestTotal | euro }}</span>
       </mu-donut-chart>
       <mu-legend class="interest-legend" [items]="interestLegend()" />
     </div>
   </mu-card>
 
-  <mu-callout icon="stars">
-    Anticipando {{ l.prepayment.amount | euro }} ora risparmi {{ l.prepayment.savedInterest | euro }} di interessi e
-    finisci {{ l.prepayment.monthsEarlier }} mesi prima.
-    <ng-container actions>
-      <button mu-button (click)="simOpen.set(true)">Simula</button>
-    </ng-container>
-  </mu-callout>
+  @if (suggestion().amount > 0 && suggestion().savedInterest > 0) {
+    <mu-callout icon="stars">
+      Anticipando {{ suggestion().amount | euro }} ora risparmi {{ suggestion().savedInterest | euro }} di interessi e
+      finisci {{ suggestion().monthsEarlier }} mesi prima.
+      <ng-container actions>
+        <button mu-button (click)="simOpen.set(true)">Simula</button>
+      </ng-container>
+    </mu-callout>
+  }
 
-  <mu-section-header title="Prossime rate" />
+  <mu-section-header
+    title="Prossime rate"
+    [action]="showAll() ? 'Solo le prossime' : 'Tutte'"
+    (actionClick)="showAll.set(!showAll())"
+  />
   <mu-list>
-    @for (r of instalments(); track r.date; let i = $index) {
+    @for (r of instalments(); track r.key; let i = $index) {
       <mu-list-item
         [headline]="r.date"
         [supporting]="'Quota capitale ' + (r.capital | euro) + ' · interessi ' + (r.interest | euro)"
@@ -66,13 +80,23 @@
           <span class="interest" [style.flex-grow]="r.interest"></span>
         </span>
       </mu-list-item>
+    } @empty {
+      <mu-list-item headline="Nessuna rata da pagare" supporting="Il prestito è estinto">
+        <mu-list-icon leading icon="check_circle" tone="success" />
+      </mu-list-item>
     }
   </mu-list>
 
   <mu-list>
-    <mu-list-item [headline]="'Addebito automatico su ' + l.autopayAccount" supporting="incluso nei costi fissi del budget">
-      <mu-list-icon leading icon="autorenew" tone="success" />
-    </mu-list-item>
+    @if (l.inFixedCosts) {
+      <mu-list-item headline="Addebito automatico mensile" supporting="incluso nei costi fissi del budget">
+        <mu-list-icon leading icon="autorenew" tone="success" />
+      </mu-list-item>
+    } @else {
+      <mu-list-item headline="Rata non inclusa nei costi fissi" supporting="aggiungila ai costi ricorrenti">
+        <mu-list-icon leading icon="autorenew" tone="secondary" />
+      </mu-list-item>
+    }
   </mu-list>
 </mu-page>
 

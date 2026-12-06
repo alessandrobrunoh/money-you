@@ -1,0 +1,57 @@
+<mu-bottom-sheet [(open)]="open" [title]="isEdit() ? 'Modifica costo' : 'Nuovo costo'">
+  <mu-text-field label="Nome" [maxlength]="120" strong [(value)]="label" />
+  <mu-text-field label="Importo" inputmode="decimal" prefix="€" strong [(value)]="amount" />
+
+  <div class="selects">
+    @if (cost()?.costGroup !== 'loans') {
+      <mu-select label="Tipo" [options]="groupOptions" [(value)]="group" />
+    }
+    <mu-select label="Periodicità" [options]="frequencyOptions" [(value)]="frequency" />
+  </div>
+
+  @if (neededMonths() > 0) {
+    <mu-section-header variant="label" [title]="monthsHint()" />
+    <div class="months" role="group" [attr.aria-label]="monthsHint()">
+      @for (m of months; track m.value) {
+        <button
+          mu-chip="filter"
+          type="button"
+          [selected]="dueMonths().has(m.value)"
+          (selectedChange)="toggleMonth(m.value, $event)"
+        >
+          {{ m.label }}
+        </button>
+      }
+    </div>
+  }
+
+  <mu-text-field label="Giorno di addebito" inputmode="numeric" placeholder="1–31" [(value)]="dueDay" />
+
+  <mu-list surface="lowest">
+    <mu-list-item headline="Importo stimato" supporting="Bollette e spese che cambiano" headlineStyle="dense">
+      <mu-switch trailing label="Importo stimato" [(checked)]="isEstimate" />
+    </mu-list-item>
+    <mu-list-item headline="Legato agli investimenti" supporting="Compare anche tra i costi mensili" headlineStyle="dense">
+      <mu-switch trailing label="Legato agli investimenti" [(checked)]="investmentRelated" />
+    </mu-list-item>
+    @if (isEdit()) {
+      <mu-list-item headline="Attivo" supporting="Se spento non conta nei costi fissi" headlineStyle="dense">
+        <mu-switch trailing label="Attivo" [(checked)]="active" />
+      </mu-list-item>
+    }
+  </mu-list>
+
+  @if (error()) {
+    <span class="action-error" role="alert">{{ error() }}</span>
+  }
+
+  <ng-container actions>
+    @if (isEdit()) {
+      <button mu-button="text" class="danger" [disabled]="busy()" (click)="remove()">
+        {{ confirmDelete() ? 'Conferma eliminazione' : 'Elimina' }}
+      </button>
+    }
+    <button mu-button="text" (click)="open.set(false)">Annulla</button>
+    <button mu-button size="m" [disabled]="busy()" (click)="save()">Salva</button>
+  </ng-container>
+</mu-bottom-sheet>

@@ -6,7 +6,7 @@ import { Card } from '../../../../shared/ui/card/card';
 import { Chip } from '../../../../shared/ui/chip/chip';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
-import { IMPACT_LABELS, NewsItem } from '../../data/agent-b-news.mock';
+import { IMPACT_LABELS, NewsItem } from '../../data/agent-reports.models';
 
 /**
  * 7.9 news card. High impact articles get the error-container card (36px corners), the others the

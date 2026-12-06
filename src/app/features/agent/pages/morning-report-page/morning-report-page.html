@@ -1,57 +1,87 @@
+@let r = report();
 <mu-top-app-bar title="Report" backLink="/agent">
   <button type="button" mu-icon-button icon="volume_up" toggle [(selected)]="listening" label="Ascolta il report"></button>
   <button type="button" mu-icon-button icon="share" label="Condividi" (click)="share()"></button>
 </mu-top-app-bar>
 
 <mu-page>
-  <mu-card tone="primary" [radius]="40" [padding]="24" [gap]="10">
+  <mu-card tone="primary" [radius]="40" [padding]="24" [gap]="10" [attr.aria-busy]="loading()">
     <p class="meta">
       <mu-list-icon icon="stars" shape="burst" tone="primary" filled [size]="28" [iconSize]="14" />
-      {{ report.meta }}
+      {{ r?.meta ?? "Scritto dall'agente" }}
     </p>
-    <h2 class="hero-title">{{ report.title }}</h2>
+    <h2 class="hero-title">
+      @if (r) {
+        {{ r.title }}
+      } @else if (error(); as e) {
+        {{ e }}
+      } @else if (empty()) {
+        Nessun report del mattino per ora
+      }
+    </h2>
   </mu-card>
 
-  <div class="kpis">
-    <mu-stat-tile size="m" label="Ieri" [value]="report.yesterday | pct: { decimals: 2, signed: true }" valueTone="success" />
-    <mu-stat-tile size="m" label="Settimana" [value]="report.week | pct: { signed: true }" valueTone="success" />
-    <div class="adherence">
-      <mu-progress-ring [value]="report.adherence" [size]="56" [thickness]="5.6" ariaLabel="Aderenza al piano">
-        <span class="mu-title-s">{{ report.adherence }}</span>
-      </mu-progress-ring>
-      <span class="mu-label-s mu-text-variant">Aderenza</span>
-    </div>
-  </div>
-
-  <mu-card [gap]="8">
-    <span class="mu-label-m mu-text-primary">Il punto</span>
-    <p class="summary">{{ report.summary }}</p>
-  </mu-card>
-
-  <mu-section-header title="Notizie che ti riguardano" />
-  <mu-list>
-    @for (n of report.news; track n.title) {
-      <a mu-list-item routerLink="/agent/news" headlineStyle="strong" [headline]="n.title" [supporting]="n.meta">
-        <mu-list-icon leading [icon]="n.icon" [shape]="n.shape" [tone]="n.tone" />
-        <mu-badge class="impact" size="s" [radius]="6" [tone]="n.impactTone">{{ n.impact }}</mu-badge>
-      </a>
-    }
-  </mu-list>
-
-  <mu-section-header title="Cosa fare" />
-  <mu-list>
-    @for (a of report.actions; track a.text) {
-      <mu-list-item>
-        <mu-list-icon leading [icon]="a.icon" [tone]="a.tone" [size]="32" [iconSize]="20" />
-        <span headline class="action-text">{{ a.text }}</span>
-        @if (a.action; as act) {
-          <a trailing mu-button="tonal" [routerLink]="act.link">{{ act.label }}</a>
+  @if (r) {
+    @if (hasKpis()) {
+      <div class="kpis">
+        @if (r.yesterday !== null) {
+          <mu-stat-tile
+            size="m"
+            label="Ieri"
+            [value]="r.yesterday | pct: { decimals: 2, signed: true }"
+            [valueTone]="r.yesterday < 0 ? 'error' : 'success'"
+          />
         }
-      </mu-list-item>
+        @if (r.week !== null) {
+          <mu-stat-tile size="m" label="Settimana" [value]="r.week | pct: { signed: true }" [valueTone]="r.week < 0 ? 'error' : 'success'" />
+        }
+        @if (r.adherence !== null) {
+          <div class="adherence">
+            <mu-progress-ring [value]="r.adherence" [size]="56" [thickness]="5.6" ariaLabel="Aderenza al piano">
+              <span class="mu-title-s">{{ r.adherence }}</span>
+            </mu-progress-ring>
+            <span class="mu-label-s mu-text-variant">Aderenza</span>
+          </div>
+        }
+      </div>
     }
-  </mu-list>
 
-  <mu-feedback class="feedback" label="Ti è stato utile?" [(value)]="vote" />
+    @if (r.summary) {
+      <mu-card [gap]="8">
+        <span class="mu-label-m mu-text-primary">Il punto</span>
+        <p class="summary">{{ r.summary }}</p>
+      </mu-card>
+    }
+
+    @if (r.news.length) {
+      <mu-section-header title="Notizie che ti riguardano" />
+      <mu-list>
+        @for (n of r.news; track n.title) {
+          <a mu-list-item routerLink="/agent/news" headlineStyle="strong" [headline]="n.title" [supporting]="n.meta">
+            <mu-list-icon leading [icon]="n.icon" [shape]="n.shape" [tone]="n.tone" />
+            <mu-badge class="impact" size="s" [radius]="6" [tone]="n.impactTone">{{ n.impact }}</mu-badge>
+          </a>
+        }
+      </mu-list>
+    }
+
+    @if (r.actions.length) {
+      <mu-section-header title="Cosa fare" />
+      <mu-list>
+        @for (a of r.actions; track a.text) {
+          <mu-list-item>
+            <mu-list-icon leading [icon]="a.icon" [tone]="a.tone" [size]="32" [iconSize]="20" />
+            <span headline class="action-text">{{ a.text }}</span>
+            @if (a.action; as act) {
+              <a trailing mu-button="tonal" [routerLink]="act.link">{{ act.label }}</a>
+            }
+          </mu-list-item>
+        }
+      </mu-list>
+    }
+
+    <mu-feedback class="feedback" label="Ti è stato utile?" [(value)]="vote" />
+  }
 </mu-page>
 
 <mu-bottom-actions>

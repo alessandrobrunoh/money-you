@@ -1,0 +1,23 @@
+.selects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.months {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.danger {
+  color: var(--mu-error);
+  margin-inline-end: auto;
+}
+
+/* error text of a failed write, next to the action */
+.action-error {
+  display: block;
+  font-size: 12px;
+  color: var(--mu-error);
+}

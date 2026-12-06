@@ -1,15 +1,23 @@
-<mu-top-app-bar variant="large" title="Costi mensili" [subtitle]="'Famiglia · ' + ctx.accounts + ' conti'" />
+@let c = ctx();
+
+<mu-top-app-bar variant="large" title="Costi mensili" [subtitle]="c.accountName" />
 
 <mu-page>
+  @if (loadError()) {
+    <mu-callout tone="error" icon="error">{{ loadError() }}</mu-callout>
+  }
+
   <mu-card tone="primary" [radius]="36" [padding]="22" [gap]="12">
-    <span class="mu-title-s">Totale al mese · {{ ctx.monthName }}</span>
+    <span class="mu-title-s">Totale al mese · {{ c.monthName }}</span>
     <div class="hero-value">
       <span class="mu-display-l">{{ cents(total()) }}</span>
       <span class="mu-body-m">≈ {{ yearly() | euro }} / anno</span>
     </div>
     <span class="mu-body-s hero-sub">
-      {{ contributionPct() | pct }} di quanto versi ogni mese · {{ ctx.annualPortfolioPct | pct: { decimals: 2 } }} del patrimonio
-      l'anno
+      @if (contributionPct() !== null) {
+        {{ contributionPct()! | pct }} di quanto versi ogni mese ·
+      }
+      {{ c.annualPortfolioPct | pct: { decimals: 2 } }} del patrimonio l'anno
     </span>
     <mu-stacked-bar [height]="16" [segments]="segments()" ariaLabel="Costi del mese per tipo" />
   </mu-card>
@@ -26,28 +34,30 @@
     }
   </div>
 
-  @for (s of sections; track s.id) {
+  @for (s of sections(); track s.id) {
     <mu-section-header [title]="s.title" [count]="cents(s.total)" />
     <mu-list>
-      @for (c of s.items; track c.id) {
+      @for (item of s.items; track item.id) {
         <mu-list-item
-          [headline]="c.label"
-          [supporting]="c.detail"
-          [value]="cents(c.amount)"
-          [valueSub]="c.note ?? ''"
-          [valueSubTone]="c.noteTone ?? 'variant'"
+          [headline]="item.label"
+          [supporting]="item.detail"
+          [value]="cents(item.amount)"
+          [valueSub]="item.note ?? ''"
+          [valueSubTone]="item.noteTone ?? 'variant'"
         >
-          <mu-list-icon leading [icon]="c.icon" [shape]="c.shape" [tone]="c.tone" />
+          <mu-list-icon leading [icon]="item.icon" [shape]="item.shape" [tone]="item.tone" />
         </mu-list-item>
       }
     </mu-list>
   }
 
-  <mu-callout icon="stars">
-    TradingView e Il Sole costano {{ cents(rarelyUsedTotal) }} al mese e li usi poco. Tagliandoli, in 20 anni avresti circa
-    {{ ctx.cutGain20y | euro }} in più.
-    <ng-container actions>
-      <a mu-button routerLink="/costs/simulator">Apri nel simulatore</a>
-    </ng-container>
-  </mu-callout>
+  @if (subscriptionsCut(); as cut) {
+    <mu-callout icon="stars">
+      Gli abbonamenti legati agli investimenti costano {{ cents(cut.monthly) }} al mese. Investiti al {{ cut.ratePct }}%,
+      in {{ cut.years }} anni avresti circa {{ cut.gain | euro }} in più.
+      <ng-container actions>
+        <a mu-button routerLink="/costs/simulator">Apri nel simulatore</a>
+      </ng-container>
+    </mu-callout>
+  }
 </mu-page>

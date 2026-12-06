@@ -1,50 +1,71 @@
-<mu-top-app-bar [title]="'Report n° ' + report.number" backLink="/agent">
+@let r = report();
+<mu-top-app-bar [title]="r ? 'Report n° ' + r.number : 'Report'" backLink="/agent">
   <button type="button" mu-icon-button icon="share" label="Condividi" (click)="share()"></button>
 </mu-top-app-bar>
 
 <mu-page>
-  <mu-card tone="inverse" [radius]="40" [padding]="24" [gap]="10">
-    <span class="mu-label-m hero-overline">{{ report.overline }}</span>
-    <h2 class="hero-title">{{ report.title }}</h2>
-    <p class="mu-body-m hero-sub">{{ report.subtitle }}</p>
-  </mu-card>
-
-  <mu-section-header title="Le previsioni della settimana scorsa" />
-  <mu-list>
-    @for (p of report.predictions; track p.title) {
-      <mu-list-item [headline]="p.title" [supporting]="p.outcome">
-        <mu-list-icon leading [icon]="p.icon" [shape]="p.shape" [tone]="p.tone" [size]="36" [iconSize]="20" />
-      </mu-list-item>
-    }
-  </mu-list>
-
-  <mu-card [gap]="12">
-    <h2 class="mu-title-m card-title">Da dove arriva la crescita</h2>
-    <mu-waterfall-chart [steps]="report.growth" [height]="150" ariaLabel="Da dove arriva la crescita: da 11,2k a 12,5k" />
-  </mu-card>
-
-  <mu-card tone="secondary" [radius]="32" [gap]="12">
-    <p class="scenario-head">
-      <mu-icon name="stars" [size]="18" />
-      {{ report.scenarioTitle }}
-    </p>
-    <mu-button-group label="Taglio dei tassi BCE" size="m" [options]="scenarioOptions" [(value)]="scenario" />
-    <mu-list surface="lowest" aria-live="polite">
-      @for (row of outcome().rows; track row.label) {
-        <mu-list-item [headline]="row.label" [value]="row.value" [valueSub]="row.delta" [valueSubTone]="row.deltaTone" />
+  <mu-card tone="inverse" [radius]="40" [padding]="24" [gap]="10" [attr.aria-busy]="loading()">
+    <span class="mu-label-m hero-overline">{{ r?.overline }}</span>
+    <h2 class="hero-title">
+      @if (r) {
+        {{ r.title }}
+      } @else if (error(); as e) {
+        {{ e }}
+      } @else if (empty()) {
+        Nessun report settimanale per ora
       }
-    </mu-list>
-    <p class="mu-title-s verdict">{{ outcome().verdict }}</p>
+    </h2>
+    @if (r?.subtitle; as sub) {
+      <p class="mu-body-m hero-sub">{{ sub }}</p>
+    }
   </mu-card>
 
-  <mu-section-header title="La prossima settimana" />
-  <div class="next-week">
-    @for (e of report.nextWeek; track e.title) {
-      <a mu-card [routerLink]="e.link" [padding]="16" [gap]="6" align="flex-start">
-        <mu-badge [tone]="e.dayTone" [radius]="12">{{ e.day }}</mu-badge>
-        <span class="mu-title-s">{{ e.title }}</span>
-        <span class="mu-body-s mu-text-variant">{{ e.detail }}</span>
-      </a>
+  @if (r) {
+    @if (r.predictions.length) {
+      <mu-section-header title="Le previsioni della settimana scorsa" />
+      <mu-list>
+        @for (p of r.predictions; track p.title) {
+          <mu-list-item [headline]="p.title" [supporting]="p.outcome">
+            <mu-list-icon leading [icon]="p.icon" [shape]="p.shape" [tone]="p.tone" [size]="36" [iconSize]="20" />
+          </mu-list-item>
+        }
+      </mu-list>
     }
-  </div>
+
+    @if (r.growth.length) {
+      <mu-card [gap]="12">
+        <h2 class="mu-title-m card-title">Da dove arriva la crescita</h2>
+        <mu-waterfall-chart [steps]="r.growth" [height]="150" [ariaLabel]="r.growthLabel" />
+      </mu-card>
+    }
+
+    @if (outcome(); as o) {
+      <mu-card tone="secondary" [radius]="32" [gap]="12">
+        <p class="scenario-head">
+          <mu-icon name="stars" [size]="18" />
+          {{ r.scenarioTitle }}
+        </p>
+        <mu-button-group label="Taglio dei tassi BCE" size="m" [options]="scenarioOptions()" [(value)]="scenario" />
+        <mu-list surface="lowest" aria-live="polite">
+          @for (row of o.rows; track row.label) {
+            <mu-list-item [headline]="row.label" [value]="row.value" [valueSub]="row.delta" [valueSubTone]="row.deltaTone" />
+          }
+        </mu-list>
+        <p class="mu-title-s verdict">{{ o.verdict }}</p>
+      </mu-card>
+    }
+
+    @if (r.nextWeek.length) {
+      <mu-section-header title="La prossima settimana" />
+      <div class="next-week">
+        @for (e of r.nextWeek; track e.title) {
+          <a mu-card [routerLink]="e.link" [padding]="16" [gap]="6" align="flex-start">
+            <mu-badge [tone]="e.dayTone" [radius]="12">{{ e.day }}</mu-badge>
+            <span class="mu-title-s">{{ e.title }}</span>
+            <span class="mu-body-s mu-text-variant">{{ e.detail }}</span>
+          </a>
+        }
+      </div>
+    }
+  }
 </mu-page>

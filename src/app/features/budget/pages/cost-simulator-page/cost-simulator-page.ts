@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { Legend, LegendItem, LineChart, LineSeries } from '../../../../shared/charts';
 import { EuroPipe, formatEuro, formatPercent } from '../../../../shared/format';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
@@ -15,12 +16,15 @@ import { SectionHeader } from '../../../../shared/ui/section-header/section-head
 import { Switch } from '../../../../shared/ui/switch/switch';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { BudgetApi } from '../../data/budget-api';
+import { parseItNumber } from '../../data/budget-format';
 import {
-  INCLUDED_COSTS,
-  SCENARIOS,
-  SIM_DEFAULTS,
+  CostParams,
+  DEFAULT_RATE_PCT,
+  DEFAULT_YEARS,
   SimInputs,
-  parseItNumber,
+  includedCosts,
+  scenariosFor,
   simulate,
 } from '../../data/cost-simulator';
 
@@ -41,10 +45,10 @@ const FIELD_LIMITS: Record<keyof SimInputs, [number, number]> = {
   years: [1, 50],
 };
 
-const defaultIncluded = () => new Set(INCLUDED_COSTS.map((c) => c.id));
-const defaultActive = () => new Set(SCENARIOS.filter((s) => s.on).map((s) => s.id));
-
-/** 5.6 Simulatore costi — 20-year gross vs net projection; costs and scenarios recompute it live. */
+/**
+ * 5.6 Simulatore costi — gross vs net projection; costs and scenarios recompute it live. The projection runs
+ * client-side (no simulator endpoint) from the account's API data: see `data/cost-simulator.ts`.
+ */
 @Component({
   selector: 'mu-cost-simulator-page',
   imports: [
@@ -71,30 +75,79 @@ const defaultActive = () => new Set(SCENARIOS.filter((s) => s.on).map((s) => s.i
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CostSimulatorPage {
-  protected readonly costs = INCLUDED_COSTS;
-  protected readonly scenarios = SCENARIOS;
+  private readonly data = inject(BudgetApi);
+  private readonly portfolio = inject(PortfolioStore);
 
-  /** Raw text of the four input fields. */
+  constructor() {
+    this.data.use('recurring', 'taxes', 'budget');
+  }
+
+  /** Starting point from the API: portfolio value and the active plan's monthly amount. */
+  private readonly defaults = computed<SimInputs>(() => {
+    const budget = this.data.budget();
+    const plan = budget?.planMonthlyAmount ?? 0;
+    return {
+      initial: Math.round(this.portfolio.totalValue()),
+      monthly: plan > 0 ? plan : Math.max(0, Math.round(budget?.availableForPlan ?? 0)),
+      rate: DEFAULT_RATE_PCT,
+      years: DEFAULT_YEARS,
+    };
+  });
+
+  private readonly params = computed<CostParams>(() => {
+    const taxes = this.data.taxes();
+    const costs = this.data.recurring().filter((c) => c.active && c.investmentRelated);
+    const portfolioValue = taxes?.totals?.portfolioValue ?? 0;
+    const fundLines = taxes?.fundCosts?.lines ?? [];
+    const top = fundLines.reduce<(typeof fundLines)[number] | null>((a, l) => (!a || l.terPct > a.terPct ? l : a), null);
+    const monthlyOf = (pred: (group: string) => boolean) =>
+      costs.filter((c) => pred(c.costGroup)).reduce((s, c) => s + c.monthlyEquivalent, 0);
+    return {
+      terPct: portfolioValue > 0 ? ((taxes?.fundCosts?.amount ?? 0) / portfolioValue) * 100 : 0,
+      stampPct: taxes?.stampDuty?.ratePct ?? 0.2,
+      brokerMonthly: monthlyOf((g) => g !== 'subscriptions' && g !== 'taxes'),
+      subsMonthly: monthlyOf((g) => g === 'subscriptions'),
+      topFund: top ? { name: top.name, terPct: top.terPct, value: top.value } : null,
+      portfolioValue,
+      cash: this.portfolio.holdings().filter((h) => h.kind === 'cash').reduce((s, h) => s + h.value, 0),
+    };
+  });
+
+  protected readonly costs = computed(() => includedCosts(this.params()));
+  protected readonly scenarios = computed(() => scenariosFor(this.params()));
+  private readonly costIds = computed(() => this.costs().map((c) => c.id).join(','));
+  private readonly scenarioIds = computed(() => this.scenarios().map((s) => `${s.id}:${s.on}`).join(','));
+
+  /** Raw text of the four input fields (reset when the API defaults change). */
   protected readonly fields = {
-    initial: signal(FIELD_TEXT.initial(SIM_DEFAULTS.initial)),
-    monthly: signal(FIELD_TEXT.monthly(SIM_DEFAULTS.monthly)),
-    rate: signal(FIELD_TEXT.rate(SIM_DEFAULTS.rate)),
-    years: signal(FIELD_TEXT.years(SIM_DEFAULTS.years)),
+    initial: linkedSignal(() => FIELD_TEXT.initial(this.defaults().initial)),
+    monthly: linkedSignal(() => FIELD_TEXT.monthly(this.defaults().monthly)),
+    rate: linkedSignal(() => FIELD_TEXT.rate(this.defaults().rate)),
+    years: linkedSignal(() => FIELD_TEXT.years(this.defaults().years)),
   };
 
-  protected readonly included = signal<ReadonlySet<string>>(defaultIncluded());
-  protected readonly active = signal<ReadonlySet<string>>(defaultActive());
+  protected readonly included = linkedSignal<string, ReadonlySet<string>>({
+    source: this.costIds,
+    computation: () => new Set(this.costs().map((c) => c.id)),
+  });
+  protected readonly active = linkedSignal<string, ReadonlySet<string>>({
+    source: this.scenarioIds,
+    computation: () => new Set(this.scenarios().filter((s) => s.on).map((s) => s.id)),
+  });
 
   protected readonly inputs = computed<SimInputs>(() => {
+    const d = this.defaults();
     const read = (key: keyof SimInputs) => {
       const parsed = parseItNumber(this.fields[key]());
       const [min, max] = FIELD_LIMITS[key];
-      return parsed === null ? SIM_DEFAULTS[key] : clamp(parsed, min, max);
+      return parsed === null ? d[key] : clamp(parsed, min, max);
     };
     return { initial: read('initial'), monthly: read('monthly'), rate: read('rate'), years: Math.round(read('years')) };
   });
 
-  protected readonly result = computed(() => simulate(this.inputs(), this.included(), this.active()));
+  protected readonly result = computed(() =>
+    simulate(this.inputs(), this.params(), this.scenarios(), this.included(), this.active()),
+  );
 
   protected readonly series = computed<LineSeries[]>(() => [
     { values: this.result().grossSeries, area: true, endDot: true, label: 'Lordo' },
@@ -107,11 +160,12 @@ export class CostSimulatorPage {
 
   protected readonly subscriptionsNote = computed(() => {
     const subs = this.result().subscriptionsLoss;
-    return subs === null ? 'abbonamenti esclusi dal calcolo' : `di cui ${formatEuro(subs)} solo abbonamenti`;
+    if (subs === null) return this.params().subsMonthly > 0 ? 'abbonamenti esclusi dal calcolo' : 'nessun abbonamento';
+    return `di cui ${formatEuro(subs)} solo abbonamenti`;
   });
 
   protected scenarioGainLabel(id: string): string {
-    const gain = this.result().scenarioGains[id];
+    const gain = this.result().scenarioGains[id] ?? 0;
     return gain > 0 ? formatEuro(gain, { signed: true }) : '—';
   }
 
@@ -129,11 +183,12 @@ export class CostSimulatorPage {
   }
 
   protected reset(): void {
+    const d = this.defaults();
     for (const key of Object.keys(this.fields) as (keyof SimInputs)[]) {
-      this.fields[key].set(FIELD_TEXT[key](SIM_DEFAULTS[key]));
+      this.fields[key].set(FIELD_TEXT[key](d[key]));
     }
-    this.included.set(defaultIncluded());
-    this.active.set(defaultActive());
+    this.included.set(new Set(this.costs().map((c) => c.id)));
+    this.active.set(new Set(this.scenarios().filter((s) => s.on).map((s) => s.id)));
   }
 }
 

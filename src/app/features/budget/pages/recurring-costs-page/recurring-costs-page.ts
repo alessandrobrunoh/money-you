@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
 import { ChartSegment, Legend, LegendItem, StackedBar } from '../../../../shared/charts';
 import { EuroPipe, formatEuro } from '../../../../shared/format';
 import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
@@ -11,27 +12,95 @@ import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { BudgetApi } from '../../data/budget-api';
+import { CostGroup, LoanDto, RecurringCostDto } from '../../data/budget.dto';
 import {
-  NEXT_BIG_COST,
-  RECURRING_GROUPS,
-  RECURRING_MIX_COLORS,
-  RECURRING_TOTALS_ALL,
-  RecurringCost,
-  RecurringFilter,
-  RecurringGroup,
-} from '../../data/recurring-costs.mock';
+  FREQUENCY_LABEL,
+  capitalize,
+  formatDayMonth,
+  formatMonthYear,
+  joinIt,
+  monthName,
+  nextDueDate,
+  shapeAt,
+} from '../../data/budget-format';
+import { RecurringCostSheet } from './recurring-cost-sheet';
+
+type CostFrequency = 'monthly' | 'yearly';
+type RecurringFilter = 'monthly' | 'yearly' | 'all';
+
+interface RecurringCost {
+  readonly id: string;
+  readonly label: string;
+  readonly detail: string;
+  /** € per payment for monthly costs, € per year for the others. */
+  readonly amount: number;
+  readonly frequency: CostFrequency;
+  readonly shape: ShapeName;
+  /** Loan detail route, for loan instalments. */
+  readonly link?: string;
+  readonly dto: RecurringCostDto;
+}
+
+interface GroupMeta {
+  readonly id: string;
+  readonly title: string;
+  readonly icon: string;
+  /** Category colour (token). Icon background is this colour at 20%. */
+  readonly color: string;
+  /** "Dove vanno" colour. */
+  readonly mixColor: string;
+}
+
+/** Display groups, in the mockup order (Casa, Prestiti, Tasse, Abbonamenti), then the rest. */
+const GROUPS: readonly GroupMeta[] = [
+  { id: 'casa', title: 'Casa', icon: 'home', color: 'var(--mu-primary)', mixColor: 'var(--mu-primary)' },
+  { id: 'prestiti', title: 'Prestiti', icon: 'directions_car', color: 'var(--mu-tertiary)', mixColor: 'var(--mu-tertiary)' },
+  { id: 'tasse', title: 'Tasse', icon: 'account_balance', color: 'var(--mu-amber)', mixColor: 'var(--mu-amber)' },
+  { id: 'abbonamenti', title: 'Abbonamenti', icon: 'subscriptions', color: 'var(--mu-secondary)', mixColor: 'var(--mu-primary-light)' },
+  { id: 'investimenti', title: 'Investimenti', icon: 'trending_up', color: 'var(--mu-success)', mixColor: 'var(--mu-success)' },
+  { id: 'altro', title: 'Altro', icon: 'more_horiz', color: 'var(--mu-outline)', mixColor: 'var(--mu-outline)' },
+];
+
+/** API cost group → display group (the mockup puts bills and home insurance under "Casa"). */
+const GROUP_OF: Record<CostGroup, string> = {
+  home: 'casa',
+  utilities: 'casa',
+  insurance: 'casa',
+  loans: 'prestiti',
+  taxes: 'tasse',
+  subscriptions: 'abbonamenti',
+  investing: 'investimenti',
+  other: 'altro',
+};
 
 interface GroupView {
-  readonly group: RecurringGroup;
+  readonly group: GroupMeta;
   readonly items: readonly RecurringCost[];
   readonly badge: string;
   /** Monthly-equivalent total, for the "Dove vanno" bar. */
   readonly monthly: number;
 }
 
-const sum = (items: readonly RecurringCost[], f: RecurringCost['frequency']) =>
-  items.filter((i) => i.frequency === f).reduce((s, i) => s + i.amount, 0);
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/** "Ogni 1 del mese", "Annuale · marzo", "Giugno e novembre", "38 rate restanti su 60 · fino a gen 2030". */
+function detailOf(c: RecurringCostDto, loan: LoanDto | undefined): string {
+  if (loan) {
+    const end = loan.lastDueDate ? ` · fino a ${formatMonthYear(loan.lastDueDate)}` : '';
+    return `${loan.remainingInstalments} rate restanti su ${loan.instalments}${end}`;
+  }
+  let text: string;
+  if (c.frequency === 'monthly') text = c.dueDay ? `Ogni ${c.dueDay} del mese` : 'Mensile';
+  else if (c.frequency === 'annual') text = `Annuale · ${monthName(c.dueMonths[0] ?? 1)}`;
+  else if (c.frequency === 'semiannual') text = capitalize(joinIt(c.dueMonths.map(monthName)));
+  else text = FREQUENCY_LABEL[c.frequency];
+  if (c.isEstimate) text += ' · stima';
+  if (!c.active) text += ' · in pausa';
+  return text;
+}
 
 /** 5.2 Costi ricorrenti — monthly / yearly recurring costs grouped by kind. */
 @Component({
@@ -47,6 +116,7 @@ const sum = (items: readonly RecurringCost[], f: RecurringCost['frequency']) =>
     ListIcon,
     ListItem,
     Page,
+    RecurringCostSheet,
     RouterLink,
     SectionHeader,
     StackedBar,
@@ -57,29 +127,62 @@ const sum = (items: readonly RecurringCost[], f: RecurringCost['frequency']) =>
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class RecurringCostsPage {
+  private readonly data = inject(BudgetApi);
+
+  constructor() {
+    this.data.use('recurring', 'loans');
+  }
+
+  protected readonly canEdit = this.data.canEdit;
+  protected readonly loadError = computed(() => (this.data.recurringError() ? errorMessage(this.data.recurringError()) : ''));
+  protected readonly empty = computed(() => !this.data.recurringLoading() && !this.loadError() && this.data.recurring().length === 0);
+
   protected readonly filterOptions: ButtonGroupOption<RecurringFilter>[] = [
     { value: 'monthly', label: 'Mensili' },
     { value: 'yearly', label: 'Annuali' },
     { value: 'all', label: 'Tutti' },
   ];
   protected readonly filter = signal<RecurringFilter>('all');
-  protected readonly nextCost = NEXT_BIG_COST;
+
+  private readonly costs = computed<RecurringCost[]>(() => {
+    const loans = new Map(this.data.loans().map((l) => [l.id, l]));
+    return this.data.recurring().map((c, i) => {
+      const loan = c.loanId ? loans.get(c.loanId) : undefined;
+      const frequency: CostFrequency = c.frequency === 'monthly' ? 'monthly' : 'yearly';
+      return {
+        id: c.id,
+        label: c.label,
+        detail: detailOf(c, loan),
+        amount: frequency === 'monthly' ? c.amount : c.yearlyTotal,
+        frequency,
+        shape: shapeAt(i),
+        link: c.loanId ? `/budget/loans/${c.loanId}` : undefined,
+        dto: c,
+      };
+    });
+  });
+  /** Inactive costs are listed but never counted. */
+  private readonly activeCosts = computed(() => this.costs().filter((c) => c.dto.active));
 
   protected readonly groups = computed<GroupView[]>(() => {
     const f = this.filter();
-    return RECURRING_GROUPS.map((group) => {
-      const items = f === 'all' ? group.items : group.items.filter((i) => i.frequency === f);
+    const all = this.costs();
+    return GROUPS.map((group) => {
+      const inGroup = all.filter((c) => GROUP_OF[c.dto.costGroup] === group.id);
+      const items = f === 'all' ? inGroup : inGroup.filter((c) => c.frequency === f);
+      const counted = items.filter((c) => c.dto.active);
       let badge: string;
       let monthly: number;
       if (f === 'all') {
-        const { amount, per } = group.summary;
-        badge = `${formatEuro(amount)}/${per}`;
-        monthly = per === 'mese' ? amount : amount / 12;
+        monthly = counted.reduce((s, c) => s + c.dto.monthlyEquivalent, 0);
+        // A group with only yearly costs reads better per year ("Tasse € 3.120/anno").
+        const perYear = counted.length > 0 && counted.every((c) => c.frequency === 'yearly');
+        badge = perYear ? `${formatEuro(monthly * 12)}/anno` : `${formatEuro(monthly)}/mese`;
       } else if (f === 'monthly') {
-        monthly = sum(items, 'monthly');
+        monthly = counted.reduce((s, c) => s + c.amount, 0);
         badge = `${formatEuro(monthly)}/mese`;
       } else {
-        const yearly = sum(items, 'yearly');
+        const yearly = counted.reduce((s, c) => s + c.amount, 0);
         monthly = yearly / 12;
         badge = `${formatEuro(yearly)}/anno`;
       }
@@ -89,24 +192,60 @@ export class RecurringCostsPage {
 
   protected readonly totals = computed(() => {
     const f = this.filter();
-    if (f === 'all') return RECURRING_TOTALS_ALL;
-    const all = RECURRING_GROUPS.flatMap((g) => g.items);
+    const active = this.activeCosts();
+    if (f === 'all') {
+      return {
+        monthly: round2(active.reduce((s, c) => s + c.dto.monthlyEquivalent, 0)),
+        yearly: round2(active.reduce((s, c) => s + c.dto.yearlyTotal, 0)),
+      };
+    }
     if (f === 'monthly') {
-      const monthly = sum(all, 'monthly');
+      const monthly = active.filter((c) => c.frequency === 'monthly').reduce((s, c) => s + c.amount, 0);
       return { monthly, yearly: monthly * 12 };
     }
-    const yearly = sum(all, 'yearly');
+    const yearly = active.filter((c) => c.frequency === 'yearly').reduce((s, c) => s + c.amount, 0);
     return { monthly: Math.round(yearly / 12), yearly };
   });
 
   protected readonly mix = computed<ChartSegment[]>(() =>
-    this.groups().map((g) => ({ value: g.monthly, color: RECURRING_MIX_COLORS[g.group.id], label: g.group.title })),
+    this.groups().map((g) => ({ value: g.monthly, color: g.group.mixColor, label: g.group.title })),
   );
   protected readonly legend = computed<LegendItem[]>(() =>
-    this.groups().map((g) => ({ color: RECURRING_MIX_COLORS[g.group.id], label: g.group.title })),
+    this.groups().map((g) => ({ color: g.group.mixColor, label: g.group.title })),
   );
+
+  /**
+   * Next non-monthly cost and the monthly set-aside for all of them, computed client-side from the list
+   * (the API has no "next due" endpoint; `/recurring-costs/calendar` is per year).
+   */
+  protected readonly nextCost = computed(() => {
+    const yearly = this.activeCosts().filter((c) => c.frequency === 'yearly');
+    let next: { label: string; amount: number; date: Date } | null = null;
+    for (const c of yearly) {
+      const date = nextDueDate(c.dto.dueMonths, c.dto.dueDay);
+      if (date && (!next || date < next.date)) next = { label: c.label, amount: c.dto.amount, date };
+    }
+    if (!next) return null;
+    const setAsideMonthly = Math.round(yearly.reduce((s, c) => s + c.dto.yearlyTotal, 0) / 12);
+    return { label: next.label, amount: next.amount, date: formatDayMonth(next.date), setAsideMonthly };
+  });
 
   protected amountLabel(item: RecurringCost): string {
     return item.frequency === 'yearly' ? `${formatEuro(item.amount)}/a` : formatEuro(item.amount);
+  }
+
+  // ---------- create / edit ----------
+
+  protected readonly sheetOpen = signal(false);
+  protected readonly editing = signal<RecurringCostDto | null>(null);
+
+  protected openNew(): void {
+    this.editing.set(null);
+    this.sheetOpen.set(true);
+  }
+
+  protected openEdit(item: RecurringCost): void {
+    this.editing.set(item.dto);
+    this.sheetOpen.set(true);
   }
 }
