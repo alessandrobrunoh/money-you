@@ -21,6 +21,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
+use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 use crate::{
@@ -51,17 +52,29 @@ const NO_ACTIVE_PLAN: &str = "Il conto non ha un piano attivo";
 
 // ---------- shared DTOs ----------
 
-#[derive(Debug, Clone, Serialize)]
+/// A plan version without its targets and items.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanSummary {
     pub id: Uuid,
+    /// Progressive version number within the account (v1, v2…).
+    #[schema(example = 3)]
     pub number: i32,
+    #[schema(example = "Piano 2026")]
     pub name: String,
     pub note: Option<String>,
+    /// `draft`, `pending_approval`, `scheduled`, `active`, `archived`, `rejected`, `withdrawn`.
+    #[schema(example = "active")]
     pub status: String,
+    /// Monthly amount the items share, in EUR.
+    #[schema(example = 1000)]
     pub monthly_amount: Decimal,
+    /// Off-target tolerance in percentage points (0–20).
+    #[schema(example = 2)]
     pub tolerance_pts: Decimal,
+    /// First month in force (`YYYY-MM-01`).
     pub effective_from: Option<NaiveDate>,
+    /// Last day in force, once archived.
     pub effective_to: Option<NaiveDate>,
     pub based_on_id: Option<Uuid>,
     pub created_by: Option<Uuid>,
@@ -92,11 +105,16 @@ impl From<&plan_versions::Model> for PlanSummary {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A monthly flow of a plan version.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PlanItem)]
 pub struct ItemDto {
     pub id: Uuid,
+    /// `spending`, `savings`, `investment`, `trading`.
+    #[schema(example = "investment")]
     pub kind: String,
+    #[schema(example = "FTSE All-World")]
     pub label: String,
     pub category_id: Option<Uuid>,
     pub instrument_id: Option<Uuid>,
@@ -105,6 +123,7 @@ pub struct ItemDto {
     pub amount: Option<Decimal>,
     /// The monthly amount this item stands for: `amount`, or `monthlyAmount × pct / 100`.
     pub resolved_amount: Decimal,
+    /// Day of the month of the automatic investment plan (1–28).
     pub pac_day: Option<i32>,
     pub sort: i32,
 }
@@ -327,9 +346,67 @@ async fn account_household(db: &impl ConnectionTrait, account_id: Uuid) -> ApiRe
         .household_id)
 }
 
-/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]).
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    utoipa::openapi::OpenApi::default()
+    #[derive(OpenApi)]
+    #[openapi(
+        paths(
+            versions::list,
+            versions::create,
+            versions::detail,
+            versions::update,
+            versions::remove,
+            versions::put_targets,
+            versions::put_items,
+            versions::diff,
+            lifecycle::submit,
+            lifecycle::approve,
+            lifecycle::reject,
+            lifecycle::withdraw,
+            monthly::list,
+            monthly::current,
+            monthly::by_key,
+            monthly::add_item,
+            monthly::update_item,
+            monthly::close,
+            rebalance::preview,
+            rebalance::apply,
+        ),
+        components(schemas(
+            PlanSummary,
+            ItemDto,
+            crate::domain::valuation::Allocation,
+            crate::domain::valuation::CategoryAllocation,
+            versions::PlanListItem,
+            versions::TargetDto,
+            versions::ApprovalDto,
+            versions::PlanDetail,
+            versions::CreatePlan,
+            versions::UpdatePlan,
+            versions::TargetInput,
+            versions::PutTargets,
+            versions::ItemInput,
+            versions::PutItems,
+            versions::TargetChange,
+            versions::ItemChange,
+            versions::PlanDiff,
+            lifecycle::DecisionBody,
+            monthly::RunItemDto,
+            monthly::Progress,
+            monthly::RunDto,
+            monthly::RunSummaryDto,
+            monthly::UpdateItem,
+            monthly::NewItem,
+            crate::domain::rebalance::Mode,
+            rebalance::RebalanceRequest,
+            rebalance::CategoryMove,
+            rebalance::Move,
+            rebalance::Preview,
+            rebalance::Applied,
+        ))
+    )]
+    struct Doc;
+    Doc::openapi()
 }
 
 #[cfg(test)]

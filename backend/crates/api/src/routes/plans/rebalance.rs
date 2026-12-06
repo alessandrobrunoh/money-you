@@ -11,6 +11,7 @@ use rust_decimal::Decimal;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
@@ -36,10 +37,11 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/{account_id}/rebalance/apply", post(apply))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RebalanceRequest {
     /// New money for this month (≥ 0).
+    #[schema(example = 500)]
     pub amount: Decimal,
     pub mode: Mode,
     /// Apply only: skip this month's plan items that are still to do ("invece del piano standard").
@@ -47,8 +49,10 @@ pub struct RebalanceRequest {
     pub replace_plan_items: bool,
 }
 
-#[derive(Debug, Serialize)]
+/// One asset category before and after the moves.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RebalanceCategory)]
 pub struct CategoryMove {
     pub category_id: Uuid,
     pub key: String,
@@ -64,18 +68,22 @@ pub struct CategoryMove {
     pub after_pct: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RebalanceMove)]
 pub struct Move {
     pub category_id: Uuid,
     pub label: String,
     /// `buy` or `sell`.
+    #[schema(value_type = String, example = "buy")]
     pub side: &'static str,
     pub amount: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+/// The moves that bring the portfolio towards the active plan's targets, with adherence before and after.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RebalancePreview)]
 pub struct Preview {
     pub plan_id: Uuid,
     pub mode: Mode,
@@ -90,14 +98,34 @@ pub struct Preview {
     pub moves: Vec<Move>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RebalanceApplied)]
 pub struct Applied {
     pub preview: Preview,
+    /// The current month with the `rebalance` items added.
     pub run: RunDto,
 }
 
-async fn preview(
+/// Compute the moves without saving anything.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/rebalance/preview",
+    operation_id = "previewRebalance",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = RebalanceRequest,
+    responses(
+        (status = 200, description = "Anteprima del ribilanciamento", body = Preview),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il conto non ha un piano attivo", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Importo non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn preview(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -109,7 +137,25 @@ async fn preview(
     Ok(Json(compute(&state, account_id, &req).await?))
 }
 
-async fn apply(
+/// Add the moves to the current month as `rebalance` items (replacing earlier ones still to do). Nothing is traded.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/rebalance/apply",
+    operation_id = "applyRebalance",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = RebalanceRequest,
+    responses(
+        (status = 200, description = "Mosse aggiunte al piano del mese", body = Applied),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Nessun piano attivo o mese chiuso", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Importo non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn apply(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,

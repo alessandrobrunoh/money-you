@@ -13,6 +13,7 @@ use sea_orm::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -39,9 +40,12 @@ pub fn router() -> Router<AppState> {
 /// How the server verified the signer: strong auth is a password (or TOTP) re-entry on the session.
 const SIGN_METHOD: &str = "password";
 
-#[derive(Debug, Default, Deserialize, Validate)]
+/// Optional note attached to an approval or a rejection.
+#[derive(Debug, Default, Deserialize, Validate, ToSchema)]
+#[schema(as = PlanDecisionRequest)]
 pub struct DecisionBody {
     #[validate(length(max = 1000))]
+    #[schema(max_length = 1000)]
     pub comment: Option<String>,
 }
 
@@ -50,8 +54,27 @@ async fn lock_plan(txn: &DatabaseTransaction, plan_id: Uuid) -> ApiResult<plan_v
     plan_versions::Entity::find_by_id(plan_id).lock_exclusive().one(txn).await?.ok_or(ApiError::NotFound("plan"))
 }
 
-/// Send a draft for approval. With a single holder (who submits) it goes straight into force.
-async fn submit(
+/// Send a draft for approval. With a single holder (who submits) it goes straight into force. Needs strong auth.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/plans/{plan_id}/submit",
+    operation_id = "submitPlan",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("plan_id" = Uuid, Path, description = "Bozza del piano"),
+    ),
+    responses(
+        (status = 200, description = "Piano inviato per l'approvazione, oppure già in vigore o programmato", body = PlanDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante, conto in sola lettura o conferma dell'identità richiesta", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il piano non è una bozza", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Bozza incompleta: target o voci mancanti", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn submit(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
@@ -109,7 +132,28 @@ async fn submit(
     Ok(Json(build_detail(&state, &ctx, plan).await?))
 }
 
-async fn approve(
+/// Approve a pending version as one of its holders. The last approval puts it into force. Needs strong auth.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/plans/{plan_id}/approve",
+    operation_id = "approvePlan",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("plan_id" = Uuid, Path, description = "Piano in attesa di approvazione"),
+    ),
+    request_body = Option<DecisionBody>,
+    responses(
+        (status = 200, description = "Approvazione registrata", body = PlanDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Non sei tra chi approva, conto in sola lettura o conferma dell'identità richiesta", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Piano non in attesa o decisione già presa", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Commento troppo lungo", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn approve(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
@@ -118,7 +162,28 @@ async fn approve(
     decide(state, user, account_id, plan_id, body.map(|b| b.0).unwrap_or_default(), true).await
 }
 
-async fn reject(
+/// Reject a pending version as one of its holders: the version becomes `rejected`. Needs strong auth.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/plans/{plan_id}/reject",
+    operation_id = "rejectPlan",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("plan_id" = Uuid, Path, description = "Piano in attesa di approvazione"),
+    ),
+    request_body = Option<DecisionBody>,
+    responses(
+        (status = 200, description = "Piano rifiutato", body = PlanDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Non sei tra chi approva, conto in sola lettura o conferma dell'identità richiesta", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Piano non in attesa o decisione già presa", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Commento troppo lungo", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn reject(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, plan_id)): Path<(Uuid, Uuid)>,
@@ -187,7 +252,25 @@ async fn decide(
 }
 
 /// The submitter takes a pending version back; it cannot be resubmitted (duplicate it as a new draft).
-async fn withdraw(
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/plans/{plan_id}/withdraw",
+    operation_id = "withdrawPlan",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("plan_id" = Uuid, Path, description = "Piano in attesa di approvazione"),
+    ),
+    responses(
+        (status = 200, description = "Piano ritirato", body = PlanDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Solo chi ha inviato il piano può ritirarlo", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o piano non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il piano non è in attesa di approvazione", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn withdraw(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, plan_id)): Path<(Uuid, Uuid)>,

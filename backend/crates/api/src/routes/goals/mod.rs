@@ -23,6 +23,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -57,8 +58,10 @@ const MAX_AMOUNT: Decimal = Decimal::from_parts(3_567_587_328, 232, 0, false, 0)
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Clone, Serialize)]
+/// A monthly amount earmarked for the goal: a plan item, or a labelled amount (e.g. from the budget).
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = GoalFundingSource)]
 pub struct FundingDto {
     pub id: Uuid,
     pub plan_item_id: Option<Uuid>,
@@ -66,19 +69,30 @@ pub struct FundingDto {
     pub monthly_amount: Decimal,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Goal)]
 pub struct GoalDto {
     pub id: Uuid,
     pub account_id: Uuid,
+    #[schema(example = "Fondo emergenze")]
     pub name: String,
+    #[schema(example = "flag")]
     pub icon: String,
+    #[schema(example = "primary")]
     pub color: String,
+    /// `standard`, `emergency_fund`, `retirement`.
+    #[schema(example = "standard")]
     pub kind: String,
     pub target_amount: Decimal,
+    /// Target month (`YYYY-MM-01`).
     pub deadline: Option<NaiveDate>,
+    /// `liquid`, `balanced`, `growth`.
+    #[schema(example = "balanced")]
     pub holding_policy: String,
+    /// Expected yearly return, -10 to 30.
     pub expected_return_pct: Decimal,
+    /// Labelled share of the account's holdings put aside for the goal.
     pub saved_amount: Decimal,
     pub achieved_at: Option<DateTime<FixedOffset>>,
     pub archived_at: Option<DateTime<FixedOffset>>,
@@ -88,10 +102,12 @@ pub struct GoalDto {
     pub projection: Projection,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = GoalCoherenceWarning)]
 pub struct CoherenceWarning {
     /// `no_active_plan`, `funding_exceeds_plan`, `funding_exceeds_item`, `source_not_in_active_plan`.
+    #[schema(value_type = String, example = "funding_exceeds_item")]
     pub code: &'static str,
     pub message: String,
     pub plan_item_id: Option<Uuid>,
@@ -101,8 +117,9 @@ pub struct CoherenceWarning {
 }
 
 /// Goal funding against the plan (D6): goals earmark plan items, they do not add money.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = GoalCoherence)]
 pub struct Coherence {
     pub plan_id: Option<Uuid>,
     pub plan_monthly_amount: Option<Decimal>,
@@ -113,17 +130,20 @@ pub struct Coherence {
     pub warnings: Vec<CoherenceWarning>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = GoalSummary)]
 pub struct Summary {
     pub total_saved: Decimal,
+    /// Σ monthly funding.
     pub total_monthly: Decimal,
     /// Reached or on track.
     pub on_track: usize,
     pub total: usize,
 }
 
-#[derive(Debug, Serialize)]
+/// An account's goals with totals and the coherence check against its plan.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalList {
     pub goals: Vec<GoalDto>,
@@ -131,7 +151,8 @@ pub struct GoalList {
     pub coherence: Coherence,
 }
 
-#[derive(Debug, Serialize)]
+/// A goal with the account's coherence check.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalDetail {
     #[serde(flatten)]
@@ -139,7 +160,7 @@ pub struct GoalDetail {
     pub coherence: Coherence,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountGoals {
     pub account_id: Uuid,
@@ -148,15 +169,18 @@ pub struct AccountGoals {
     pub coherence: Coherence,
 }
 
-#[derive(Debug, Serialize)]
+/// The active goals of every account the caller can see in the household.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HouseholdGoals {
     pub accounts: Vec<AccountGoals>,
     pub summary: Summary,
 }
 
-#[derive(Debug, Serialize)]
+/// Money put aside for a goal (negative = withdrawn).
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = GoalContribution)]
 pub struct ContributionDto {
     pub id: Uuid,
     pub day: NaiveDate,
@@ -182,65 +206,95 @@ impl From<goal_contributions::Model> for ContributionDto {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = GoalContributionResult)]
 pub struct ContributionResult {
     pub contribution: ContributionDto,
+    /// The goal after the contribution.
     pub goal: GoalDto,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
+    /// List the archived goals instead of the active ones.
     #[serde(default)]
     pub archived: bool,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateGoal {
     #[validate(length(min = 1, max = 80))]
+    #[schema(min_length = 1, max_length = 80, example = "Fondo emergenze")]
     pub name: String,
+    /// Defaults to `flag`.
     #[validate(length(min = 1, max = 40))]
+    #[schema(min_length = 1, max_length = 40)]
     pub icon: Option<String>,
+    /// Defaults to `primary`.
     #[validate(length(min = 1, max = 40))]
+    #[schema(min_length = 1, max_length = 40)]
     pub color: Option<String>,
+    /// `standard` (default), `emergency_fund`, `retirement`.
     pub kind: Option<String>,
+    /// EUR, greater than 0.
+    #[schema(example = 10000)]
     pub target_amount: Decimal,
-    /// `YYYY-MM`.
+    /// `YYYY-MM`, not in the past.
+    #[schema(example = "2028-06")]
     pub deadline: Option<String>,
+    /// `liquid`, `balanced` (default), `growth`.
     pub holding_policy: Option<String>,
+    /// Expected yearly return, -10 to 30 (default 0).
     pub expected_return_pct: Option<Decimal>,
     /// Already put aside (a labelled share of existing holdings).
     pub saved_amount: Option<Decimal>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Goal changes; absent fields are kept, `null` clears `deadline`.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateGoal {
     #[validate(length(min = 1, max = 80))]
+    #[schema(min_length = 1, max_length = 80)]
     pub name: Option<String>,
     #[validate(length(min = 1, max = 40))]
+    #[schema(min_length = 1, max_length = 40)]
     pub icon: Option<String>,
     #[validate(length(min = 1, max = 40))]
+    #[schema(min_length = 1, max_length = 40)]
     pub color: Option<String>,
+    /// `standard`, `emergency_fund`, `retirement`.
     pub kind: Option<String>,
     pub target_amount: Option<Decimal>,
+    /// `YYYY-MM`, not in the past.
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, example = "2028-06")]
     pub deadline: Option<Option<String>>,
+    /// `liquid`, `balanced`, `growth`.
     pub holding_policy: Option<String>,
     pub expected_return_pct: Option<Decimal>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// A funding source: a plan item of the active or draft plan, or a labelled amount.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = GoalFundingInput)]
 pub struct FundingInput {
     pub plan_item_id: Option<Uuid>,
+    /// Required without `planItemId`; defaults to the plan item's label.
     #[validate(length(min = 1, max = 120))]
+    #[schema(min_length = 1, max_length = 120)]
     pub label: Option<String>,
+    /// EUR per month, ≥ 0; within what the plan item has free.
     pub monthly_amount: Decimal,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// The goal's full list of funding sources (at most 20).
+#[derive(Debug, Deserialize, Validate, ToSchema)]
+#[schema(as = PutGoalFunding)]
 pub struct PutFunding {
     #[validate(nested)]
     pub sources: Vec<FundingInput>,
@@ -248,14 +302,17 @@ pub struct PutFunding {
 
 const MAX_SOURCES: usize = 20;
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = NewGoalContribution)]
 pub struct NewContribution {
-    /// Positive to put aside, negative to withdraw.
+    /// Positive to put aside, negative to withdraw; not zero.
+    #[schema(example = 200)]
     pub amount: Decimal,
     /// Defaults to today.
     pub day: Option<NaiveDate>,
     #[validate(length(max = 500))]
+    #[schema(max_length = 500)]
     pub note: Option<String>,
 }
 
@@ -271,6 +328,17 @@ fn invalid(field: &str, code: &str, message: impl Into<String>) -> ApiError {
 // ---------- handlers ----------
 
 /// Every goal the caller can see across the household (6.1 "Famiglia · N conti").
+#[utoipa::path(
+    get,
+    path = "/goals",
+    operation_id = "listHouseholdGoals",
+    tag = "goals",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Obiettivi attivi dei conti visibili, per conto", body = HouseholdGoals),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn household_goals(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<HouseholdGoals>> {
     let hh = authz::household(&state.db, &user).await?;
     let mut accounts = Vec::new();
@@ -292,6 +360,21 @@ async fn household_goals(State(state): State<AppState>, user: AuthUser) -> ApiRe
     Ok(Json(HouseholdGoals { summary: summary(&all), accounts }))
 }
 
+/// The account's goals (active, or archived with `archived=true`) with totals and the coherence check.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/goals",
+    operation_id = "listGoals",
+    tag = "goals",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto"), ListQuery),
+    responses(
+        (status = 200, description = "Obiettivi del conto", body = GoalList),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list(
     State(state): State<AppState>,
     user: AuthUser,
@@ -305,6 +388,24 @@ async fn list(
     Ok(Json(GoalList { summary: summary(&goals), coherence: coherence(&state.db, account_id).await?, goals }))
 }
 
+/// Create a goal; it starts without funding sources.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/goals",
+    operation_id = "createGoal",
+    tag = "goals",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateGoal,
+    responses(
+        (status = 201, description = "Obiettivo creato", body = GoalDetail),
+        (status = 400, description = "Scadenza non valida", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn create(
     State(state): State<AppState>,
     user: AuthUser,
@@ -354,6 +455,24 @@ async fn create(
     Ok((StatusCode::CREATED, Json(goal_detail(&state, goal).await?)))
 }
 
+/// One goal with its projection and the account's coherence check.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/goals/{goal_id}",
+    operation_id = "getGoal",
+    tag = "goals",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("goal_id" = Uuid, Path, description = "Obiettivo"),
+    ),
+    responses(
+        (status = 200, description = "Obiettivo", body = GoalDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o obiettivo non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn detail(
     State(state): State<AppState>,
     user: AuthUser,
@@ -365,6 +484,28 @@ async fn detail(
     Ok(Json(goal_detail(&state, goal).await?))
 }
 
+/// Edit an active goal.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/goals/{goal_id}",
+    operation_id = "updateGoal",
+    tag = "goals",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("goal_id" = Uuid, Path, description = "Obiettivo"),
+    ),
+    request_body = UpdateGoal,
+    responses(
+        (status = 200, description = "Obiettivo aggiornato", body = GoalDetail),
+        (status = 400, description = "Scadenza non valida", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o obiettivo non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "L'obiettivo è archiviato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn update(
     State(state): State<AppState>,
     user: AuthUser,
@@ -420,6 +561,25 @@ async fn update(
     Ok(Json(goal_detail(&state, goal).await?))
 }
 
+/// Archive a goal: it becomes read-only and stops counting in the coherence check.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/goals/{goal_id}/archive",
+    operation_id = "archiveGoal",
+    tag = "goals",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("goal_id" = Uuid, Path, description = "Obiettivo"),
+    ),
+    responses(
+        (status = 200, description = "Obiettivo archiviato", body = GoalDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o obiettivo non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "L'obiettivo è già archiviato", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn archive(
     State(state): State<AppState>,
     user: AuthUser,
@@ -442,6 +602,26 @@ async fn archive(
 /// Replace the funding sources. A linked plan item must belong to the account's active or draft plan, and the
 /// sources of all the account's active goals together cannot earmark more than the item's monthly amount: over-booking
 /// is a 422 on `monthlyAmount` (code `exceeds_item`) saying how much of the item is still free.
+#[utoipa::path(
+    put,
+    path = "/accounts/{account_id}/goals/{goal_id}/funding",
+    operation_id = "putGoalFunding",
+    tag = "goals",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("goal_id" = Uuid, Path, description = "Obiettivo"),
+    ),
+    request_body = PutFunding,
+    responses(
+        (status = 200, description = "Fonti aggiornate", body = GoalDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o obiettivo non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "L'obiettivo è archiviato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Fonti non valide o voce del piano già impegnata (`exceeds_item`)", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn put_funding(
     State(state): State<AppState>,
     user: AuthUser,
@@ -519,6 +699,24 @@ async fn put_funding(
     Ok(Json(goal_detail(&state, goal).await?))
 }
 
+/// The goal's contributions, newest first (at most 500).
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/goals/{goal_id}/contributions",
+    operation_id = "listGoalContributions",
+    tag = "goals",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("goal_id" = Uuid, Path, description = "Obiettivo"),
+    ),
+    responses(
+        (status = 200, description = "Versamenti e prelievi, dal più recente", body = Vec<ContributionDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o obiettivo non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list_contributions(
     State(state): State<AppState>,
     user: AuthUser,
@@ -538,6 +736,26 @@ async fn list_contributions(
 }
 
 /// Record money put aside (or withdrawn). Reaching the target sets `achievedAt`; falling below clears it.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/goals/{goal_id}/contributions",
+    operation_id = "addGoalContribution",
+    tag = "goals",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("goal_id" = Uuid, Path, description = "Obiettivo"),
+    ),
+    request_body = NewContribution,
+    responses(
+        (status = 201, description = "Versamento registrato", body = ContributionResult),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o obiettivo non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "L'obiettivo è archiviato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Importo zero o prelievo oltre quanto messo da parte", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn contribute(
     State(state): State<AppState>,
     user: AuthUser,
@@ -892,5 +1110,30 @@ pub async fn coherence(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult
 
 /// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    utoipa::openapi::OpenApi::default()
+    #[derive(OpenApi)]
+    #[openapi(
+        paths(household_goals, list, create, detail, update, archive, put_funding, list_contributions, contribute,),
+        components(schemas(
+            FundingDto,
+            GoalDto,
+            CoherenceWarning,
+            Coherence,
+            Summary,
+            GoalList,
+            GoalDetail,
+            AccountGoals,
+            HouseholdGoals,
+            ContributionDto,
+            ContributionResult,
+            CreateGoal,
+            UpdateGoal,
+            FundingInput,
+            PutFunding,
+            NewContribution,
+            Projection,
+            GoalStatus,
+        ))
+    )]
+    struct Doc;
+    Doc::openapi()
 }

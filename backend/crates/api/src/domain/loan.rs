@@ -53,8 +53,10 @@ pub fn runs_in(first_due: NaiveDate, n: u32, month: NaiveDate) -> bool {
     n > 0 && m >= first && m <= month::start_of(last_due_date(first_due, n))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// One row of the amortisation schedule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = LoanInstalment)]
 pub struct Instalment {
     /// 1-based instalment number.
     pub number: u32,
@@ -94,8 +96,9 @@ pub fn schedule(principal: Decimal, tan_pct: Decimal, n: u32, first_due: NaiveDa
 }
 
 /// Where a loan stands on `today`: instalments due on or before it count as paid.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = LoanProgress)]
 pub struct Progress {
     pub paid_instalments: u32,
     pub remaining_instalments: u32,

@@ -4,6 +4,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::TestApp;
+use serde_json::Value;
 
 #[tokio::test]
 async fn openapi_document_is_served() {
@@ -52,6 +53,151 @@ async fn auth_routes_are_documented() {
     let schemas = &doc["components"]["schemas"];
     for name in ["LoginRequest", "TokenResponse", "MfaChallenge", "MeResponse", "MeUser", "DeviceSession"] {
         assert!(schemas[name].is_object(), "schema {name}");
+    }
+}
+
+/// Every listed operation is documented, signed in with the bearer scheme, and its 4xx answers use the error body.
+fn assert_documented(doc: &Value, operations: &[(&str, &str)]) {
+    let paths = &doc["paths"];
+    for (path, method) in operations {
+        let op = &paths[*path][*method];
+        assert!(op.is_object(), "{method} {path} is documented");
+        assert!(op["security"][0]["bearer"].is_array(), "{method} {path} needs the bearer scheme");
+        let responses = op["responses"].as_object().expect("responses");
+        for (status, response) in responses.iter().filter(|(status, _)| status.starts_with('4')) {
+            assert_eq!(
+                response["content"]["application/json"]["schema"]["$ref"], "#/components/schemas/ErrorResponse",
+                "{method} {path} {status} uses the error body"
+            );
+        }
+    }
+}
+
+async fn openapi_doc() -> Value {
+    let app = TestApp::new().await;
+    let (status, doc) = app.send(Method::GET, "/openapi.json", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    doc
+}
+
+#[tokio::test]
+async fn plans_routes_are_documented() {
+    let doc = openapi_doc().await;
+    assert_documented(
+        &doc,
+        &[
+            ("/accounts/{account_id}/plans", "get"),
+            ("/accounts/{account_id}/plans", "post"),
+            ("/accounts/{account_id}/plans/{plan_id}", "get"),
+            ("/accounts/{account_id}/plans/{plan_id}", "patch"),
+            ("/accounts/{account_id}/plans/{plan_id}", "delete"),
+            ("/accounts/{account_id}/plans/{plan_id}/targets", "put"),
+            ("/accounts/{account_id}/plans/{plan_id}/items", "put"),
+            ("/accounts/{account_id}/plans/{plan_id}/diff", "get"),
+            ("/accounts/{account_id}/plans/{plan_id}/submit", "post"),
+            ("/accounts/{account_id}/plans/{plan_id}/approve", "post"),
+            ("/accounts/{account_id}/plans/{plan_id}/reject", "post"),
+            ("/accounts/{account_id}/plans/{plan_id}/withdraw", "post"),
+            ("/accounts/{account_id}/monthly-runs", "get"),
+            ("/accounts/{account_id}/monthly-runs/current", "get"),
+            ("/accounts/{account_id}/monthly-runs/{run}", "get"),
+            ("/accounts/{account_id}/monthly-runs/{run}/items", "post"),
+            ("/accounts/{account_id}/monthly-runs/{run}/items/{item_id}", "patch"),
+            ("/accounts/{account_id}/monthly-runs/{run}/close", "post"),
+            ("/accounts/{account_id}/rebalance/preview", "post"),
+            ("/accounts/{account_id}/rebalance/apply", "post"),
+        ],
+    );
+    let schemas = &doc["components"]["schemas"];
+    for name in [
+        "PlanSummary",
+        "PlanItem",
+        "PlanDetail",
+        "PlanDiff",
+        "PlanApproval",
+        "MonthlyRun",
+        "MonthlyRunItem",
+        "RebalancePreview",
+        "RebalanceMode",
+        "Allocation",
+    ] {
+        assert!(schemas[name].is_object(), "schema {name}");
+    }
+}
+
+#[tokio::test]
+async fn goals_routes_are_documented() {
+    let doc = openapi_doc().await;
+    assert_documented(
+        &doc,
+        &[
+            ("/goals", "get"),
+            ("/accounts/{account_id}/goals", "get"),
+            ("/accounts/{account_id}/goals", "post"),
+            ("/accounts/{account_id}/goals/{goal_id}", "get"),
+            ("/accounts/{account_id}/goals/{goal_id}", "patch"),
+            ("/accounts/{account_id}/goals/{goal_id}/archive", "post"),
+            ("/accounts/{account_id}/goals/{goal_id}/funding", "put"),
+            ("/accounts/{account_id}/goals/{goal_id}/contributions", "get"),
+            ("/accounts/{account_id}/goals/{goal_id}/contributions", "post"),
+        ],
+    );
+    let schemas = &doc["components"]["schemas"];
+    for name in ["Goal", "GoalDetail", "GoalList", "GoalCoherence", "GoalProjection", "GoalStatus", "GoalContribution"]
+    {
+        assert!(schemas[name].is_object(), "schema {name}");
+    }
+}
+
+#[tokio::test]
+async fn budget_routes_are_documented() {
+    let doc = openapi_doc().await;
+    assert_documented(
+        &doc,
+        &[
+            ("/accounts/{account_id}/budget/{month}", "get"),
+            ("/accounts/{account_id}/budget/{month}", "put"),
+            ("/accounts/{account_id}/budget/{month}/days", "get"),
+            ("/accounts/{account_id}/budget/categories", "get"),
+            ("/accounts/{account_id}/budget/categories", "post"),
+            ("/accounts/{account_id}/budget/categories/{id}", "patch"),
+            ("/accounts/{account_id}/budget/categories/{id}", "delete"),
+            ("/accounts/{account_id}/expenses", "get"),
+            ("/accounts/{account_id}/expenses", "post"),
+            ("/accounts/{account_id}/expenses/{id}", "patch"),
+            ("/accounts/{account_id}/expenses/{id}", "delete"),
+            ("/accounts/{account_id}/recurring-costs", "get"),
+            ("/accounts/{account_id}/recurring-costs", "post"),
+            ("/accounts/{account_id}/recurring-costs/calendar", "get"),
+            ("/accounts/{account_id}/recurring-costs/{id}", "patch"),
+            ("/accounts/{account_id}/recurring-costs/{id}", "delete"),
+            ("/accounts/{account_id}/loans", "get"),
+            ("/accounts/{account_id}/loans", "post"),
+            ("/accounts/{account_id}/loans/{id}", "get"),
+            ("/accounts/{account_id}/loans/{id}", "patch"),
+            ("/accounts/{account_id}/loans/{id}", "delete"),
+            ("/accounts/{account_id}/loans/{id}/schedule", "get"),
+        ],
+    );
+    let schemas = &doc["components"]["schemas"];
+    for name in
+        ["BudgetSummary", "BudgetCategory", "Expense", "RecurringCost", "RecurringCalendar", "Loan", "LoanSchedule"]
+    {
+        assert!(schemas[name].is_object(), "schema {name}");
+    }
+}
+
+/// Handlers share names across modules (`list`, `create`…); their operation ids must not collide.
+#[tokio::test]
+async fn operation_ids_are_unique() {
+    let doc = openapi_doc().await;
+    let mut seen = std::collections::HashSet::new();
+    for (path, item) in doc["paths"].as_object().expect("paths") {
+        for (method, op) in item.as_object().expect("path item") {
+            if let Some(id) = op["operationId"].as_str() {
+                assert!(seen.insert(id.to_owned()), "operationId `{id}` of {method} {path} is used twice");
+            }
+        }
     }
 }
 

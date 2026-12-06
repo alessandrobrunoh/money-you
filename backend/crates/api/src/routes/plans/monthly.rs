@@ -20,6 +20,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -54,18 +55,26 @@ const QUANTITY_DP: u32 = 8;
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Serialize)]
+/// One item of the month: a plan item frozen when the month was opened, a one-off or a rebalance move.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = MonthlyRunItem)]
 pub struct RunItemDto {
     pub id: Uuid,
     pub plan_item_id: Option<Uuid>,
     pub label: String,
+    /// The plan item kinds, or `rebalance`.
+    #[schema(example = "investment")]
     pub kind: String,
     pub category_id: Option<Uuid>,
     /// Frozen when the month was opened. Sells from a rebalance are negative.
     pub amount: Decimal,
     pub due_day: Option<i32>,
+    /// `todo`, `done`, `paused`, `skipped`.
+    #[schema(example = "todo")]
     pub state: String,
+    /// `plan`, `manual`, `rebalance`.
+    #[schema(example = "plan")]
     pub source: String,
     /// The transaction recorded when the item was marked done on a holding.
     pub transaction_id: Option<Uuid>,
@@ -98,8 +107,9 @@ impl From<monthly_run_items::Model> for RunItemDto {
     }
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Serialize, PartialEq, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = MonthlyRunProgress)]
 pub struct Progress {
     /// Σ amounts of the items that are not skipped.
     pub planned: Decimal,
@@ -114,11 +124,17 @@ pub struct Progress {
     pub days_left: u32,
 }
 
-#[derive(Debug, Serialize)]
+/// "Piano del mese": one month of the active plan, with its items and progress.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = MonthlyRun)]
 pub struct RunDto {
     pub id: Uuid,
+    /// `YYYY-MM`.
+    #[schema(example = "2026-12")]
     pub month: String,
+    /// `open` or `closed`.
+    #[schema(example = "open")]
     pub status: String,
     pub plan_version_id: Uuid,
     pub plan_name: String,
@@ -129,20 +145,27 @@ pub struct RunDto {
     pub items: Vec<RunItemDto>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = MonthlyRunSummary)]
 pub struct RunSummaryDto {
     pub id: Uuid,
+    /// `YYYY-MM`.
+    #[schema(example = "2026-12")]
     pub month: String,
+    /// `open` or `closed`.
     pub status: String,
     pub plan_version_id: Uuid,
     pub total_amount: Decimal,
     pub progress: Progress,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = UpdateMonthlyRunItem)]
 pub struct UpdateItem {
+    /// `todo`, `done`, `paused`, `skipped`.
+    #[schema(example = "done")]
     pub state: String,
     /// A holding of the account to record the operation on when the item is marked done.
     pub holding_id: Option<Uuid>,
@@ -150,22 +173,43 @@ pub struct UpdateItem {
     pub record_transaction: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// A one-off item for this month only.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = NewMonthlyRunItem)]
 pub struct NewItem {
     #[validate(length(min = 1, max = 120))]
+    #[schema(min_length = 1, max_length = 120)]
     pub label: String,
+    /// `spending`, `savings`, `investment`, `trading`.
+    #[schema(example = "savings")]
     pub kind: String,
     pub category_id: Option<Uuid>,
+    /// EUR, greater than 0.
     pub amount: Decimal,
     #[validate(range(min = 1, max = 31))]
+    #[schema(minimum = 1, maximum = 31)]
     pub due_day: Option<i32>,
 }
 
 // ---------- handlers ----------
 
 /// The last 12 runs, newest first (4.4 "Ultimi 12 mesi").
-async fn list(
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/monthly-runs",
+    operation_id = "listMonthlyRuns",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Ultimi 12 mesi, dal più recente", body = Vec<RunSummaryDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -194,7 +238,22 @@ async fn list(
 }
 
 /// The current month's run, opened from the active plan on first access (amounts are frozen then).
-async fn current(
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/monthly-runs/current",
+    operation_id = "getCurrentMonthlyRun",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Piano del mese corrente", body = RunDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante, o mese da aprire su un conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il conto non ha un piano attivo", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn current(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -211,8 +270,26 @@ async fn current(
     Ok(Json(build(&state.db, run).await?))
 }
 
-/// `YYYY-MM` or the run id.
-async fn by_key(
+/// One run, by month (`YYYY-MM`) or by id.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/monthly-runs/{run}",
+    operation_id = "getMonthlyRun",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("run" = String, Path, description = "Mese `YYYY-MM` oppure id del piano del mese", example = "2026-12"),
+    ),
+    responses(
+        (status = 200, description = "Piano del mese", body = RunDto),
+        (status = 400, description = "Mese non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o mese non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn by_key(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, key)): Path<(Uuid, String)>,
@@ -223,7 +300,30 @@ async fn by_key(
     Ok(Json(build(&state.db, run).await?))
 }
 
-async fn update_item(
+/// Change an item's state. Marking it `done` can record the operation on a holding and credits the goals it funds;
+/// moving it away from `done` reverses both.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/monthly-runs/{run}/items/{item_id}",
+    operation_id = "updateMonthlyRunItem",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("run" = String, Path, description = "Mese `YYYY-MM` oppure id del piano del mese", example = "2026-12"),
+        ("item_id" = Uuid, Path, description = "Voce del mese"),
+    ),
+    request_body = UpdateItem,
+    responses(
+        (status = 200, description = "Voce aggiornata; il piano del mese aggiornato", body = RunDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto, mese o voce non trovati", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Mese chiuso, voce registrata su un'altra posizione o strumento senza prezzo", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Stato o posizione non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update_item(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, key, item_id)): Path<(Uuid, String, Uuid)>,
@@ -394,7 +494,27 @@ async fn unrecord(txn: &DatabaseTransaction, ctx: &AccountCtx, tx_id: Uuid) -> A
 }
 
 /// A one-off item for this month only (not part of the plan).
-async fn add_item(
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/monthly-runs/{run}/items",
+    operation_id = "addMonthlyRunItem",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("run" = String, Path, description = "Mese `YYYY-MM` oppure id del piano del mese", example = "2026-12"),
+    ),
+    request_body = NewItem,
+    responses(
+        (status = 201, description = "Voce aggiunta; il piano del mese aggiornato", body = RunDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o mese non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il mese è chiuso", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn add_item(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, key)): Path<(Uuid, String)>,
@@ -442,7 +562,26 @@ async fn add_item(
     Ok((StatusCode::CREATED, Json(build(&state.db, run).await?)))
 }
 
-async fn close(
+/// Close the month: it becomes read-only.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/monthly-runs/{run}/close",
+    operation_id = "closeMonthlyRun",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("run" = String, Path, description = "Mese `YYYY-MM` oppure id del piano del mese", example = "2026-12"),
+    ),
+    responses(
+        (status = 200, description = "Mese chiuso", body = RunDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o mese non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il mese è già chiuso", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn close(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, key)): Path<(Uuid, String)>,

@@ -18,7 +18,7 @@ pub const LONG_TERM_MONTHS: u32 = 120;
 /// Under two years the horizon is short: keep the money liquid (6.3 advice).
 pub const SHORT_HORIZON_MONTHS: u32 = 24;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GoalStatus {
     Reached,
@@ -31,8 +31,10 @@ pub enum GoalStatus {
     Unfunded,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// When a goal is reached at its current funding and expected return, and whether that meets the deadline.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = GoalProjection)]
 pub struct Projection {
     pub monthly_funding: Decimal,
     pub expected_return_pct: Decimal,

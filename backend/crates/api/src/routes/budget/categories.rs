@@ -13,6 +13,7 @@ use sea_orm::{
     Set, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -31,12 +32,18 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/{account_id}/budget/categories/{id}", patch(update).delete(remove))
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A spending category with its monthly cap.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = BudgetCategory)]
 pub struct CategoryDto {
     pub id: Uuid,
+    #[schema(example = "Spesa")]
     pub label: String,
+    #[schema(example = "shopping_cart")]
     pub icon: String,
+    /// EUR per month.
+    #[schema(example = 450)]
     pub monthly_cap: Decimal,
     pub sort: i32,
 }
@@ -47,24 +54,36 @@ impl From<budget_categories::Model> for CategoryDto {
     }
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = CreateBudgetCategory)]
 pub struct CreateCategory {
     #[validate(length(min = 1, max = 80))]
+    #[schema(min_length = 1, max_length = 80, example = "Spesa")]
     pub label: String,
+    /// Defaults to `category`.
     #[validate(length(min = 1, max = 60))]
+    #[schema(min_length = 1, max_length = 60)]
     pub icon: Option<String>,
+    /// EUR per month, ≥ 0.
+    #[schema(example = 450)]
     pub monthly_cap: Decimal,
+    /// Defaults to after the last category.
     pub sort: Option<i32>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Category changes; absent fields are kept.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = UpdateBudgetCategory)]
 pub struct UpdateCategory {
     #[validate(length(min = 1, max = 80))]
+    #[schema(min_length = 1, max_length = 80)]
     pub label: Option<String>,
     #[validate(length(min = 1, max = 60))]
+    #[schema(min_length = 1, max_length = 60)]
     pub icon: Option<String>,
+    /// EUR per month, ≥ 0.
     pub monthly_cap: Option<Decimal>,
     pub sort: Option<i32>,
 }
@@ -88,7 +107,22 @@ pub async fn find(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiR
         .ok_or(ApiError::NotFound("budget category"))
 }
 
-async fn list(
+/// The account's budget categories in display order.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/budget/categories",
+    operation_id = "listBudgetCategories",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Categorie del budget", body = Vec<CategoryDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -97,7 +131,24 @@ async fn list(
     Ok(Json(load(&state.db, ctx.account_id()).await?.into_iter().map(Into::into).collect()))
 }
 
-async fn create(
+/// Add a budget category.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/budget/categories",
+    operation_id = "createBudgetCategory",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateCategory,
+    responses(
+        (status = 201, description = "Categoria creata", body = CategoryDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -137,7 +188,27 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn update(
+/// Edit a budget category.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/budget/categories/{id}",
+    operation_id = "updateBudgetCategory",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Categoria del budget"),
+    ),
+    request_body = UpdateCategory,
+    responses(
+        (status = 200, description = "Categoria aggiornata", body = CategoryDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o categoria non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -171,7 +242,24 @@ async fn update(
 }
 
 /// Delete a category; its expenses stay, uncategorised.
-async fn remove(
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/budget/categories/{id}",
+    operation_id = "deleteBudgetCategory",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Categoria del budget"),
+    ),
+    responses(
+        (status = 204, description = "Categoria eliminata; le sue spese restano senza categoria"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o categoria non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn remove(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
