@@ -32,7 +32,7 @@ Sorgenti principali:
 - `src/app/features/accounts/data/accounts-api.ts` — letture e scritture di 8.1–8.6 (`AccountsApi`)
 - `src/app/features/accounts/data/accounts.dto.ts` — DTO di membri, quote, inviti, approvazioni, policy figlio
 - `src/app/features/accounts/data/accounts.config.ts` — solo presentazione (forme, toni, etichette, ruoli
-  assegnabili, messaggi d'errore dei conflitti, `yearToDate`)
+  assegnabili, titoli delle richieste di approvazione)
 - `src/app/features/accounts/data/child-projection.ts` — proiezione e glide path del conto figlio (calcolati nel client)
 - `src/app/features/accounts/pages/*` — le sei pagine
 - `src/app/shared/ui/strong-auth-sheet/strong-auth-sheet.ts` — conferma password/TOTP per le azioni sensibili (D8)
@@ -77,11 +77,11 @@ riconosce dal corpo (le richieste di approvazione hanno `minApprovals` e `action
 | `invitationsResource` | `GET /accounts/{id}/invitations` | inviti pendenti non scaduti |
 | `childPolicyResource` | `GET /accounts/{id}/child-policy` | età, tutori, regole, obiettivo e PAC |
 | `accountGoalsResource` | `GET /accounts/{id}/goals` | obiettivo del conto figlio |
-| `portfolioResource` / `historyResource` | `GET /accounts/{id}/portfolio`, `/portfolio/history?range=1y` | 8.6 (quota azionaria, delta anno) |
+| `portfolioResource` / `historyResource` | `GET /accounts/{id}/portfolio`, `/portfolio/history?range=ytd` | 8.6 (quota azionaria, delta anno = `gain` dal 1° gennaio) |
 | `transactionsResource` | `GET /accounts/{id}/transactions?from=AAAA-01-01&limit=200` | contributi dell'anno (8.6) |
-| `approvalsResource` | `GET /approvals` | richieste multi-firma visibili al chiamante |
+| `approvalsResource` | `GET /approvals?scope=mine\|created\|all` | richieste multi-firma in attesa: da firmare (`mine`, 8.6), aperte dal chiamante (`created`) o entrambe (`all`, 8.4) |
 | `familyGoalsResource` | `GET /goals` | obiettivi di tutti i conti visibili (8.2) |
-| `familyExtrasResource` | `GET /accounts/{id}/shares` + `/portfolio/history?range=1y` per ogni conto | un conto che fallisce (es. senza `balance.view`) dà `null` invece di far fallire tutto |
+| `familyExtrasResource` | `GET /accounts/{id}/shares` + `/portfolio/history?range=ytd` per ogni conto | un conto che fallisce (es. senza `balance.view`) dà `null` invece di far fallire tutto |
 | `createAccount` | `POST /accounts` | strong auth se richiesta |
 | `addPerson` | `POST /household/persons` | figlio senza login |
 | `updateGrant` | `PATCH /accounts/{id}/grants/{grantId}` | `Outcome`: restringere un altro titolare → 202 |
@@ -94,8 +94,8 @@ riconosce dal corpo (le richieste di approvazione hanno `minApprovals` e `action
 Strong auth (D8): le pagine 8.3, 8.4 e 8.5 contengono uno `<mu-strong-auth-sheet>` e avvolgono le scritture in
 `auth().run(...)`. Se il server risponde `403 strong_auth_required` lo sheet chiede la password (o il codice TOTP se la
 verifica in due passaggi è attiva), chiama `POST /auth/strong-auth` e ripete l'azione una volta; se l'utente annulla,
-`run()` restituisce `undefined` e la pagina non fa nulla. I conflitti del backend (frasi in inglese) sono tradotti da
-`accountErrorMessage()`.
+`run()` restituisce `undefined` e la pagina non fa nulla. I messaggi d'errore del backend sono già in italiano: le
+pagine li mostrano con l'`errorMessage()` condiviso.
 
 ## Schermate
 
@@ -155,8 +155,8 @@ Sorgenti: `pages/family-page/*`; dati `HouseholdStore`, `familyExtrasResource`, 
   obiettivi condivisi.
 - **Cosa mostra**
   - Hero scuro: donut per conto, caption "N conti · M persone" (derivata dai dati), totale `familyTotal`, badge
-    "▲ € … · +x%" = guadagno di mercato da inizio anno (versamenti esclusi), sommato sui conti dallo storico a 1 anno
-    (`yearToDate()`).
+    "▲ € … · +x%" = guadagno di mercato da inizio anno (versamenti esclusi): somma dei `gain` dello storico
+    `range=ytd` di ogni conto, in percentuale sulla somma dei loro `startValue`.
   - Lista **Conti** (simulazioni e conti chiusi esclusi), per ognuno importo e quota sul totale:
     - personale: intitolato al proprietario (dalle quote, o "tu"), "Personale" o "Personale · sola lettura";
     - cointestato: nome del conto, sottotitolo con i titolari dalle quote ("Papà e Mamma");
@@ -221,7 +221,10 @@ Sorgenti: `pages/members-page/*`; dati `membersResource`, `sharesResource`, `inv
   - Inviti in attesa: "email · ruolo · scade tra N giorni", con "Annulla" (con `members.manage`).
   - Richieste da firmare su questo conto: "{titolo} · {chi} chiede la tua firma · approvazioni/minimo" con "Rifiuta" /
     "Approva".
-  - Avvisi locali per le modifiche inviate da qui e in attesa ("Modifica dei permessi in attesa di approvazione").
+  - Le richieste aperte dal chiamante su questo conto e ancora in attesa ("Modifica dei permessi in attesa di
+    approvazione · Giulia deve confermare · 1/2"), lette da `GET /approvals?scope=all` e quindi visibili anche dopo un
+    ricaricamento; una 202 appena ricevuta compare subito, prima che la lista si aggiorni. Le quote in attesa restano
+    nella loro card.
   - "Cosa può fare {persona}": switch legati ai permessi del grant (`PERMISSION_ROWS`).
 
 | Switch | Permesso | Nota |
@@ -266,7 +269,8 @@ Sorgenti: `pages/invite-page/*`; dati `HouseholdStore`, `invitationsResource`.
 - **A cosa serve**: invitare una persona a un conto, con ruolo e scadenza dell'accesso.
 - **Cosa mostra**: illustrazione; titolo "Chi vuoi invitare nel {nome conto}?"; campo email (con selettore contatti solo
   se il browser ha la Contact Picker API); ruoli in tile; scadenza come button group; callout "{Nome} riceverà un'email e
-  dovrà confermare la sua identità prima di accedere"; elenco degli inviti già in attesa, revocabili.
+  dovrà confermare la sua identità prima di accedere" (vero: creando l'invito il backend mette in coda un'email in
+  italiano con il link `{PUBLIC_APP_URL}/invitations/{token}`); elenco degli inviti già in attesa, revocabili.
 
 | Ruolo (`InviteRole`) | Grant creato all'accettazione | Conti che lo accettano |
 |---|---|---|
@@ -284,7 +288,7 @@ Chi non è titolare può invitare solo in sola lettura. Il ruolo si può presele
 |---|---|
 | Indietro | cronologia (fallback `/home`) |
 | Icona contatti | selettore contatti del sistema, se disponibile |
-| "Invia invito" (con `members.manage`, email valida) | `POST /accounts/{id}/invitations { email, role, permissionOverrides?, accessExpiry }` (strong auth) → sheet "invito creato" con il link monouso da copiare |
+| "Invia invito" (con `members.manage`, email valida) | `POST /accounts/{id}/invitations { email, role, permissionOverrides?, accessExpiry }` (strong auth) → sheet "invito creato": "Abbiamo inviato il link a {email}", con il link monouso da copiare se lo si vuole condividere anche a mano |
 | "Copia link" | copia `origin + link` negli appunti (diventa "Copiato") |
 | "Fatto" | `/accounts/{id}/members` |
 | "Annulla" su un invito in attesa | `DELETE /accounts/{id}/invitations/{invId}` |
@@ -292,7 +296,7 @@ Chi non è titolare può invitare solo in sola lettura. Il ruolo si può presele
 - **Logica e regole** (`invite-page.ts`)
   - Validazione email `^[^\s@]+@[^\s@]+\.[^\s@]+$`; nome dell'invitato derivato dalla parte locale dell'email.
   - Il backend rifiuta ruoli non ammessi sul tipo di conto, un secondo invito pendente per la stessa email e chi ha già
-    accesso (messaggi tradotti da `accountErrorMessage`).
+    accesso (con il messaggio italiano del server).
   - **Accettazione**: il link ha la forma `/invitations/{token}`. Il backend espone `GET /invitations/{token}` (anteprima
     pubblica: famiglia, conto, ruolo, chi invita, scadenza, senza importi; l'interceptor la tratta come pubblica),
     `POST /invitations/{token}/accept` e `.../decline` (utente autenticato con la stessa email dell'invito).
@@ -308,7 +312,7 @@ Sorgenti: `pages/child-account-page/*`, `data/child-projection.ts`; dati `childP
 - **Cosa mostra**
   - Top bar con nome del conto e "Tutore: tu" / "Tutori: tu e Mamma" (dai `guardians` della policy).
   - Hero verde: età nel badge a fiore, saldo (da `/accounts`), "▲/▼ € … quest'anno" (guadagno di mercato da inizio anno,
-    dallo storico), "N anni · M alla maggiore età".
+    `gain` dello storico `range=ytd`), "N anni · M alla maggiore età".
   - Card obiettivo: anello con il progresso dell'obiettivo del conto (o `saldo / targetAmount` della policy), "A 18 anni ·
     ott 2038" (data di nascita + età di passaggio), importo obiettivo (link a 6.3 se è un obiettivo vero), "Stima € … con
     PAC € …/mese", grafico con due serie: "Obiettivo" (tratteggiata, retta dal saldo di oggi all'obiettivo) e "Stima con
@@ -392,7 +396,8 @@ interface MemberDto { grantId; personId; displayName; personKind; householdRole;
   permissions; permissionOverrides; approvalThreshold: number | null; expiresAt; shareBp: number | null; grantedAt }
 interface SharesResponse { shares: { personId; displayName; shareBp; validFrom }[]; pending: ApprovalDto | null }
 interface ApprovalDto { id; accountId; accountName; action; subjectId; payload; requestedBy; minApprovals; approvals;
-  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'withdrawn'; expiresAt; myDecision }
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'withdrawn'; expiresAt;
+  decisions: { person; decision; decidedAt }[]; myDecision }
 interface InvitationDto { id; accountId; email; role: 'co_owner' | 'viewer' | 'guardian'; permissionOverrides; shareBp;
   accessExpiresAt; inviteExpiresAt; status; invitedBy; createdAt }
 interface CreatedInvitation extends InvitationDto { token: string; link: string }   // solo alla creazione
@@ -427,7 +432,7 @@ Rispetto alla proposta iniziale di questa scheda:
 | Permessi effettivi per conto | ruolo + override | server (`/auth/me`, `/accounts`, `/members`) |
 | Totale famiglia | `Σ totalValue` dei conti visibili, simulazioni escluse | client (`HouseholdStore`) |
 | Quota sul totale, "Di chi è" | da `totalValue` e `/shares` | client (8.2) |
-| Delta da inizio anno | `Δ (totalValue − netContributions)` sullo storico a 1 anno | client (`yearToDate`) |
+| Delta da inizio anno | `gain` = `Δ (totalValue − netContributions)` dal 1° gennaio (`range=ytd`) | server (8.2 somma i conti) |
 | Età, data di passaggio | da `birthDate` e policy | server (`beneficiaryAge`) + client |
 | Proiezione a 18 anni, glide path | `futureValue`, `glidePath` | client (`child-projection.ts`) |
 | Conto attivo, nascondi importi | preferenza per utente | server (`/me/preferences`) |
@@ -492,9 +497,9 @@ Tutte sotto `/api/v1`, autenticate salvo l'anteprima dell'invito.
 | `POST /accounts/{id}/invitations` | `{ email, role, permissionOverrides?, accessExpiry }` → `CreatedInvitation` | `members.manage` | 8.5 |
 | `DELETE /accounts/{id}/invitations/{iid}` | — | `members.manage` | 8.4, 8.5 |
 | `GET /accounts/{id}/child-policy` | → `ChildPolicyDto` | `account.view` | 8.6 |
-| `GET /approvals` · `POST /approvals/{id}/decide` | `{ decision }` → `ApprovalDto` | approvatore + strong auth | 8.4, 8.6 |
+| `GET /approvals?scope=` · `POST /approvals/{id}/decide` | `{ decision }` → `ApprovalDto` | approvatore + strong auth | 8.4, 8.6 |
 | `GET /goals` · `GET /accounts/{id}/goals` | → obiettivi | `account.view` | 8.2, 8.6 |
-| `GET /accounts/{id}/portfolio` · `/portfolio/history?range=1y` | → riepilogo, storico | `balance.view` | 8.2, 8.6 |
+| `GET /accounts/{id}/portfolio` · `/portfolio/history?range=ytd` | → riepilogo, storico | `balance.view` | 8.2, 8.6 |
 | `GET /accounts/{id}/transactions?from=&limit=` | → transazioni | `balance.view` | 8.6 |
 | `GET` · `PATCH /me/preferences` | `{ activeAccountId?, hideAmounts? }` | autenticato | 2.1, 8.1, 8.2 |
 

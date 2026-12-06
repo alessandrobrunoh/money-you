@@ -31,9 +31,10 @@ interface ContactsManager {
 
 /**
  * 8.5 Invita — email, role and access expiry. "Invia invito" creates the invitation
- * (`POST /accounts/{id}/invitations`) and shows the single-use link to share; "Fatto" returns to the members
- * screen. Pending invitations of the account are listed below and can be revoked. Roles are limited to the ones
- * the account accepts (co-owner on joint accounts, guardian on child accounts).
+ * (`POST /accounts/{id}/invitations`; the server emails the link to the invitee) and shows the single-use link so
+ * it can also be shared by hand; "Fatto" returns to the members screen. Pending invitations of the account are
+ * listed below and can be revoked. Roles are limited to the ones the account accepts (co-owner on joint accounts,
+ * guardian on child accounts).
  */
 @Component({
   selector: 'mu-invite-page',

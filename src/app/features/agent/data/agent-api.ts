@@ -23,7 +23,9 @@ import {
   SuggestionDto,
   SuggestionSnooze,
   ThreadDto,
+  UpdateMemoryDto,
   UpdateSettingsDto,
+  UpdateWakeDto,
   WakeDto,
 } from './agent.dto';
 import { isoWithOffset } from './agent-time';
@@ -167,6 +169,11 @@ export class AgentApi {
     return this.client.post<WakeDto>('/agent/wakes', body);
   }
 
+  /** Move or rename a pending wake; one that already ran, was skipped or cancelled is a 409. */
+  updateWake(id: string, body: UpdateWakeDto): Promise<WakeDto> {
+    return this.client.patch<WakeDto>(`/agent/wakes/${id}`, body);
+  }
+
   cancelWake(id: string): Promise<void> {
     return this.client.delete(`/agent/wakes/${id}`);
   }
@@ -202,6 +209,11 @@ export class AgentApi {
 
   createMemory(body: CreateMemoryDto): Promise<MemoryDto> {
     return this.client.post<MemoryDto>('/agent/memory', body);
+  }
+
+  /** Correct an entry in place (text, kind); its scope, source and author stay. */
+  updateMemory(id: string, body: UpdateMemoryDto): Promise<MemoryDto> {
+    return this.client.patch<MemoryDto>(`/agent/memory/${id}`, body);
   }
 
   deleteMemory(id: string): Promise<void> {
