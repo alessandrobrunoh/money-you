@@ -1,4 +1,9 @@
-<mu-top-app-bar title="Nuova automazione" />
+<mu-top-app-bar [title]="isEdit() ? 'Modifica automazione' : 'Nuova automazione'">
+  @if (isEdit() && canManage()) {
+    <button mu-icon-button icon="more_vert" label="Altre opzioni" [disabled]="!saved()" (click)="menu.toggle()"></button>
+    <mu-menu #menu [items]="menuItems" align="end" label="Opzioni automazione" (itemSelect)="onMenu($event.value)" />
+  }
+</mu-top-app-bar>
 
 <mu-page>
   <h1 class="heading">Descrivila a parole</h1>
@@ -14,10 +19,10 @@
 
   <div class="agent-head" aria-live="polite">
     <mu-list-icon icon="stars" shape="burst" tone="primary" filled [size]="32" [iconSize]="16" />
-    <span [class.mu-text-error]="!parsing() && !!problem()">{{ parsing() ? 'Sto capendo cosa vuoi…' : (problem() ?? 'Capito, ecco la regola') }}</span>
+    <span [class.mu-text-error]="headlineIsError()">{{ headline() }}</span>
   </div>
 
-  <div class="rule" [class.parsing]="parsing()" role="list" aria-label="Regola proposta">
+  <div class="rule" [class.parsing]="parsing() || loading()" role="list" aria-label="Regola proposta">
     @for (b of rule(); track b.step) {
       <mu-agent-b-rule-block role="listitem" [block]="b" (edit)="startEdit(b)" />
     }
@@ -27,8 +32,8 @@
 </mu-page>
 
 <mu-bottom-actions row>
-  <button mu-button="outlined" size="m" icon="play_arrow" [disabled]="parsing() || saving()" (click)="tryNow()">Prova ora</button>
-  <button mu-button size="m" icon="check" [disabled]="parsing() || saving()" (click)="activate()">Attiva</button>
+  <button mu-button="outlined" size="m" icon="play_arrow" [disabled]="blocked()" (click)="tryNow()">Prova ora</button>
+  <button mu-button size="m" icon="check" [disabled]="blocked()" (click)="activate()">{{ isEdit() ? 'Salva' : 'Attiva' }}</button>
 </mu-bottom-actions>
 
 <mu-bottom-sheet [(open)]="editOpen" [title]="'Modifica ' + (editingBlock()?.label ?? '').toLowerCase()">
@@ -39,6 +44,17 @@
   }
   <ng-container actions>
     <button mu-button="outlined" size="m" (click)="editOpen.set(false)">Annulla</button>
-    <button mu-button size="m" [disabled]="!draftTitle().trim()" (click)="saveEdit()">Salva</button>
+    <button mu-button size="m" [disabled]="!draftTitle().trim() || editBusy()" (click)="saveEdit()">Salva</button>
+  </ng-container>
+</mu-bottom-sheet>
+
+<mu-bottom-sheet [(open)]="confirmOpen" title="Eliminare l'automazione?">
+  <p class="confirm-text">L'agente non si sveglierà più per questa regola. Le esecuzioni e i report già fatti restano.</p>
+  @if (deleteError(); as e) {
+    <p class="mu-body-s mu-text-error edit-error" role="alert">{{ e }}</p>
+  }
+  <ng-container actions>
+    <button mu-button="outlined" size="m" (click)="confirmOpen.set(false)">Annulla</button>
+    <button mu-button="danger" size="m" icon="delete" [disabled]="deleting()" (click)="remove()">Elimina</button>
   </ng-container>
 </mu-bottom-sheet>

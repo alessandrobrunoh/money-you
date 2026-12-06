@@ -76,6 +76,23 @@ export interface AutomationSummaryDto {
   notifyDetail: string;
 }
 
+/**
+ * `POST /agent/automations/parse { text, accountId? }`: a draft validated like a saved automation, ready for
+ * `POST /agent/automations`. Nothing is saved. A sentence the agent cannot turn into a rule is a 422 on `text`.
+ */
+export interface AutomationDraftDto {
+  name: string;
+  /** The account the rule is tied to (the one sent, else the household's default account). */
+  accountId: string | null;
+  /** The sentence, kept as the automation's prompt. */
+  prompt: string;
+  trigger: AutomationDto['trigger'];
+  action: AutomationDto['action'];
+  notify: AutomationDto['notify'];
+  summary: AutomationSummaryDto | null;
+  costEur: number;
+}
+
 export interface CreateAutomationDto {
   accountId?: string | null;
   name: string;

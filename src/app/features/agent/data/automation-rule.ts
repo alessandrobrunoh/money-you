@@ -1,3 +1,4 @@
+import { ApiError, errorMessage } from '../../../core/api/api-error';
 import { formatNumber } from '../../../shared/format';
 import type { RuleBlock, RuleStep } from './agent.models';
 
@@ -5,8 +6,8 @@ import type { RuleBlock, RuleStep } from './agent.models';
  * Automation rules (7.11): the QUANDO / FA / AVVISA JSON accepted by `POST /agent/automations` (see
  * `backend/crates/api/src/routes/agent/rules.rs`), their Italian blocks, and a small keyword parser.
  *
- * LOCAL FALLBACK: `POST /agent/automations/parse` (natural language → rule) is not deployed yet; until it is, the
- * screen turns the text into a rule with `parseRuleText` below. The output is always a rule the server validates.
+ * Sentences are turned into rules by `POST /agent/automations/parse`. The keyword parser below is only the offline
+ * fallback, used when that request cannot reach the server; its output is always a rule the server validates.
  */
 
 export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
@@ -136,16 +137,17 @@ export function toBlocks(rule: RuleSpec, names: InstrumentNames = {}): RuleBlock
   ];
 }
 
-// ---------- API answer ----------
+// ---------- API ----------
 
-/** Accepts a `POST /agent/automations/parse` answer shaped like `{ trigger, action, notify? }` (or `{ rule: … }`). */
-export function ruleFromApi(body: unknown): RuleSpec | null {
-  const root = body && typeof body === 'object' ? (body as Record<string, unknown>) : null;
-  const r = root && root['rule'] && typeof root['rule'] === 'object' ? (root['rule'] as Record<string, unknown>) : root;
-  const trigger = r?.['trigger'] as TriggerSpec | undefined;
-  const action = r?.['action'] as ActionSpec | undefined;
+/**
+ * The rule of a saved automation or of a `POST /agent/automations/parse` draft (both are `{ trigger, action, notify }`
+ * as the server normalised them); `null` when the stored rule is not in a known shape.
+ */
+export function ruleFromApi(r: { trigger: unknown; action: unknown; notify?: unknown }): RuleSpec | null {
+  const trigger = r.trigger as TriggerSpec | undefined;
+  const action = r.action as ActionSpec | undefined;
   if (!trigger?.type || !action?.type) return null;
-  const notify = (r?.['notify'] as Partial<NotifySpec> | undefined) ?? {};
+  const notify = (r.notify as Partial<NotifySpec> | undefined) ?? {};
   return {
     trigger,
     action,
@@ -157,7 +159,36 @@ export function ruleFromApi(body: unknown): RuleSpec | null {
   };
 }
 
-// ---------- local keyword parser (fallback) ----------
+/** Instruments the QUANDO block names (to look their names up). */
+export function ruleInstrumentIds(rule: RuleSpec): string[] {
+  const t = rule.trigger;
+  if (t.type === 'price') return [t.instrumentId];
+  if (t.type === 'news') return t.instrumentIds ?? [];
+  return [];
+}
+
+/** The parse request never reached the server: the offline fallback may take over. */
+export function isOffline(err: unknown): boolean {
+  return ApiError.from(err).code === 'network';
+}
+
+/**
+ * Message for a failed parse or save. The parse endpoint's 422 carries its Italian explanation as a plain string
+ * under `details.text` ("non ho capito la regola: …"), which the generic field-error reader does not pick up.
+ */
+export function parseProblem(err: unknown): string {
+  const e = ApiError.from(err);
+  if (e.code === 'validation_failed' && e.details && typeof e.details === 'object') {
+    const text = (e.details as Record<string, unknown>)['text'];
+    const first = Array.isArray(text) ? text[0] : undefined;
+    if (typeof first === 'string' && first) return first.charAt(0).toLocaleUpperCase('it') + first.slice(1);
+  }
+  // The offline parser throws plain errors with an Italian message.
+  if (e.code === 'unknown') return e.message;
+  return errorMessage(err);
+}
+
+// ---------- local keyword parser (offline fallback) ----------
 
 const WEEKDAYS: [RegExp, Weekday][] = [
   [/luned[iì]/, 'mon'],
