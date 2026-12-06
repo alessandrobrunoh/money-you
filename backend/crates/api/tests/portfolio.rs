@@ -3,7 +3,8 @@ mod common;
 use axum::http::StatusCode;
 use chrono::{Datelike, Duration, Utc};
 use entity::{
-    account_grants, allocation_targets, asset_categories, instruments, persons, plan_versions, platforms, quotes,
+    account_grants, allocation_targets, asset_categories, instruments, persons, plan_versions, platforms,
+    portfolio_snapshots, quotes,
 };
 use rust_decimal::{Decimal, dec};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
@@ -766,4 +767,34 @@ async fn pac_and_alerts() {
     assert_eq!(off["triggered"], false);
     let (_, list) = user.get(&user.acct("/alerts")).await;
     assert_eq!(list.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn history_year_to_date_starts_on_1_january() {
+    let app = TestApp::new().await;
+    let user = app.register("Da inizio anno").await;
+    let today = Utc::now().with_timezone(&chrono_tz::Europe::Rome).date_naive();
+    let jan1 = chrono::NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap();
+    for (day, value) in [(jan1 - Duration::days(1), dec!(900)), (jan1, dec!(1000))] {
+        portfolio_snapshots::ActiveModel {
+            account_id: Set(user.account_id),
+            day: Set(day),
+            total_value: Set(value),
+            net_contributions: Set(value),
+            by_category: Set(json!({})),
+        }
+        .insert(&app.db)
+        .await
+        .unwrap();
+    }
+    let (status, history) = user.get(&user.acct("/portfolio/history?range=ytd")).await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert_eq!(history["range"], "ytd");
+    let days: Vec<&str> = history["points"].as_array().unwrap().iter().map(|p| p["day"].as_str().unwrap()).collect();
+    // 31 December is outside the window; 1 January is in (unless today is 1 January: only the live point then).
+    assert!(!days.contains(&(jan1 - Duration::days(1)).to_string().as_str()), "{days:?}");
+    if Utc::now().date_naive() > jan1 {
+        assert_eq!(days[0], jan1.to_string());
+    }
+    assert_eq!(history["points"].as_array().unwrap().last().unwrap()["live"], true);
 }
