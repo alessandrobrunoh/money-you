@@ -2,19 +2,23 @@
 //!
 //! The agent is household-scoped and acts with the permissions of the person it works for (D9): it reads only
 //! accounts where that person has `agent.use`, and everything dispositive becomes a suggestion that someone
-//! with `agent.approve` applies. It never moves money (D2). Reasoning goes through [`engine::AgentEngine`]
-//! (a deterministic mock in v1).
+//! with `agent.approve` applies. It never moves money (D2). Reasoning goes through [`engine::AgentEngine`]:
+//! a deterministic mock, or Claude ([`anthropic`]) when configured and allowed by the person's privacy mode
+//! ([`privacy`]). [`jobs::run_due_wakes`] runs the scheduled wakes.
 
 use axum::Router;
 
 use crate::state::AppState;
 
+pub mod anthropic;
 mod automations;
 mod chat;
 pub mod engine;
 pub mod jobs;
 mod memory;
 mod news;
+mod parse;
+pub mod privacy;
 mod reports;
 pub mod rules;
 mod runs;

@@ -1,7 +1,8 @@
 //! `/agent/wakes`: the calendar of the agent's wake-ups (7.10).
 //!
-//! Times are judged in the offset of the submitted timestamp (the client's local time): a wake at
-//! `2026-12-07T23:30:00+01:00` falls in quiet hours 22:00–07:00, and "per day" means that local day.
+//! Times are judged in the household's time zone (`agent_settings.timezone`, default `Europe/Rome`): with quiet
+//! hours 22:00–07:00 a wake at `2026-12-07T22:30:00Z` (23:30 in Rome) is refused, and "per day" means the local
+//! day there. Scheduled wakes of automations are created by [`super::jobs::run_due_wakes`].
 
 use axum::{
     Json, Router,
@@ -19,10 +20,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use validator::Validate;
 
-use super::{
-    settings::local_day_bounds,
-    shared::{self, fmt_time, validation},
-};
+use super::shared::{self, fmt_time, validation};
 use crate::{
     auth::AuthUser,
     error::{ApiError, ApiResult},
@@ -136,15 +134,22 @@ async fn create(
             .ok_or(ApiError::NotFound("automation"))?;
     }
     let settings = shared::load_settings(&state.db, scope.household_id()).await?;
-    if shared::in_quiet_hours(req.scheduled_at.time(), settings.quiet_from, settings.quiet_to) {
+    let tz = shared::household_tz(&settings);
+    let at = req.scheduled_at.with_timezone(&Utc);
+    if shared::in_quiet_hours(at.with_timezone(&tz).time(), settings.quiet_from, settings.quiet_to) {
         return Err(validation(
             "scheduledAt",
-            format!("falls in quiet hours {}–{}", fmt_time(settings.quiet_from), fmt_time(settings.quiet_to)),
+            format!(
+                "falls in quiet hours {}–{} ({})",
+                fmt_time(settings.quiet_from),
+                fmt_time(settings.quiet_to),
+                tz.name()
+            ),
         ));
     }
 
     let txn = state.db.begin().await?;
-    let (day_start, day_end) = local_day_bounds(req.scheduled_at);
+    let (day_start, day_end) = shared::local_day_bounds(at, tz);
     let that_day = wakes::Entity::find()
         .filter(wakes::Column::HouseholdId.eq(scope.household_id()))
         .filter(wakes::Column::Status.is_in(["pending", "running", "done"]))

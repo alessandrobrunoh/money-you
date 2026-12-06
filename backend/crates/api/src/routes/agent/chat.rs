@@ -20,7 +20,7 @@ use uuid::Uuid;
 use validator::Validate;
 
 use super::{
-    engine::{ChatRequest, engine},
+    engine::{ChatReply, ChatRequest},
     shared::{self, AgentScope},
 };
 use crate::{
@@ -78,7 +78,14 @@ pub struct ExchangeDto {
     pub message: MessageDto,
     pub reply: MessageDto,
     pub cost_eur: Decimal,
+    /// A proposal the answer created (or refreshed), to approve in `/agent/suggestions`.
+    pub suggestion_id: Option<Uuid>,
 }
+
+/// What the person reads when the model cannot answer (timeout, upstream error, refusal).
+const UNAVAILABLE: &str = "In questo momento non riesco a ragionare sui tuoi dati: il servizio del modello non \
+                           risponde. Riprova tra qualche minuto. Nel frattempo i numeri del portafoglio e del piano \
+                           sono sempre aggiornati nelle loro pagine.";
 
 #[derive(Debug, Default, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -170,7 +177,7 @@ async fn send(
     let scope = shared::scope(db, &user).await?;
     let thread = find(db, &scope, id).await?;
     let settings = shared::load_settings(db, scope.household_id()).await?;
-    shared::ensure_budget(db, &settings, engine().estimate_chat_cost()).await?;
+    let engine = shared::engine_for(&state, &scope).await?;
 
     let account = match req.account_id {
         Some(account_id) => {
@@ -190,8 +197,17 @@ async fn send(
         .map(|m| (m.role, m.content))
         .collect();
     history.reverse();
-    let reply =
-        engine().reply(&ChatRequest { message: content.clone(), history, ctx }).await.map_err(ApiError::Internal)?;
+    let request = ChatRequest { message: content.clone(), history, ctx };
+    shared::ensure_budget(db, &settings, engine.estimate_chat_cost(&request)).await?;
+    let reply = match engine.reply(&request).await {
+        Ok(reply) => reply,
+        Err(e) => {
+            // An upstream failure is not the caller's fault: answer kindly, bill nothing.
+            tracing::warn!(error = ?e, "agent chat engine failed");
+            ChatReply { content: UNAVAILABLE.into(), rich: None, suggestion: None, cost_eur: Decimal::ZERO, calls: 0 }
+        }
+    };
+    let account_id = request.ctx.portfolio.as_ref().map(|p| p.account_id);
 
     let txn = db.begin().await?;
     let asked_at = Utc::now();
@@ -222,7 +238,19 @@ async fn send(
     }
     am.updated_at = Set(Utc::now().into());
     let thread = am.update(&txn).await?;
-    shared::bump_usage(&txn, scope.household_id(), reply.cost_eur, reply.calls).await?;
+    let suggestion_id = match &reply.suggestion {
+        Some(s) => {
+            let id = shared::upsert_suggestion(&txn, scope.household_id(), account_id, None, s).await?;
+            if let Some(id) = id {
+                shared::audit_household(&txn, &scope, account_id, "agent.suggestion_proposed", Some(id), None).await?;
+            }
+            id
+        }
+        None => None,
+    };
+    if reply.calls > 0 || !reply.cost_eur.is_zero() {
+        shared::bump_usage(&txn, scope.household_id(), reply.cost_eur, reply.calls).await?;
+    }
     txn.commit().await?;
 
     Ok((
@@ -232,6 +260,7 @@ async fn send(
             message: message.into(),
             reply: answer.into(),
             cost_eur: reply.cost_eur,
+            suggestion_id,
         }),
     ))
 }

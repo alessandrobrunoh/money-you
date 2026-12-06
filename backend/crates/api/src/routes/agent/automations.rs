@@ -10,7 +10,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use entity::{automations, instruments};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,6 +18,8 @@ use uuid::Uuid;
 use validator::Validate;
 
 use super::{
+    engine::{CategoryRef, InstrumentRef, ParseOutcome, ParseRequest},
+    parse,
     rules::{self, Rule},
     runs::{self, RunDetail, RunSpec},
     shared::{self, AgentScope, validation},
@@ -31,6 +33,7 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/agent/automations", get(list).post(create))
+        .route("/agent/automations/parse", post(parse_text))
         .route("/agent/automations/{id}", get(detail).patch(update).delete(remove))
         .route("/agent/automations/{id}/toggle", post(toggle))
         .route("/agent/automations/{id}/run", post(run_now))
@@ -89,6 +92,31 @@ pub struct CreateAutomation {
     pub action: Value,
     pub notify: Option<Value>,
     pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParseAutomation {
+    #[validate(length(min = 1, max = 500))]
+    pub text: String,
+    /// Account the rule is about; defaults to the active account.
+    pub account_id: Option<Uuid>,
+}
+
+/// A validated automation the person can save as it is (`POST /agent/automations` with these fields).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftDto {
+    pub name: String,
+    pub account_id: Option<Uuid>,
+    /// The sentence, kept as the automation's prompt.
+    pub prompt: String,
+    pub trigger: Value,
+    pub action: Value,
+    pub notify: Value,
+    /// Italian labels of the QUANDO / FA / AVVISA blocks.
+    pub summary: Value,
+    pub cost_eur: rust_decimal::Decimal,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -259,8 +287,130 @@ async fn run_now(
         account,
         automation: Some((&automation, rule)),
     };
-    let detail = runs::execute(&state.db, &scope, spec).await?;
+    let detail = runs::execute(&state, &scope, spec, None).await?;
     Ok((StatusCode::CREATED, Json(detail)))
+}
+
+/// 7.11 "Sto capendo cosa vuoi…": turn a sentence into a validated draft. Nothing is saved; the person reviews
+/// the blocks and saves them with `POST /agent/automations`.
+async fn parse_text(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<ParseAutomation>,
+) -> ApiResult<Json<DraftDto>> {
+    req.validate()?;
+    let text = req.text.trim().to_owned();
+    if text.is_empty() {
+        return Err(validation("text", "must not be blank"));
+    }
+    let db = &state.db;
+    let scope = shared::scope(db, &user).await?;
+    let account = match req.account_id {
+        Some(id) => {
+            let ctx = shared::agent_account(db, &user, &scope, id).await?;
+            Some((ctx.account.clone(), ctx.permissions.clone()))
+        }
+        None => shared::default_account(db, &scope).await?.map(|a| (a.account, a.permissions)),
+    };
+    let categories = match &account {
+        Some((a, perms)) => shared::portfolio_snapshot(db, a, perms)
+            .await?
+            .categories
+            .into_iter()
+            .map(|c| CategoryRef { key: c.key, label: c.label, target_pct: c.target_pct })
+            .collect(),
+        None => vec![],
+    };
+    let parse_req = ParseRequest {
+        account_id: account.as_ref().map(|(a, _)| a.id),
+        instruments: candidate_instruments(db, &scope, &text).await?,
+        categories,
+        people: shared::people(db, &scope, account.as_ref().map(|(a, _)| a.id))
+            .await?
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect(),
+        text,
+    };
+    let settings = shared::load_settings(db, scope.household_id()).await?;
+    let engine = shared::engine_for(&state, &scope).await?;
+    shared::ensure_budget(db, &settings, engine.estimate_parse_cost(&parse_req)).await?;
+    let outcome = match engine.parse_automation(&parse_req).await {
+        Ok(o) => o,
+        Err(e) => {
+            // The model is unavailable: the keyword rules still understand the common sentences.
+            tracing::warn!(error = ?e, "automation parsing engine failed");
+            ParseOutcome { draft: parse::mock_parse(&parse_req), cost_eur: rust_decimal::Decimal::ZERO, calls: 0 }
+        }
+    };
+    if outcome.calls > 0 || !outcome.cost_eur.is_zero() {
+        shared::bump_usage(db, scope.household_id(), outcome.cost_eur, outcome.calls).await?;
+    }
+    let Some(draft) = outcome.draft else {
+        return Err(validation(
+            "text",
+            "non ho capito la regola: indica quando (un orario, un prezzo, un peso, una notizia) e cosa fare",
+        ));
+    };
+    let rule = rules::parse_rule(&draft.trigger, &draft.action, Some(&draft.notify), draft.account_id.is_some())?;
+    check_instruments(db, &rule).await?;
+    Ok(Json(DraftDto {
+        name: draft.name,
+        account_id: draft.account_id,
+        prompt: parse_req.text,
+        trigger: rule.trigger_json(),
+        action: rule.action_json(),
+        notify: rule.notify_json(),
+        summary: rule.describe(),
+        cost_eur: outcome.cost_eur,
+    }))
+}
+
+/// Instruments the sentence may name: those held in the caller's agent accounts, then catalog matches.
+async fn candidate_instruments(
+    db: &impl ConnectionTrait,
+    scope: &AgentScope,
+    text: &str,
+) -> ApiResult<Vec<InstrumentRef>> {
+    let held: Vec<Uuid> =
+        shared::held_instruments(db, scope.account_ids()).await?.into_iter().filter_map(|h| h.instrument_id).collect();
+    let mut out: Vec<InstrumentRef> = if held.is_empty() {
+        vec![]
+    } else {
+        instruments::Entity::find()
+            .filter(instruments::Column::Id.is_in(held))
+            .order_by_asc(instruments::Column::Name)
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|i| InstrumentRef { id: i.id, name: i.name, ticker: i.ticker })
+            .collect()
+    };
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .map(|w| w.to_lowercase())
+        .take(20)
+        .collect();
+    if !words.is_empty() {
+        let mut any = sea_orm::sea_query::Condition::any();
+        for w in &words {
+            any = any.add(sea_orm::sea_query::Expr::cust_with_values("lower(name) = $1", [w.clone()]));
+            any = any.add(sea_orm::sea_query::Expr::cust_with_values("lower(ticker) = $1", [w.clone()]));
+        }
+        let catalog = instruments::Entity::find()
+            .filter(any)
+            .order_by_asc(instruments::Column::CreatedAt)
+            .limit(10)
+            .all(db)
+            .await?;
+        for i in catalog {
+            if !out.iter().any(|o| o.id == i.id || o.name.eq_ignore_ascii_case(&i.name)) {
+                out.push(InstrumentRef { id: i.id, name: i.name, ticker: i.ticker });
+            }
+        }
+    }
+    Ok(out)
 }
 
 // ---------- helpers ----------

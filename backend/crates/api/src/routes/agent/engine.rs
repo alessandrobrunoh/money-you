@@ -3,8 +3,9 @@
 //! Handlers do the deterministic work (load the portfolio with the caller's permissions, compute values,
 //! weights and deviations, pick the news) and hand the engine a plain [`EngineContext`]. The engine only
 //! decides what to say and what to propose: it never touches the database and has no tool that moves money
-//! (D2/D9). v1 ships a deterministic, rule-based [`MockEngine`]; a real model provider implements
-//! [`AgentEngine`] and is returned by [`engine()`].
+//! (D2/D9). Two implementations exist: the deterministic, rule-based [`MockEngine`] and
+//! [`AnthropicEngine`](super::anthropic::AnthropicEngine), which calls Claude. [`select`] picks one per call from
+//! the configuration and the person's privacy mode.
 
 use std::{future::Future, pin::Pin};
 
@@ -13,7 +14,12 @@ use rust_decimal::{Decimal, RoundingStrategy, dec};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::rules::{ActionSpec, NotifyChannel, NotifySpec, TriggerSpec};
+use super::{
+    anthropic::AnthropicEngine,
+    parse,
+    rules::{ActionSpec, NotifyChannel, NotifySpec, TriggerSpec},
+};
+use crate::config::Config;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -21,23 +27,68 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// percentage comes from the context, never from the model.
 pub trait AgentEngine: Send + Sync {
     /// Model label shown next to costs ("modello cloud anonimizzato").
-    fn model_label(&self) -> &'static str;
+    fn model_label(&self) -> String;
     /// Cost estimate checked against the monthly budget before a run starts.
-    fn estimate_run_cost(&self) -> Decimal;
+    fn estimate_run_cost(&self, req: &RunRequest) -> Decimal;
     /// Cost estimate checked against the monthly budget before a chat reply.
-    fn estimate_chat_cost(&self) -> Decimal;
+    fn estimate_chat_cost(&self, req: &ChatRequest) -> Decimal;
+    /// Cost estimate checked against the monthly budget before parsing an automation sentence.
+    fn estimate_parse_cost(&self, req: &ParseRequest) -> Decimal;
     fn run<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, anyhow::Result<RunOutcome>>;
     fn reply<'a>(&'a self, req: &'a ChatRequest) -> BoxFuture<'a, anyhow::Result<ChatReply>>;
+    /// Turn an Italian sentence into an automation draft (7.11). The handler validates the draft again.
+    fn parse_automation<'a>(&'a self, req: &'a ParseRequest) -> BoxFuture<'a, anyhow::Result<ParseOutcome>>;
 }
 
-static MOCK: MockEngine = MockEngine;
+/// `user_preferences.ai_mode`: where the person allows their data to be processed (1.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivacyMode {
+    /// Nothing leaves the device: never call a cloud model.
+    OnDevice,
+    /// Cloud model with roles instead of names, no account names, percentages instead of amounts, no ids.
+    CloudAnonymized,
+    /// Cloud model with the data as it is.
+    CloudFull,
+}
 
-/// The engine handlers use. Swap the returned implementation to plug in a real provider.
-pub fn engine() -> &'static dyn AgentEngine {
-    &MOCK
+impl PrivacyMode {
+    /// Unknown values fall back to the safer default (`cloud_anonymized`).
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "on_device" => Self::OnDevice,
+            "cloud_full" => Self::CloudFull,
+            _ => Self::CloudAnonymized,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OnDevice => "sul dispositivo",
+            Self::CloudAnonymized => "cloud anonimizzato",
+            Self::CloudFull => "cloud completo",
+        }
+    }
+}
+
+/// The engine for one call: Claude when the provider is `anthropic` with a key and the person allows the cloud,
+/// otherwise the deterministic mock.
+pub fn select(config: &Config, mode: PrivacyMode) -> Box<dyn AgentEngine> {
+    match (&config.anthropic_api_key, config.ai_provider.as_str(), mode) {
+        (_, _, PrivacyMode::OnDevice) => Box::new(MockEngine),
+        (Some(key), "anthropic", mode) => Box::new(AnthropicEngine::new(key.clone(), config.ai_model.clone(), mode)),
+        _ => Box::new(MockEngine),
+    }
 }
 
 // ---------- context ----------
+
+/// A household member as the engine may mention them: the anonymizer replaces `name` with `role`.
+#[derive(Debug, Clone)]
+pub struct PersonRef {
+    pub name: String,
+    /// Italian role label: `titolare`, `cointestatario`, `familiare`, ...
+    pub role: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Autonomy {
@@ -94,7 +145,13 @@ pub struct NewsItem {
 #[derive(Debug, Clone)]
 pub struct EngineContext {
     pub now: DateTime<Utc>,
+    /// Today in the household's time zone.
+    pub today: NaiveDate,
     pub person_name: String,
+    /// The caller's role label (on the account when there is one).
+    pub person_role: String,
+    /// Everyone in the household, for the anonymizer.
+    pub people: Vec<PersonRef>,
     pub autonomy: Autonomy,
     pub portfolio: Option<PortfolioSnapshot>,
     pub memory: Vec<String>,
@@ -132,6 +189,52 @@ pub struct ChatRequest {
     /// Earlier messages of the thread, oldest first: (`user` | `agent`, content).
     pub history: Vec<(String, String)>,
     pub ctx: EngineContext,
+}
+
+/// An instrument the automation sentence may refer to.
+#[derive(Debug, Clone)]
+pub struct InstrumentRef {
+    pub id: Uuid,
+    pub name: String,
+    pub ticker: String,
+}
+
+/// A category of the account the automation would watch.
+#[derive(Debug, Clone)]
+pub struct CategoryRef {
+    pub key: String,
+    pub label: String,
+    pub target_pct: Option<Decimal>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParseRequest {
+    pub text: String,
+    /// The account the automation would be tied to (the one named, else the default one).
+    pub account_id: Option<Uuid>,
+    /// Held instruments first, then catalog instruments named in the text.
+    pub instruments: Vec<InstrumentRef>,
+    pub categories: Vec<CategoryRef>,
+    /// Household members, for the anonymizer.
+    pub people: Vec<PersonRef>,
+}
+
+/// An automation the person can review and save with `POST /agent/automations`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutomationDraft {
+    pub name: String,
+    pub account_id: Option<Uuid>,
+    pub trigger: Value,
+    pub action: Value,
+    pub notify: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParseOutcome {
+    /// `None` when the sentence did not describe a rule the agent can follow.
+    pub draft: Option<AutomationDraft>,
+    pub cost_eur: Decimal,
+    pub calls: i32,
 }
 
 // ---------- outcome ----------
@@ -199,9 +302,15 @@ pub struct RunOutcome {
 pub struct ChatReply {
     pub content: String,
     pub rich: Option<Value>,
+    /// A proposal born in the conversation; the handler stores it like a run's suggestion.
+    pub suggestion: Option<SuggestionDraft>,
     pub cost_eur: Decimal,
     pub calls: i32,
 }
+
+/// Kinds of suggestion the agent may propose (`next_step` in the suggestions module knows each of them).
+pub const SUGGESTION_KINDS: &[&str] =
+    &["rebalance", "pause_category_buys", "move_contribution", "target_change", "cash_options"];
 
 // ---------- mock engine ----------
 
@@ -212,16 +321,21 @@ const RUN_COST: Decimal = dec!(0.03);
 const CHAT_COST: Decimal = dec!(0.01);
 
 impl AgentEngine for MockEngine {
-    fn model_label(&self) -> &'static str {
-        "mock deterministico"
+    fn model_label(&self) -> String {
+        "mock deterministico".into()
     }
 
-    fn estimate_run_cost(&self) -> Decimal {
+    fn estimate_run_cost(&self, _req: &RunRequest) -> Decimal {
         RUN_COST
     }
 
-    fn estimate_chat_cost(&self) -> Decimal {
+    fn estimate_chat_cost(&self, _req: &ChatRequest) -> Decimal {
         CHAT_COST
+    }
+
+    /// Keyword rules run on the server: no model call, no cost.
+    fn estimate_parse_cost(&self, _req: &ParseRequest) -> Decimal {
+        Decimal::ZERO
     }
 
     fn run<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, anyhow::Result<RunOutcome>> {
@@ -231,13 +345,18 @@ impl AgentEngine for MockEngine {
     fn reply<'a>(&'a self, req: &'a ChatRequest) -> BoxFuture<'a, anyhow::Result<ChatReply>> {
         Box::pin(async move { Ok(mock_reply(req)) })
     }
+
+    fn parse_automation<'a>(&'a self, req: &'a ParseRequest) -> BoxFuture<'a, anyhow::Result<ParseOutcome>> {
+        Box::pin(async move { Ok(ParseOutcome { draft: parse::mock_parse(req), cost_eur: Decimal::ZERO, calls: 0 }) })
+    }
 }
 
 fn step(title: &str, detail: impl Into<String>, duration_ms: i32) -> StepDraft {
     StepDraft { title: title.into(), detail: Some(detail.into()), duration_ms }
 }
 
-fn mock_run(req: &RunRequest) -> RunOutcome {
+/// The deterministic run: also the skeleton the model's text is laid on (sources, report period, KPIs, payloads).
+pub(super) fn mock_run(req: &RunRequest) -> RunOutcome {
     let ctx = &req.ctx;
     let mut steps = Vec::new();
     let mut summary = Vec::new();
@@ -399,7 +518,7 @@ fn trigger_check(a: &AutomationRun, portfolio: Option<&PortfolioSnapshot>) -> Op
     }
 }
 
-fn rebalance_suggestion(p: &PortfolioSnapshot, off: &[&CategorySnapshot]) -> SuggestionDraft {
+pub(super) fn rebalance_suggestion(p: &PortfolioSnapshot, off: &[&CategorySnapshot]) -> SuggestionDraft {
     let worst = off.iter().max_by_key(|c| c.deviation_pts.unwrap_or_default().abs());
     let title = match worst {
         Some(c) => format!(
@@ -532,7 +651,13 @@ fn month_name(m: u32) -> &'static str {
 fn mock_reply(req: &ChatRequest) -> ChatReply {
     let text = req.message.to_lowercase();
     let ctx = &req.ctx;
-    let reply = |content: String, rich: Option<Value>| ChatReply { content, rich, cost_eur: CHAT_COST, calls: 1 };
+    let reply = |content: String, rich: Option<Value>| ChatReply {
+        content,
+        rich,
+        suggestion: None,
+        cost_eur: CHAT_COST,
+        calls: 1,
+    };
 
     if ["compra", "vendi", "ordine", "bonifico", "trasferisci", "esegui"].iter().any(|k| text.contains(k)) {
         return reply(
@@ -732,7 +857,7 @@ pub fn adherence_after(categories: &[CategorySnapshot], extra: &[Decimal]) -> De
 // ---------- parsing and Italian formatting ----------
 
 /// Numbers in Italian text: `1.000`, `1.000,50`, `500`, `12,5`. Returns each number with whether a `%` follows.
-fn numbers(text: &str) -> Vec<(Decimal, bool)> {
+pub(super) fn numbers(text: &str) -> Vec<(Decimal, bool)> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -766,7 +891,7 @@ pub fn parse_amount(text: &str) -> Option<Decimal> {
     numbers(text).into_iter().find(|(_, pct)| !*pct).map(|(v, _)| v)
 }
 
-fn money(v: Decimal) -> Decimal {
+pub(super) fn money(v: Decimal) -> Decimal {
     v.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero)
 }
 
@@ -856,7 +981,10 @@ mod tests {
     fn mock_reply_refuses_to_move_money() {
         let ctx = EngineContext {
             now: Utc::now(),
+            today: Utc::now().date_naive(),
             person_name: "Mario".into(),
+            person_role: "titolare".into(),
+            people: vec![],
             autonomy: Autonomy::Propose,
             portfolio: None,
             memory: vec![],
@@ -864,5 +992,27 @@ mod tests {
         };
         let r = mock_reply(&ChatRequest { message: "Compra 100 € di bitcoin".into(), history: vec![], ctx });
         assert!(r.content.contains("Non posso muovere denaro"));
+    }
+
+    #[test]
+    fn engine_selection_follows_provider_key_and_privacy_mode() {
+        let mut config = Config::for_tests("postgres://unused");
+        let label = |c: &Config, m: &str| select(c, PrivacyMode::parse(m)).model_label();
+        assert_eq!(label(&config, "cloud_full"), "mock deterministico");
+
+        config.ai_provider = "anthropic".into();
+        // No key: the mock, whatever the mode.
+        assert_eq!(label(&config, "cloud_full"), "mock deterministico");
+
+        config.anthropic_api_key = Some("sk-test".into());
+        config.ai_model = "claude-sonnet-5-5".into();
+        assert_eq!(label(&config, "cloud_full"), "claude-sonnet-5-5 · cloud completo");
+        assert_eq!(label(&config, "cloud_anonymized"), "claude-sonnet-5-5 · cloud anonimizzato");
+        // Unknown modes are treated as anonymized, on_device never reaches the cloud.
+        assert_eq!(label(&config, "something"), "claude-sonnet-5-5 · cloud anonimizzato");
+        assert_eq!(label(&config, "on_device"), "mock deterministico");
+
+        config.ai_provider = "mock".into();
+        assert_eq!(label(&config, "cloud_full"), "mock deterministico");
     }
 }
