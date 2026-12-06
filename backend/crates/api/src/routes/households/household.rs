@@ -78,14 +78,14 @@ impl PersonDto {
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct RenameRequest {
-    #[validate(length(min = 1, max = 80))]
+    #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
     pub name: String,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct NewPersonRequest {
-    #[validate(length(min = 1, max = 80))]
+    #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
     pub display_name: String,
     pub birth_date: Option<NaiveDate>,
     /// `adult` or `minor` (default `minor`: people without a login are usually children).
@@ -171,18 +171,18 @@ async fn add_person(
     }
     let kind = req.kind.as_deref().unwrap_or("minor");
     if !matches!(kind, "adult" | "minor") {
-        return Err(invalid("kind", "one_of", "must be adult or minor"));
+        return Err(invalid("kind", "one_of", "Scegli adulto o minorenne"));
     }
     let today = Utc::now().date_naive();
     match req.birth_date {
         Some(b) if b > today => {
-            return Err(invalid("birthDate", "future", "cannot be in the future"));
+            return Err(invalid("birthDate", "future", "La data di nascita non può essere nel futuro"));
         }
         Some(b) if kind == "minor" && age_on(b, today) >= 18 => {
-            return Err(invalid("birthDate", "not_minor", "a minor must be younger than 18"));
+            return Err(invalid("birthDate", "not_minor", "Un minorenne deve avere meno di 18 anni"));
         }
         None if kind == "minor" => {
-            return Err(invalid("birthDate", "required", "required for a minor"));
+            return Err(invalid("birthDate", "required", "Indica la data di nascita del minorenne"));
         }
         _ => {}
     }

@@ -190,6 +190,25 @@ pub async fn current_shares(db: &impl ConnectionTrait, account_id: Uuid) -> ApiR
         .await?)
 }
 
+// ---------- messages ----------
+//
+// Every message a household endpoint returns is Italian and can be shown as is; the machine-readable part is the
+// error `code` (and, for 422s, the field and its `code`), which stays stable.
+
+pub const ROLE_NOT_ALLOWED: &str = "Questo ruolo non è previsto per questo tipo di conto";
+pub const LAST_HOLDER: &str = "Il conto deve avere almeno un titolare";
+pub const NOT_IN_HOUSEHOLD: &str = "Questa persona non fa parte della famiglia";
+
+/// "Il conto è chiuso" and friends, for a conflict on an account that is not open.
+pub fn account_status_message(status: &str) -> String {
+    match status {
+        "closed" => "Il conto è chiuso".into(),
+        "closing" => "Il conto è in chiusura".into(),
+        "transferred" => "Il conto è stato trasferito".into(),
+        _ => "Il conto non è attivo".into(),
+    }
+}
+
 // ---------- validation ----------
 
 /// A 422 in the same shape `validator` produces: `{ field: [{ code, message, params }] }`.
@@ -200,14 +219,14 @@ pub fn invalid(field: &str, code: &str, message: &str) -> ApiError {
 /// Overrides are `{ "<permission key>": bool }` with known keys only.
 pub fn validate_overrides(overrides: &Value) -> ApiResult<()> {
     let Some(map) = overrides.as_object() else {
-        return Err(invalid("permissionOverrides", "type", "must be an object"));
+        return Err(invalid("permissionOverrides", "type", "I permessi devono essere un oggetto"));
     };
     for (key, value) in map {
         if !Permission::ALL.iter().any(|p| p.key() == key) {
-            return Err(invalid("permissionOverrides", "unknown_permission", key));
+            return Err(invalid("permissionOverrides", "unknown_permission", &format!("Permesso sconosciuto: {key}")));
         }
         if !value.is_boolean() {
-            return Err(invalid("permissionOverrides", "type", "values must be booleans"));
+            return Err(invalid("permissionOverrides", "type", "Ogni permesso va attivato o disattivato (sì/no)"));
         }
     }
     Ok(())
@@ -215,7 +234,7 @@ pub fn validate_overrides(overrides: &Value) -> ApiResult<()> {
 
 pub fn validate_future(field: &str, at: Option<DateTime<FixedOffset>>) -> ApiResult<()> {
     match at {
-        Some(at) if at <= Utc::now() => Err(invalid(field, "past", "must be in the future")),
+        Some(at) if at <= Utc::now() => Err(invalid(field, "past", "La data deve essere nel futuro")),
         _ => Ok(()),
     }
 }
@@ -244,7 +263,7 @@ pub fn validate_color(color: &str) -> ApiResult<()> {
     let ok = !color.is_empty()
         && color.len() <= 32
         && color.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok { Ok(()) } else { Err(invalid("color", "format", "must be a colour token")) }
+    if ok { Ok(()) } else { Err(invalid("color", "format", "Colore non valido")) }
 }
 
 #[cfg(test)]

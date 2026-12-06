@@ -12,7 +12,8 @@ use axum::{
     extract::{Path, Query, State},
     routing::{get, post},
 };
-use chrono::{Months, NaiveDate, Utc};
+use chrono::{Datelike, Months, NaiveDate, Utc};
+use chrono_tz::Europe::Rome;
 use entity::{connections, platforms, portfolio_snapshots};
 use rust_decimal::Decimal;
 use sea_orm::{
@@ -88,7 +89,7 @@ pub struct SummaryDto {
 
 #[derive(Debug, Deserialize)]
 pub struct HistoryQuery {
-    /// `1m`, `3m`, `1y` or `all` (default `1y`).
+    /// `1m`, `3m`, `ytd` (from 1 January, Europe/Rome), `1y` or `all` (default `1y`).
     pub range: Option<String>,
 }
 
@@ -167,15 +168,17 @@ fn by_category_json(v: &AccountValuation) -> serde_json::Value {
     serde_json::to_value(map).unwrap_or_default()
 }
 
-/// History window start for a range key.
+/// History window start for a range key; `today` is the local (Europe/Rome) date, so `ytd` starts on the 1 January
+/// the family sees.
 fn range_start(range: &str, today: NaiveDate) -> ApiResult<Option<NaiveDate>> {
     Ok(match range {
         "1m" => Some(today - Months::new(1)),
         "3m" => Some(today - Months::new(3)),
+        "ytd" => NaiveDate::from_ymd_opt(today.year(), 1, 1),
         "1y" => Some(today - Months::new(12)),
         "all" => None,
         other => {
-            return Err(ApiError::BadRequest(format!("unknown range `{other}`, expected 1m, 3m, 1y or all")));
+            return Err(ApiError::BadRequest(format!("Intervallo «{other}» non valido: usa 1m, 3m, ytd, 1y o all")));
         }
     })
 }
@@ -283,7 +286,7 @@ async fn history(
     ctx(&state, &user, account_id, Access::Amounts).await?;
     let range = q.range.unwrap_or_else(|| "1y".into());
     let today = Utc::now().date_naive();
-    let start = range_start(&range, today)?;
+    let start = range_start(&range, Utc::now().with_timezone(&Rome).date_naive())?;
     let mut select = portfolio_snapshots::Entity::find()
         .filter(portfolio_snapshots::Column::AccountId.eq(account_id))
         .filter(portfolio_snapshots::Column::Day.lt(today))
@@ -386,5 +389,10 @@ mod tests {
         assert_eq!(range_start("3m", today).unwrap(), NaiveDate::from_ymd_opt(2026, 9, 6));
         assert_eq!(range_start("all", today).unwrap(), None);
         assert!(range_start("5y", today).is_err());
+        assert_eq!(range_start("ytd", today).unwrap(), NaiveDate::from_ymd_opt(2026, 1, 1));
+        assert_eq!(
+            range_start("ytd", NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()).unwrap(),
+            NaiveDate::from_ymd_opt(2027, 1, 1)
+        );
     }
 }

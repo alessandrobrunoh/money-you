@@ -22,6 +22,7 @@ use crate::{
     audit,
     auth::AuthUser,
     domain::{
+        format as fmt,
         loan::{self, Instalment, MAX_INSTALMENTS, Progress},
         valuation::money,
     },
@@ -141,9 +142,9 @@ fn n(l: &loans::Model) -> u32 {
 fn mismatch_warning(stored: Decimal, computed: Decimal) -> Option<String> {
     ((stored - computed).abs() > INSTALMENT_TOLERANCE).then(|| {
         format!(
-            "La rata del contratto ({} €) differisce dalla rata calcolata ({} €): controlla TAN, durata e importo.",
-            money(stored),
-            computed
+            "La rata del contratto ({}) differisce dalla rata calcolata ({}): controlla TAN, durata e importo.",
+            fmt::eur(stored),
+            fmt::eur(computed)
         )
     })
 }
@@ -393,4 +394,21 @@ async fn remove(
     audit::Event::on(&ctx, "loan.deleted", Some(id)).before(&before).record(&txn).await?;
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use rust_decimal::dec;
+
+    #[test]
+    fn mismatch_warning_formats_italian_amounts() {
+        assert_eq!(
+            super::mismatch_warning(dec!(1250), dec!(1212.3456)).as_deref(),
+            Some(
+                "La rata del contratto (1.250 €) differisce dalla rata calcolata (1.212,35 €): controlla TAN, durata \
+                 e importo."
+            )
+        );
+        assert_eq!(super::mismatch_warning(dec!(100), dec!(100)), None);
+    }
 }

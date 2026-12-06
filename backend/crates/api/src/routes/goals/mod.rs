@@ -31,7 +31,7 @@ use crate::{
     auth::AuthUser,
     authz::{self, Permission},
     domain::{
-        month,
+        format as fmt, month,
         projection::{self, GoalInput, GoalStatus, Projection},
         valuation::money,
     },
@@ -439,8 +439,9 @@ async fn archive(
     Ok(Json(goal_detail(&state, goal).await?))
 }
 
-/// Replace the funding sources. A linked plan item must belong to the account's active or draft plan and a source
-/// cannot earmark more than the item's monthly amount.
+/// Replace the funding sources. A linked plan item must belong to the account's active or draft plan, and the
+/// sources of all the account's active goals together cannot earmark more than the item's monthly amount: over-booking
+/// is a 422 on `monthlyAmount` (code `exceeds_item`) saying how much of the item is still free.
 async fn put_funding(
     State(state): State<AppState>,
     user: AuthUser,
@@ -457,20 +458,33 @@ async fn put_funding(
     let goal = find_goal(&state.db, account_id, goal_id).await?;
     require_not_archived(&goal)?;
 
+    let txn = state.db.begin().await?;
+    // Serialise funding changes of the account's goals so two goals cannot over-book the same item concurrently.
+    goals::Entity::find()
+        .filter(goals::Column::AccountId.eq(account_id))
+        .filter(goals::Column::ArchivedAt.is_null())
+        .lock_exclusive()
+        .all(&txn)
+        .await?;
+    let booked = booked_by_other_goals(&txn, account_id, goal.id).await?;
+
     let mut rows = Vec::with_capacity(req.sources.len());
+    // Σ requested per plan item within this request.
+    let mut requested: HashMap<Uuid, Decimal> = HashMap::new();
     for source in req.sources {
         if source.monthly_amount < Decimal::ZERO || source.monthly_amount > MAX_AMOUNT {
             return Err(invalid("monthlyAmount", "must not be negative"));
         }
         let label = match source.plan_item_id {
             Some(item_id) => {
-                let (item, plan) = linkable_item(&state.db, account_id, item_id).await?;
+                let (item, plan) = linkable_item(&txn, account_id, item_id).await?;
                 let available = item_amount(&item, &plan);
-                if source.monthly_amount > available {
-                    return Err(invalid(
-                        "monthlyAmount",
-                        format!("{} exceeds the {available} of plan item `{}`", source.monthly_amount, item.label),
-                    ));
+                let others = booked.get(&item_id).copied().unwrap_or_default();
+                let free = (available - others).max(Decimal::ZERO);
+                let total = requested.entry(item_id).or_default();
+                *total += money(source.monthly_amount);
+                if *total > free {
+                    return Err(over_booked(&item.label, free));
                 }
                 source.label.unwrap_or(item.label)
             }
@@ -479,7 +493,6 @@ async fn put_funding(
         rows.push((source.plan_item_id, label.trim().to_owned(), money(source.monthly_amount)));
     }
 
-    let txn = state.db.begin().await?;
     goal_funding_sources::Entity::delete_many()
         .filter(goal_funding_sources::Column::GoalId.eq(goal.id))
         .exec(&txn)
@@ -546,7 +559,10 @@ async fn contribute(
         goals::Entity::find_by_id(goal.id).lock_exclusive().one(&txn).await?.ok_or(ApiError::NotFound("goal"))?;
     let saved = goal.saved_amount + amount;
     if saved < Decimal::ZERO {
-        return Err(invalid("amount", format!("cannot withdraw more than the {} saved", goal.saved_amount)));
+        return Err(invalid(
+            "amount",
+            format!("Non puoi prelevare più dei {} messi da parte", fmt::eur(goal.saved_amount)),
+        ));
     }
     let contribution = goal_contributions::ActiveModel {
         id: Set(Uuid::now_v7()),
@@ -653,6 +669,31 @@ async fn funding_of(
     Ok(out)
 }
 
+/// Σ monthly amount the account's other active goals earmark from each plan item.
+async fn booked_by_other_goals(
+    db: &impl ConnectionTrait,
+    account_id: Uuid,
+    goal_id: Uuid,
+) -> ApiResult<HashMap<Uuid, Decimal>> {
+    let others: Vec<Uuid> =
+        load_goals(db, account_id, false).await?.into_iter().map(|g| g.id).filter(|id| *id != goal_id).collect();
+    let mut booked: HashMap<Uuid, Decimal> = HashMap::new();
+    for s in funding_of(db, others).await?.into_values().flatten() {
+        if let Some(item_id) = s.plan_item_id {
+            *booked.entry(item_id).or_default() += s.monthly_amount;
+        }
+    }
+    Ok(booked)
+}
+
+/// 422 for a source that would earmark more than what is left of a plan item.
+fn over_booked(item_label: &str, free: Decimal) -> ApiError {
+    let message = format!("Da «{item_label}» restano liberi {}", fmt::eur_month(free));
+    ApiError::Validation(json!({
+        "monthlyAmount": [{ "code": "exceeds_item", "message": message, "params": { "free": free } }]
+    }))
+}
+
 fn item_amount(item: &plan_items::Model, plan: &plan_versions::Model) -> Decimal {
     crate::routes::plans::resolved_amount(item.pct, item.amount, plan.monthly_amount)
 }
@@ -689,6 +730,7 @@ async fn to_dtos(db: &impl ConnectionTrait, rows: Vec<goals::Model>) -> ApiResul
                     monthly,
                     expected_return_pct: g.expected_return_pct,
                     deadline: g.deadline,
+                    achieved_on: g.achieved_at.map(|at| at.date_naive()),
                 },
                 today,
             );
@@ -767,8 +809,9 @@ pub async fn coherence(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult
         Some(p) if funding_total > p.monthly_amount => warnings.push(CoherenceWarning {
             code: "funding_exceeds_plan",
             message: format!(
-                "Gli obiettivi prenotano {funding_total} €/mese ma il piano ne mette da parte {}",
-                p.monthly_amount
+                "Gli obiettivi prenotano {} ma il piano ne mette da parte {}",
+                fmt::eur_month(funding_total),
+                fmt::eur_month(p.monthly_amount)
             ),
             plan_item_id: None,
             goal_ids: active_goals.iter().map(|g| g.id).collect(),
@@ -797,7 +840,12 @@ pub async fn coherence(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult
                 let available = item_amount(item, p);
                 (sum > available).then(|| CoherenceWarning {
                     code: "funding_exceeds_item",
-                    message: format!("Gli obiettivi prenotano {sum} €/mese da «{}», che vale {available}", item.label),
+                    message: format!(
+                        "Gli obiettivi prenotano {} da «{}», che vale {}",
+                        fmt::eur_month(sum),
+                        item.label,
+                        fmt::eur_month(available)
+                    ),
                     plan_item_id: Some(item_id),
                     goal_ids,
                     excess: Some(sum - available),

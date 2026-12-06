@@ -75,6 +75,30 @@ pub fn recovery_code_used(app_url: &str, remaining: u64) -> (String, String) {
     )
 }
 
+/// Invitation to an account: `inviter` invites to `account` of `household` with a role label ("cointestatario").
+pub fn invitation(
+    app_url: &str,
+    token: &str,
+    inviter: &str,
+    account: &str,
+    household: &str,
+    role: &str,
+    days: i64,
+) -> (String, String) {
+    (
+        format!("{inviter} ti invita su Money You"),
+        format!(
+            "Ciao,\n\n\
+             {inviter} ti ha invitato come {role} sul conto «{account}» della famiglia «{household}» su Money You.\n\n\
+             Per vedere l'invito e accettarlo apri questo link:\n\n\
+             {app_url}/invitations/{token}\n\n\
+             Se non hai ancora un account potrai crearlo con questo indirizzo email. Il link scade tra {days} giorni \
+             e si può usare una sola volta. Se non conosci chi ti ha invitato, ignora questo messaggio.\n\n\
+             {SIGNATURE}\n"
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -84,5 +108,8 @@ mod tests {
         assert!(body.contains("https://app.example/verify-email?token=abc\n"));
         let (_, body) = super::reset_password("https://app.example", "xyz");
         assert!(body.contains("https://app.example/reset-password?token=xyz\n"));
+        let (subject, body) = super::invitation("https://app.example", "tok", "Marco", "Casa", "Rossi", "ospite", 7);
+        assert_eq!(subject, "Marco ti invita su Money You");
+        assert!(body.contains("https://app.example/invitations/tok\n"));
     }
 }

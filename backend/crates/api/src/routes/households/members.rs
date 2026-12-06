@@ -30,13 +30,15 @@ use super::{
     approvals::{self, ACTION_RESTRICT, ACTION_SHARES, ApprovalDto, NewRequest},
     notifications::notify,
     shared::{
-        Outcome, current_shares, double_option, holders, invalid, live_grants, validate_future, validate_overrides,
+        LAST_HOLDER, NOT_IN_HOUSEHOLD, Outcome, ROLE_NOT_ALLOWED, current_shares, double_option, holders, invalid,
+        live_grants, validate_future, validate_overrides,
     },
 };
 use crate::{
     audit::Event,
     auth::AuthUser,
     authz::{self, AccountCtx, Permission, Role},
+    domain::format as fmt,
     error::{ApiError, ApiResult},
     state::AppState,
 };
@@ -96,14 +98,14 @@ pub struct SharesResponse {
 #[serde(rename_all = "camelCase")]
 pub struct ShareInput {
     pub person_id: Uuid,
-    #[validate(range(min = 0, max = 10000))]
+    #[validate(range(min = 0, max = 10000, message = "La quota deve essere tra 0% e 100%"))]
     pub share_bp: i32,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct PutSharesRequest {
-    #[validate(length(min = 1, max = 20), nested)]
+    #[validate(length(min = 1, max = 20, message = "Indica da 1 a 20 quote"), nested)]
     pub shares: Vec<ShareInput>,
 }
 
@@ -260,7 +262,7 @@ async fn update_grant(
         && role != &grant.role
         && !assignable_roles(&ctx.account.kind).contains(&role.as_str())
     {
-        return Err(invalid("role", "not_assignable", "role not allowed on this account"));
+        return Err(invalid("role", "not_assignable", ROLE_NOT_ALLOWED));
     }
     if let Some(overrides) = &patch.permission_overrides {
         validate_overrides(overrides)?;
@@ -268,7 +270,7 @@ async fn update_grant(
     if let Some(Some(t)) = patch.approval_threshold
         && t < Decimal::ZERO
     {
-        return Err(invalid("approvalThreshold", "range", "must be zero or more"));
+        return Err(invalid("approvalThreshold", "range", "La soglia non può essere negativa"));
     }
     if let Some(at) = patch.expires_at {
         validate_future("expiresAt", at)?;
@@ -292,7 +294,7 @@ async fn update_grant(
     if target_is_holder && !stays_holder {
         let others = holders(&txn, account_id).await?;
         if !others.iter().any(|(g, _)| g.id != grant.id && g.expires_at.is_none()) {
-            return Err(ApiError::Conflict("the account must keep at least one holder".into()));
+            return Err(ApiError::Conflict(LAST_HOLDER.into()));
         }
     }
 
@@ -340,7 +342,7 @@ pub async fn apply_grant_state(
         .one(db)
         .await?
         .filter(|g| g.account_id == ctx.account_id() && g.status == "active")
-        .ok_or_else(|| ApiError::Conflict("the grant is no longer active".into()))?;
+        .ok_or_else(|| ApiError::Conflict("Questo accesso non è più attivo".into()))?;
     let before = GrantState::of(&grant);
     let (account_id, person_id) = (grant.account_id, grant.person_id);
     let mut active = grant.into_active_model();
@@ -411,13 +413,13 @@ async fn revoke_grant(
     if Role::parse(&grant.role).is_some_and(Role::is_holder) {
         let others = holders(&txn, account_id).await?;
         if !others.iter().any(|(g, _)| g.id != grant.id) {
-            return Err(ApiError::Conflict("the account must keep at least one holder".into()));
+            return Err(ApiError::Conflict(LAST_HOLDER.into()));
         }
         // A holder who owns part of the account is not removed silently: change the shares first (split).
         let owns =
             current_shares(&txn, account_id).await?.iter().any(|s| s.person_id == grant.person_id && s.share_bp > 0);
         if owns {
-            return Err(ApiError::Conflict("this holder owns a share: update the shares first".into()));
+            return Err(ApiError::Conflict("Questa persona ha una quota del conto: cambia prima le quote".into()));
         }
     }
 
@@ -475,11 +477,11 @@ async fn get_shares(
 pub fn validate_split(shares: &[ShareInput]) -> ApiResult<()> {
     let total: i64 = shares.iter().map(|s| i64::from(s.share_bp)).sum();
     if total != 10_000 {
-        return Err(invalid("shares", "sum", "shares must add up to 10000 bp (100%)"));
+        return Err(invalid("shares", "sum", "Le quote devono sommare al 100%"));
     }
     let distinct: HashSet<Uuid> = shares.iter().map(|s| s.person_id).collect();
     if distinct.len() != shares.len() {
-        return Err(invalid("shares", "duplicate", "each person may appear once"));
+        return Err(invalid("shares", "duplicate", "Ogni persona può comparire una sola volta"));
     }
     Ok(())
 }
@@ -509,7 +511,7 @@ async fn put_shares(
         .all(&txn)
         .await?;
     if found.len() != req.shares.len() {
-        return Err(invalid("shares", "unknown_person", "every person must belong to the household"));
+        return Err(invalid("shares", "unknown_person", NOT_IN_HOUSEHOLD));
     }
 
     let holders = holders(&txn, account_id).await?;
@@ -526,7 +528,7 @@ async fn put_shares(
             .iter()
             .map(|s| {
                 let name = found.iter().find(|p| p.id == s.person_id).map_or("?", |p| p.display_name.as_str());
-                format!("{name} {}%", Decimal::from(s.share_bp) / Decimal::ONE_HUNDRED)
+                format!("{name} {}", fmt::pct(Decimal::from(s.share_bp) / Decimal::ONE_HUNDRED))
             })
             .collect::<Vec<_>>()
             .join(", ")

@@ -1,6 +1,8 @@
 //! Invitations (8.5): an emailed, single-use link that grants a role on one account.
 //!
-//! - Only the token's SHA-256 is stored; the plain token is returned once, to the inviter.
+//! - Only the token's SHA-256 is stored; the plain token is returned once, to the inviter, and emailed to the
+//!   invitee (Italian template `mail::templates::invitation`, link `{PUBLIC_APP_URL}/invitations/{token}`) through
+//!   the outbox. An invitee who already has an account also gets an in-app notification.
 //! - The public preview shows who invites to what, never amounts.
 //! - Accepting needs a signed-in user whose email matches the invitation.
 //! - A share can be offered only by a sole holder (it changes their own share); existing shares are rescaled.
@@ -26,8 +28,8 @@ use super::{
     members::{ShareInput, apply_shares, rescale, sync_guardianship},
     notifications::notify,
     shared::{
-        AccountDto, PersonRef, account_dto, current_shares, holders, household_name, invalid, persons_by_id,
-        user_persons, validate_future, validate_overrides,
+        AccountDto, PersonRef, ROLE_NOT_ALLOWED, account_dto, account_status_message, current_shares, holders,
+        household_name, invalid, persons_by_id, user_persons, validate_future, validate_overrides,
     },
 };
 use crate::{
@@ -36,6 +38,7 @@ use crate::{
     authz::{self, AccountCtx, Permission, Role},
     domain::setup,
     error::{ApiError, ApiResult},
+    mail,
     state::AppState,
 };
 
@@ -53,20 +56,23 @@ pub const DEFAULT_INVITE_DAYS: i64 = 7;
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct NewInvitation {
-    #[validate(email, length(max = 254))]
+    #[validate(
+        email(message = "Indirizzo email non valido"),
+        length(max = 254, message = "Indirizzo email troppo lungo")
+    )]
     pub email: String,
     /// `co_owner` (joint accounts), `viewer`, `guardian` (child accounts).
     pub role: String,
     #[serde(default)]
     pub permission_overrides: Option<Value>,
-    #[validate(range(min = 0, max = 10000))]
+    #[validate(range(min = 0, max = 10000, message = "La quota deve essere tra 0% e 100%"))]
     pub share_bp: Option<i32>,
     /// Access expiry preset from 8.5: `never` (default), `30d` or `fiscal` (end of the calendar year).
     pub access_expiry: Option<String>,
     /// Explicit access expiry; wins over `accessExpiry`.
     pub access_expires_at: Option<DateTime<FixedOffset>>,
     /// How long the link stays valid (default 7 days).
-    #[validate(range(min = 1, max = 30))]
+    #[validate(range(min = 1, max = 30, message = "Il link può durare da 1 a 30 giorni"))]
     pub invite_expires_in_days: Option<i64>,
 }
 
@@ -131,6 +137,27 @@ fn to_dto(inv: invitations::Model, inviter: Option<PersonRef>) -> InvitationDto 
     }
 }
 
+/// How the invitation email names the offered role.
+fn role_label(role: &str) -> &'static str {
+    match role {
+        "co_owner" => "cointestatario",
+        "guardian" => "tutore",
+        _ => "ospite in sola lettura",
+    }
+}
+
+/// Conflict message for an invitation that can no longer be used.
+fn closed_invitation_message(status: &str) -> String {
+    let state = match status {
+        "accepted" => "è già stato accettato",
+        "declined" => "è stato rifiutato",
+        "revoked" => "è stato revocato",
+        "expired" => "è scaduto",
+        _ => "non è più valido",
+    };
+    format!("Questo invito {state}")
+}
+
 /// Roles that may be offered on an account of `kind`.
 fn invitable_roles(kind: &str) -> &'static [&'static str] {
     match kind {
@@ -157,7 +184,7 @@ fn access_expiry(req: &NewInvitation) -> ApiResult<Option<DateTime<FixedOffset>>
                 .ok_or_else(|| anyhow::anyhow!("invalid end of year"))?;
             Ok(Some(end.into()))
         }
-        Some(_) => Err(invalid("accessExpiry", "one_of", "must be never, 30d or fiscal")),
+        Some(_) => Err(invalid("accessExpiry", "one_of", "Scadenza non valida: scegli mai, 30 giorni o fine anno")),
     }
 }
 
@@ -206,18 +233,18 @@ async fn create(
     ctx.require(Permission::MembersManage)?;
     ctx.require_writable()?;
     if !invitable_roles(&ctx.account.kind).contains(&req.role.as_str()) {
-        return Err(invalid("role", "not_assignable", "role not allowed on this account"));
+        return Err(invalid("role", "not_assignable", ROLE_NOT_ALLOWED));
     }
     if !matches!(ctx.role, Role::Owner | Role::CoOwner) && req.role != "viewer" {
         return Err(ApiError::forbidden(Permission::MembersManage.key()));
     }
     if req.share_bp.is_some_and(|bp| bp > 0) {
         if req.role != "co_owner" {
-            return Err(invalid("shareBp", "not_allowed", "only co-owners receive a share"));
+            return Err(invalid("shareBp", "not_allowed", "Solo un cointestatario può ricevere una quota"));
         }
         // Offering a share changes the current owners' shares: only a sole holder can decide it alone.
         if holders(&txn, account_id).await?.len() > 1 {
-            return Err(ApiError::Conflict("several holders: change the shares after the invitation".into()));
+            return Err(ApiError::Conflict("Con più titolari le quote si cambiano dopo l'invito".into()));
         }
     }
 
@@ -229,13 +256,13 @@ async fn create(
         .one(&txn)
         .await?;
     if pending.is_some() {
-        return Err(ApiError::Conflict("an invitation for this email is already pending".into()));
+        return Err(ApiError::Conflict("C'è già un invito in attesa per questa email".into()));
     }
     let invitee = find_user_by_email(&txn, &email).await?;
     if let Some(u) = &invitee
         && already_member(&txn, &ctx, u.id).await?
     {
-        return Err(ApiError::Conflict("this person already has access".into()));
+        return Err(ApiError::Conflict("Questa persona ha già accesso al conto".into()));
     }
 
     let token = tokens::random_token();
@@ -267,7 +294,19 @@ async fn create(
         .await?;
 
     let link = format!("/invitations/{token}");
-    // Someone who already uses the app also gets an in-app notification.
+    // Everyone gets the link by email (an invitee without an account signs up from it)...
+    let household = household_name(&txn, ctx.household_id()).await?;
+    let (subject, body) = mail::templates::invitation(
+        &state.config.public_app_url,
+        &token,
+        &ctx.person.display_name,
+        &ctx.account.name,
+        &household,
+        role_label(&invitation.role),
+        days,
+    );
+    mail::enqueue(&txn, &invitation.email, &subject, &body, "invitation").await?;
+    // ...and someone who already uses the app also gets an in-app notification.
     if let Some(u) = invitee
         && let Some(person) = user_persons(&txn, u.id).await?.into_iter().next()
     {
@@ -276,6 +315,7 @@ async fn create(
         notify(&txn, person.id, &title, &body, Some(&link)).await?;
     }
     txn.commit().await?;
+    mail::spawn_delivery(&state);
     let dto = to_dto(invitation, Some(PersonRef::from(&ctx.person)));
     Ok((StatusCode::CREATED, Json(CreatedInvitation { invitation: dto, token, link })))
 }
@@ -322,7 +362,7 @@ async fn revoke(
         return Err(ApiError::forbidden(Permission::MembersManage.key()));
     }
     if invitation.status != "pending" {
-        return Err(ApiError::Conflict(format!("invitation is {}", invitation.status)));
+        return Err(ApiError::Conflict(closed_invitation_message(&invitation.status)));
     }
     let mut active = invitation.into_active_model();
     active.status = Set("revoked".into());
@@ -379,7 +419,7 @@ async fn for_caller(
     }
     match status_of(&inv).as_str() {
         "pending" => Ok((inv, account)),
-        other => Err(ApiError::Conflict(format!("invitation is {other}"))),
+        other => Err(ApiError::Conflict(closed_invitation_message(other))),
     }
 }
 
@@ -393,7 +433,7 @@ async fn accept(
     let account =
         accounts::Entity::find_by_id(inv.account_id).one(&txn).await?.ok_or(ApiError::NotFound("invitation"))?;
     if !matches!(account.status.as_str(), "active" | "closing") {
-        return Err(ApiError::Conflict("account is read-only".into()));
+        return Err(ApiError::Conflict(account_status_message(&account.status)));
     }
 
     // The caller's person in the inviting household, created on first join.
@@ -434,7 +474,7 @@ async fn accept(
         .one(&txn)
         .await?;
     if already.is_some() {
-        return Err(ApiError::Conflict("you already have access to this account".into()));
+        return Err(ApiError::Conflict("Hai già accesso a questo conto".into()));
     }
 
     let grant = account_grants::ActiveModel {

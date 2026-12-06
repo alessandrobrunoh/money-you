@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use axum::http::StatusCode;
 use chrono::Utc;
 use common::{Client, TestApp};
-use entity::{asset_categories, instruments, persons, plan_versions, quotes};
+use entity::{asset_categories, goal_funding_sources, instruments, persons, plan_versions, quotes};
 use rust_decimal::{Decimal, dec};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde_json::{Value, json};
@@ -188,15 +188,25 @@ async fn done_records_the_transaction_and_credits_goals_and_undo_reverses_both()
         assert_eq!(status, StatusCode::CREATED, "{g}");
         goal_ids.push(g["id"].as_str().unwrap().to_owned());
     }
-    for (goal, amount) in [(&goal_ids[0], 300), (&goal_ids[1], 200)] {
-        let (status, body) = c
-            .put(
-                &c.acct(&format!("/goals/{goal}/funding")),
-                json!({ "sources": [{ "planItemId": ftse_plan_item, "monthlyAmount": amount }] }),
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = c
+        .put(
+            &c.acct(&format!("/goals/{}/funding", goal_ids[0])),
+            json!({ "sources": [{ "planItemId": ftse_plan_item, "monthlyAmount": 300 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The API refuses to over-book an item, but funding booked before the plan changed can exceed it: write the
+    // second source directly.
+    goal_funding_sources::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        goal_id: Set(goal_ids[1].parse().unwrap()),
+        plan_item_id: Set(Some(ftse_plan_item.as_str().unwrap().parse().unwrap())),
+        label: Set("FTSE All-World".into()),
+        monthly_amount: Set(dec!(200)),
     }
+    .insert(&app.db)
+    .await
+    .unwrap();
     let (status, single) = c.post(&c.acct("/goals"), json!({ "name": "Emergenze", "targetAmount": 3000 })).await;
     assert_eq!(status, StatusCode::CREATED);
     let single_id = single["id"].as_str().unwrap().to_owned();

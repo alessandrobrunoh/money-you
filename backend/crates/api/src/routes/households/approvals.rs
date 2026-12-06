@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     routing::{get, post},
 };
 use chrono::{DateTime, Duration, FixedOffset, Utc};
@@ -89,7 +89,7 @@ pub struct DecisionDto {
 pub struct DecideRequest {
     /// `approved` or `rejected`.
     pub decision: String,
-    #[validate(length(max = 500))]
+    #[validate(length(max = 500, message = "Il commento può avere al massimo 500 caratteri"))]
     pub comment: Option<String>,
 }
 
@@ -121,7 +121,7 @@ pub async fn create(
         None => duplicate.filter(approval_requests::Column::SubjectId.is_null()),
     };
     if duplicate.one(db).await?.is_some() {
-        return Err(ApiError::Conflict("a request for this change is already pending".into()));
+        return Err(ApiError::Conflict("C'è già una richiesta in attesa per questa modifica".into()));
     }
 
     let mut approvers = new.approvers;
@@ -235,26 +235,67 @@ pub async fn pending_for(
     }
 }
 
-/// Pending requests waiting for the caller's decision, newest first.
-async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<ApprovalDto>>> {
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+    /// `mine` (default), `created` or `all`.
+    pub scope: Option<String>,
+}
+
+/// `GET /approvals?scope=mine|created|all`: pending, unexpired requests, newest first, on accounts the caller can
+/// still open.
+///
+/// - `mine` (default, the original behaviour): requests waiting for the caller's own decision.
+/// - `created`: requests the caller opened that are still waiting for someone else (so a requester sees them after
+///   a reload; their own `myDecision` is `approved`).
+/// - `all`: both, without duplicates.
+///
+/// Any other scope is a 422 on `scope`.
+async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<Vec<ApprovalDto>>> {
+    let (waiting_mine, created) = match q.scope.as_deref().unwrap_or("mine") {
+        "mine" => (true, false),
+        "created" => (false, true),
+        "all" => (true, true),
+        _ => return Err(invalid("scope", "one_of", "Ambito non valido: usa mine, created o all")),
+    };
     let db = &state.db;
     let me: Vec<Uuid> = user_persons(db, user.user_id).await?.into_iter().map(|p| p.id).collect();
     if me.is_empty() {
         return Ok(Json(vec![]));
     }
-    let waiting: Vec<Uuid> = approval_decisions::Entity::find()
-        .filter(approval_decisions::Column::PersonId.is_in(me.clone()))
-        .filter(approval_decisions::Column::Decision.eq("pending"))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|d| d.request_id)
-        .collect();
-    if waiting.is_empty() {
+    let mut ids: Vec<Uuid> = Vec::new();
+    if waiting_mine {
+        ids.extend(
+            approval_decisions::Entity::find()
+                .filter(approval_decisions::Column::PersonId.is_in(me.clone()))
+                .filter(approval_decisions::Column::Decision.eq("pending"))
+                .all(db)
+                .await?
+                .into_iter()
+                .map(|d| d.request_id),
+        );
+    }
+    if created {
+        ids.extend(
+            approval_requests::Entity::find()
+                .filter(approval_requests::Column::RequestedBy.is_in(me.clone()))
+                .filter(approval_requests::Column::Status.eq("pending"))
+                .all(db)
+                .await?
+                .into_iter()
+                .map(|r| r.id),
+        );
+    }
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
         return Ok(Json(vec![]));
     }
     let requests = approval_requests::Entity::find()
-        .filter(approval_requests::Column::Id.is_in(waiting))
+        .filter(approval_requests::Column::Id.is_in(ids))
         .filter(approval_requests::Column::Status.eq("pending"))
         .filter(approval_requests::Column::ExpiresAt.gt(Utc::now()))
         .order_by_desc(approval_requests::Column::CreatedAt)
@@ -288,7 +329,7 @@ async fn decide(
         "approved" => true,
         "rejected" => false,
         _ => {
-            return Err(invalid("decision", "one_of", "must be approved or rejected"));
+            return Err(invalid("decision", "one_of", "Scegli se approvare o rifiutare la richiesta"));
         }
     };
 
@@ -307,7 +348,7 @@ async fn decide(
         .ok_or_else(|| ApiError::forbidden("not_an_approver"))?;
     user.require_strong_auth()?;
     if request.status != "pending" {
-        return Err(ApiError::Conflict(format!("request is {}", request.status)));
+        return Err(ApiError::Conflict(closed_request_message(&request.status)));
     }
     if request.expires_at.is_some_and(|at| at <= Utc::now()) {
         let mut expired = request.into_active_model();
@@ -315,10 +356,10 @@ async fn decide(
         expired.resolved_at = Set(Some(Utc::now().into()));
         expired.update(&txn).await?;
         txn.commit().await?;
-        return Err(ApiError::Conflict("request expired".into()));
+        return Err(ApiError::Conflict(closed_request_message("expired")));
     }
     if mine.decision != "pending" {
-        return Err(ApiError::Conflict("you already decided".into()));
+        return Err(ApiError::Conflict("Hai già risposto a questa richiesta".into()));
     }
 
     let now = Utc::now();
@@ -397,6 +438,18 @@ async fn apply(db: &impl ConnectionTrait, ctx: &AccountCtx, request: &approval_r
         }
         _ => Ok(()),
     }
+}
+
+/// Conflict message for deciding on a request that is no longer pending.
+fn closed_request_message(status: &str) -> String {
+    let state = match status {
+        "approved" => "è già stata approvata",
+        "rejected" => "è stata rifiutata",
+        "expired" => "è scaduta",
+        "withdrawn" => "è stata ritirata",
+        _ => "non è più in attesa",
+    };
+    format!("La richiesta {state}")
 }
 
 pub fn describe(action: &str) -> &'static str {
