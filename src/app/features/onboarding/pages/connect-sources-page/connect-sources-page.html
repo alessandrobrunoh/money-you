@@ -1,4 +1,60 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">1.3</p>
-  <h1 class="mu-headline-m">Collega</h1>
-</section>
+<mu-top-app-bar
+  variant="large"
+  titleSize="m"
+  eyebrow="PASSO 2 DI 3"
+  title="Da dove arrivano i dati?"
+  subtitle="Le più usate qui sotto. Tutte le altre nel catalogo, oppure inseriscile a mano."
+  backLink="/onboarding/plan"
+/>
+
+<mu-page [gap]="16">
+  <mu-search-bar
+    placeholder="Cerca tra 400+ banche, broker, exchange"
+    [(value)]="query"
+  />
+
+  @for (s of featured(); track s.id) {
+    <mu-onboarding-source-card [source]="s" [linked]="isLinked(s.id)" (link)="toggle(s.id)" />
+  }
+
+  @if (query().trim()) {
+    @if (catalogue().length) {
+      <mu-section-header title="Dal catalogo" [count]="catalogue().length" />
+      <mu-list aria-label="Risultati dal catalogo">
+        @for (s of catalogue(); track s.id) {
+          <mu-list-item [headline]="s.name" [supporting]="s.kind">
+            <mu-avatar leading [initials]="s.initials" [label]="s.name" [shape]="s.shape" [tone]="s.tone" />
+            @if (isLinked(s.id)) {
+              <button trailing type="button" class="linked" [attr.aria-label]="'Collegato: ' + s.name + '. Annulla'" (click)="toggle(s.id)">
+                <mu-badge tone="success" icon="check_circle">{{ s.method === 'import' ? 'Importato' : 'Collegato' }}</mu-badge>
+              </button>
+            } @else {
+              <button
+                trailing
+                mu-button="text"
+                type="button"
+                [attr.aria-label]="(s.method === 'import' ? 'Importa da ' : 'Collega ') + s.name"
+                (click)="toggle(s.id)"
+              >
+                {{ s.method === 'import' ? 'Importa' : 'Collega' }}
+              </button>
+            }
+          </mu-list-item>
+        }
+      </mu-list>
+    } @else if (!featured().length) {
+      <mu-callout tone="secondary" icon="search_off" title="Nessuna piattaforma trovata">
+        Puoi aggiungere i saldi a mano dopo l'accesso, da Posizioni.
+        <ng-container actions>
+          <button mu-button="text" type="button" (click)="query.set('')">Mostra le più usate</button>
+        </ng-container>
+      </mu-callout>
+    }
+  }
+</mu-page>
+
+<mu-bottom-actions>
+  <a mu-button size="m" full routerLink="/login">
+    {{ linkedCount() ? 'Continua con ' + linkedCount() + (linkedCount() === 1 ? ' piattaforma' : ' piattaforme') : 'Continua' }}
+  </a>
+</mu-bottom-actions>

@@ -1,4 +1,81 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">1.2</p>
-  <h1 class="mu-headline-m">Il tuo piano</h1>
-</section>
+<mu-top-app-bar variant="large" titleSize="m" eyebrow="PASSO 1 DI 3" title="Come dividi i soldi ogni mese?" backLink="/welcome" />
+
+<mu-page [gap]="16">
+  <mu-card tone="outlined" class="paste" [radius]="24" [gap]="10">
+    <div class="paste-row">
+      <mu-icon name="content_paste" [size]="24" />
+      <span class="paste-title">Incolla la tua lista</span>
+      @if (!pasting()) {
+        <button type="button" class="paste-chip" (click)="startPaste()">Incolla</button>
+      }
+    </div>
+    @if (pasting()) {
+      <mu-text-field
+        label="La tua lista, una voce per riga"
+        multiline
+        [rows]="5"
+        [(value)]="draft"
+      />
+      <div class="paste-actions">
+        <button mu-button="text" type="button" (click)="pasting.set(false)">Annulla</button>
+        <button mu-button icon="stars" type="button" [disabled]="!draft().trim()" (click)="recognise()">
+          Riconosci
+        </button>
+      </div>
+    } @else {
+      <p class="paste-hint">Anche disordinata, tipo “FTSE All-World 440 € 44%”: l'agente la trasforma in piano.</p>
+    }
+  </mu-card>
+
+  @if (rows().length) {
+    <mu-card tone="primary" direction="row" align="center" [radius]="32" [gap]="16" aria-live="polite">
+      <mu-donut-chart [size]="96" [thickness]="14.4" [gap]="3" [segments]="segments()">
+        <span class="donut-total">{{ total() }}</span>
+      </mu-donut-chart>
+      <div class="recognised">
+        <span class="recognised-title">{{ entries() }} {{ entries() === 1 ? 'voce riconosciuta' : 'voci riconosciute' }}</span>
+        <span class="recognised-text">
+          L'agente ha raggruppato la lista in {{ rows().length }}
+          {{ rows().length === 1 ? 'categoria' : 'categorie' }}. Controlla prima di continuare.
+        </span>
+      </div>
+    </mu-card>
+
+    <mu-list aria-label="Voci riconosciute">
+      @for (row of rows(); track row.id) {
+        <mu-list-item [headline]="row.title" [supporting]="row.subtitle" [value]="editing() ? '' : row.display">
+          <mu-list-icon leading [icon]="row.icon" [color]="row.color" />
+          @if (editing()) {
+            <ng-container ngProjectAs="[trailing]">
+              <span class="edit-value">{{ row.display }}</span>
+              <button
+                mu-icon-button
+                type="button"
+                icon="remove_circle"
+                [size]="40"
+                [label]="'Rimuovi ' + row.title"
+                (click)="remove(row.id)"
+              ></button>
+            </ng-container>
+          }
+        </mu-list-item>
+      }
+    </mu-list>
+  } @else {
+    <mu-callout tone="warning" icon="warning">
+      Nessuna voce riconosciuta. Scrivi una voce per riga con un importo o una percentuale.
+    </mu-callout>
+  }
+</mu-page>
+
+<mu-bottom-actions row>
+  <button mu-button="outlined" size="m" type="button" [attr.aria-pressed]="editing()" (click)="editing.set(!editing())">
+    {{ editing() ? 'Fatto' : 'Modifica' }}
+  </button>
+  <a
+    mu-button
+    size="m"
+    [routerLink]="rows().length ? '/onboarding/connect' : null"
+    [attr.aria-disabled]="!rows().length || null"
+  >Continua</a>
+</mu-bottom-actions>

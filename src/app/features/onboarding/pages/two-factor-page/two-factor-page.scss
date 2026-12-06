@@ -1,9 +1,62 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.code-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.code-title {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-surface);
+}
+
+.seconds {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.2;
+  letter-spacing: 0.3px;
+  color: var(--mu-on-surface-variant);
+}
+
+.status {
+  margin: -8px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--mu-tertiary);
+
+  &.error {
+    color: var(--mu-error);
+  }
+
+  /* stays in the DOM (live region), but takes no room while empty */
+  &.empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+.remember {
+  padding: 0 4px;
 }

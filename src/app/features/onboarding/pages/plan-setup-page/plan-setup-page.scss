@@ -1,9 +1,119 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
+.paste {
+  background: var(--mu-surface);
+}
+
+.paste-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  mu-icon {
+    color: var(--mu-primary);
+  }
+}
+
+.paste-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-surface);
+}
+
+/* "Incolla" chip: secondary-container, 8px corners (mockup "Incolla Chip"). */
+.paste-chip {
+  position: relative;
+  flex-shrink: 0;
+  appearance: none;
+  border: 0;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--mu-secondary-container);
+  color: var(--mu-on-surface-variant);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  cursor: pointer;
+  overflow: hidden;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: currentColor;
+    opacity: 0;
+    transition: opacity var(--mu-dur-short) linear;
+  }
+
+  &:hover::after {
+    opacity: var(--mu-state-hover, 0.08);
+  }
+
+  &:active::after {
+    opacity: var(--mu-state-pressed, 0.1);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mu-primary);
+    outline-offset: 2px;
+  }
+}
+
+.paste-hint {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.2;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface-variant);
+}
+
+.paste-actions {
+  display: flex;
+  justify-content: flex-end;
   gap: 8px;
+}
+
+.donut-total {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-surface);
+}
+
+.recognised {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--mu-on-primary-container);
+}
+
+.recognised-title {
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.recognised-text {
+  font-size: 12px;
+  line-height: 1.2;
+  letter-spacing: 0.3px;
+}
+
+.edit-value {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-surface-variant);
 }

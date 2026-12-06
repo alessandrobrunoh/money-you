@@ -1,4 +1,69 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">1.1</p>
-  <h1 class="mu-headline-m">Benvenuto</h1>
-</section>
+<div
+  #track
+  class="track"
+  tabindex="0"
+  role="region"
+  aria-roledescription="carosello"
+  aria-label="Benvenuto in Money You"
+  (scroll)="onScroll()"
+  (keydown)="onKey($event)"
+>
+  @for (slide of slides; track slide.id; let i = $index) {
+    <section
+      class="slide"
+      role="group"
+      aria-roledescription="schermata"
+      [attr.aria-label]="i + 1 + ' di ' + slides.length"
+      [attr.aria-hidden]="i !== active() || null"
+      [attr.inert]="i !== active() || null"
+    >
+      <mu-onboarding-hero [shapes]="slide.shapes" />
+      <div class="content">
+        @if (i === 0) {
+          <h1 class="title">{{ slide.title }}</h1>
+        } @else {
+          <h2 class="title">{{ slide.title }}</h2>
+        }
+        <ul class="features">
+          @for (f of slide.features; track f.icon) {
+            <li class="feature">
+              <mu-icon [name]="f.icon" [size]="24" />
+              <span>{{ f.text }}</span>
+            </li>
+          }
+        </ul>
+      </div>
+    </section>
+  }
+</div>
+
+<mu-bottom-actions>
+  <div class="pager">
+    @for (slide of slides; track slide.id; let i = $index) {
+      <button
+        type="button"
+        class="dot"
+        [class.active]="i === active()"
+        [attr.aria-label]="'Schermata ' + (i + 1) + ' di ' + slides.length"
+        [attr.aria-current]="i === active() || null"
+        (click)="goTo(i)"
+      ></button>
+    }
+  </div>
+  <a mu-button size="l" full icon="arrow_forward" routerLink="/onboarding/plan">Inizia</a>
+  <button mu-button="text" size="m" full type="button" (click)="restoreOpen.set(true)">Ripristina da backup</button>
+</mu-bottom-actions>
+
+<mu-bottom-sheet [(open)]="restoreOpen" title="Ripristina da backup">
+  <p class="mu-body-m mu-text-variant">
+    Il backup è cifrato: dopo averlo scelto ti chiediamo la password principale per sbloccarlo.
+  </p>
+  <mu-list surface="high">
+    <button mu-list-item type="button" headline="File di backup" supporting="Scegli un file .mubackup" chevron (click)="restore()">
+      <mu-list-icon leading icon="upload_file" />
+    </button>
+    <button mu-list-item type="button" headline="Da un altro telefono" supporting="Inquadra il QR sul vecchio dispositivo" chevron (click)="restore()">
+      <mu-list-icon leading icon="qr_code_scanner" shape="square" />
+    </button>
+  </mu-list>
+</mu-bottom-sheet>

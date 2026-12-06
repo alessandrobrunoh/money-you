@@ -1,9 +1,45 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.profiles {
+  display: flex;
+  gap: 12px;
+}
+
+.profile {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.name {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: normal;
+  color: var(--mu-on-surface);
+}
+
+.add {
+  gap: 14px;
+}
+
+.add-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.add-title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-surface);
+}
+
+.chevron {
+  color: var(--mu-on-surface-variant);
 }

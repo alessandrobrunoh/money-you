@@ -1,9 +1,43 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.form {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.strength {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 4px;
+  min-height: 20px;
+}
+
+.meter {
+  flex: 0 1 260px;
+  min-width: 0;
+}
+
+.strength-label {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  color: var(--strength-color);
+  transition: color var(--mu-dur-short) linear;
+}
+
+.zk {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  letter-spacing: 0.3px;
+  color: var(--mu-on-secondary-container);
 }

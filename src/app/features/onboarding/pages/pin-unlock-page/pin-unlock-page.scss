@@ -1,9 +1,53 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto; // fill the shell so the links sit at the bottom
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.content {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 24px 0;
+}
+
+.initial {
+  font-weight: 600;
+  letter-spacing: -0.5px;
+}
+
+.greeting {
+  margin: 0;
+  font-size: 28px;
+  line-height: normal;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  color: var(--mu-on-surface);
+}
+
+.hint {
+  margin: 0;
+  font-size: 14px;
+  line-height: normal;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface-variant);
+  transition: color var(--mu-dur-short) linear;
+
+  &.error {
+    color: var(--mu-error);
+  }
+}
+
+.pad {
+  align-self: stretch;
+  padding: 8px 8px 0;
+}
+
+.links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 16px 28px;
 }

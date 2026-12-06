@@ -1,4 +1,57 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">1.4</p>
-  <h1 class="mu-headline-m">Accedi</h1>
-</section>
+<mu-top-app-bar
+  variant="large"
+  titleSize="m"
+  title="Accedi al tuo profilo"
+  subtitle="Ogni persona ha il suo account. Nessun dato è leggibile senza la tua password, nemmeno da noi."
+  backLink="/onboarding/connect"
+/>
+
+<form class="form" novalidate (submit)="$event.preventDefault(); submit()">
+  <mu-page [gap]="16" padding="8px 16px 24px">
+    <mu-text-field
+      label="Email"
+      type="email"
+      name="email"
+      autocomplete="email"
+      inputmode="email"
+      leadingIcon="mail"
+      [error]="emailError()"
+      [(value)]="email"
+    />
+    <mu-text-field
+      #pwd
+      label="Password principale"
+      type="password"
+      name="password"
+      autocomplete="current-password"
+      leadingIcon="lock"
+      [error]="passwordError()"
+      [(value)]="password"
+    />
+
+    <div class="strength" [style.--strength-color]="strength().color">
+      <mu-progress-bar
+        class="meter"
+        wavy
+        [value]="strength().value"
+        [color]="strength().color"
+        ariaLabel="Robustezza della password"
+        [valueText]="strength().label || 'Nessuna password'"
+      />
+      <span class="strength-label" aria-live="polite">{{ strength().label }}</span>
+    </div>
+
+    <mu-card tone="secondary" direction="row" align="flex-start" [radius]="24" [gap]="14">
+      <mu-list-icon icon="encrypted" shape="gem" tone="primary" filled [size]="44" [iconSize]="22" />
+      <p class="zk">
+        Zero-knowledge: chiave derivata sul telefono (Argon2id), dati cifrati AES-256-GCM. Il server vede solo dati
+        cifrati.
+      </p>
+    </mu-card>
+  </mu-page>
+
+  <mu-bottom-actions>
+    <button mu-button size="l" full type="submit">Continua</button>
+    <a mu-button="tonal" size="m" full icon="key" routerLink="/profiles">Usa chiave di sicurezza</a>
+  </mu-bottom-actions>
+</form>

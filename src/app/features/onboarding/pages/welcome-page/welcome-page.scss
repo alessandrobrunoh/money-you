@@ -1,9 +1,111 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.track {
+  flex: 1 0 auto;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  outline: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+
+  &:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--mu-primary);
+  }
+}
+
+.slide {
+  flex: 0 0 100%;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: flex;
+  flex-direction: column;
+  padding-top: 16px;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 8px 24px 0;
+}
+
+.title {
+  font-size: 36px;
+  line-height: 40px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  color: var(--mu-on-surface);
+}
+
+.features {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.feature {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 16px;
+  line-height: 1.2;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface-variant);
+
+  mu-icon {
+    color: var(--mu-primary);
+  }
+}
+
+.pager {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+.dot {
+  position: relative;
+  appearance: none;
+  border: 0;
+  padding: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--mu-outline-variant);
+  cursor: pointer;
+  transition:
+    width var(--mu-dur-medium) var(--mu-ease-spring),
+    background-color var(--mu-dur-short) linear;
+
+  /* 24px touch target around the 8px dot */
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -8px -4px;
+  }
+
+  &.active {
+    width: 24px;
+    background: var(--mu-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mu-primary);
+    outline-offset: 3px;
+  }
 }
