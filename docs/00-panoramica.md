@@ -29,7 +29,7 @@ Chi investe in modo "fai da te" (ETF, un po' di crypto, conto deposito, PAC) di 
 | Mettere da parte per qualcosa | **Obiettivi** con fonti di finanziamento e proiezione | 6 |
 | Non dover seguire i mercati | **Agente AI**: sveglie, automazioni, report, notizie filtrate, memoria | 7 |
 | Gestire la famiglia | Conti personali, cointestati, dei figli; ruoli e permessi; inviti | 8 |
-| Fidarsi | Dati cifrati sul telefono, PIN per dispositivo, 2FA, nessun accesso ai soldi | 1 |
+| Fidarsi | Dati sul server cifrati a riposo e in transito, PIN locale per dispositivo, 2FA, conferma con password o codice per le azioni sensibili, nessun accesso ai soldi | 1 |
 
 ## Persone
 
@@ -65,16 +65,35 @@ Chi investe in modo "fai da te" (ETF, un po' di crypto, conto deposito, PAC) di 
 | **Esecuzione** | Un giro dell'agente: trigger, passi, fonti, conclusione, costo. |
 | **Report / Briefing** | Output periodici dell'agente (mattino, settimanale, speciali, briefing mensile). |
 | **Memoria** | Preferenze, pattern e previsioni che l'agente ricorda e verifica nel tempo. |
+| **Proposta** | Azione suggerita dall'agente (pausa, aggiunta al piano, ribilanciamento…): l'utente la applica o la ignora, e la decisione resta registrata. |
+| **Approvazione** | Firma richiesta agli altri titolari di un conto condiviso per un nuovo piano, quote, permessi o chiusura. |
+| **Strong auth** | Conferma recente con password o codice dell'app authenticator, chiesta dal server prima delle azioni sensibili. |
+| **PIN del dispositivo** | Sblocco locale dell'app su un telefono; non arriva mai al server. |
 
-## Principi di prodotto (dichiarati nei mockup)
+## Principi di prodotto
 
-1. **L'utente decide, l'agente propone.** Nessuna operazione automatica sui soldi; le modifiche ai target richiedono
-   conferma (e PIN), i piani dei conti condivisi richiedono più firme.
-2. **Sola lettura verso le piattaforme.** "Vede i saldi. Non può fare ordini né prelievi."
-3. **Privacy by design.** Dati cifrati sul dispositivo (AES-256, chiave derivata Argon2id), modalità AI selezionabile
-   (sul dispositivo / cloud anonimizzato / cloud completo), "ognuno vede solo i conti a cui è invitato".
+Dichiarati nei mockup e adattati alle decisioni v1 ([04-modello-dominio.md](04-modello-dominio.md)):
+
+1. **L'utente decide, l'agente propone.** Nessuna operazione automatica sui soldi; le proposte dell'agente si applicano
+   o si ignorano a mano, le modifiche ai target creano una nuova versione del piano, le azioni sensibili chiedono una
+   conferma con password o codice TOTP (D8) e i piani dei conti condivisi richiedono la firma di tutti i titolari.
+2. **Sola lettura verso le piattaforme.** "Vede i saldi. Non può fare ordini né prelievi." L'app non muove denaro:
+   versamenti e acquisti si *registrano* (D2).
+3. **Privacy.** I dati vivono sul server, cifrati a riposo e in transito (D1: lo "zero-knowledge" dei mockup non è v1);
+   la PWA non mette mai in cache le risposte dell'API. La modalità AI (sul dispositivo / cloud anonimizzato / cloud
+   completo) decide quanto si condivide con il fornitore del modello; "ognuno vede solo i conti a cui è invitato"
+   (permessi per conto, D7).
 4. **Rumore → segnale.** Su ~1.000 articoli letti, l'utente riceve poche notifiche filtrate per impatto sul *suo* portafoglio.
-5. **Trasparenza dei costi**, anche quelli dell'AI (budget mensile, costo per esecuzione).
+5. **Trasparenza dei costi**, anche quelli dell'AI (budget mensile con limite, costo per esecuzione).
+
+## Com'è fatto
+
+| Parte | Tecnologia | Documento |
+|---|---|---|
+| App | PWA Angular 22 installabile, una colonna da telefono; ogni schermata legge e scrive sull'API | [01-architettura-frontend.md](01-architettura-frontend.md) |
+| API | Rust, Axum, SeaORM, PostgreSQL; calcola totali, aderenza, tasse e ribilanciamento; job in background (sveglie dell'agente, prezzi, piani programmati) | [06-architettura-backend.md](06-architettura-backend.md) |
+| Agente | Motore Claude quando configurato, altrimenti un motore deterministico sul server | [features/07-agente.md](features/07-agente.md) |
+| Deploy | Immagini Docker (API e nginx), Compose, CI GitHub Actions | [07-deploy.md](07-deploy.md) |
 
 ## Mappa delle aree
 
@@ -100,4 +119,6 @@ flowchart LR
 - Flussi utente end-to-end: [03-flussi-utente.md](03-flussi-utente.md)
 - Modello di dominio: [04-modello-dominio.md](04-modello-dominio.md)
 - Revisione di coerenza (ha senso?): [05-revisione-coerenza.md](05-revisione-coerenza.md)
+- Architettura del backend: [06-architettura-backend.md](06-architettura-backend.md)
+- Deploy e CI: [07-deploy.md](07-deploy.md)
 - Schede per area: [features/](features/)

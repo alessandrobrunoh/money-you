@@ -16,9 +16,24 @@ Le schede hanno trovato contraddizioni che non si possono lasciare aperte nel ba
 | D5 | **Il budget è "spese"; i versamenti del piano sono "risparmio"**: `reddito − costi fissi − budget variabile = disponibile per il piano`. | 4.2 e 5.1 usano gli stessi 1.450 € per due cose (scheda 05). |
 | D6 | **Gli obiettivi si finanziano da voci del piano** (`goal_funding_sources → plan_items`) e il saldo dell'obiettivo è una quota "etichettata" di posizioni reali, non soldi aggiuntivi. | La somma degli obiettivi supera la liquidità reale (scheda 06). |
 | D7 | **Accesso per conto con grant** (RBAC + condizioni), tenant = famiglia. Proprietà (quote) separata dall'accesso. | Scheda 08. |
-| D8 | **Il PIN resta sul dispositivo**; il server chiede una "strong auth" recente (password o TOTP) per le azioni sensibili e registra le approvazioni. | Il PIN a 6 cifre lato server sarebbe attaccabile (scheda 01). |
+| D8 | **Due livelli separati**: il server chiede una *strong auth* recente (password o codice TOTP, valida 5 minuti sulla sessione) per le azioni sensibili e registra le approvazioni; il **PIN è solo locale** e sblocca l'app su quel dispositivo, senza mai arrivare al server. | Il PIN a 6 cifre lato server sarebbe attaccabile (scheda 01). |
 | D9 | **L'agente agisce con i permessi della persona per cui lavora** e ogni sua azione dispositiva diventa una *proposta* da approvare. | Principio "propone, non esegue". |
 | D10 | Importi `NUMERIC(18,4)` in euro (`rust_decimal`), percentuali `NUMERIC(7,4)` in punti percentuali, date di competenza mensile come `DATE` al giorno 1. | Evita errori di arrotondamento. |
+
+### Come sono state applicate
+
+Backend e frontend ora implementano queste decisioni. Dove la pratica ha precisato o cambiato la decisione:
+
+| # | In pratica |
+|---|---|
+| D1 | I testi "zero-knowledge" e "dati cifrati sul telefono" sono stati tolti dall'app. La PWA non mette mai in cache le risposte dell'API. La **modalità AI** (`UserPreferences.ai_mode`) decide cosa vede il modello: `on_device` non chiama mai un modello cloud e usa il motore deterministico **del server** (non gira sul telefono, nonostante il nome), `cloud_anonymized` toglie nomi e trasforma gli importi in percentuali, `cloud_full` manda i dati completi. |
+| D2 | Il ruolo "Può versare" è un `viewer` con l'override `portfolio.write`: può *registrare* versamenti e acquisti, non muovere soldi. Il link regalo del conto figlio non ha endpoint ("Condividi" non fa nulla). Il permesso "Vendere e prelevare" dei mockup non esiste. |
+| D4 | Totali, allocazione, scostamenti e aderenza arrivano dal server (`/accounts/{a}/portfolio`); alcune metriche derivate (statistiche, rischio) sono ancora calcolate nel frontend dallo storico ([01](01-architettura-frontend.md#limiti-noti-del-frontend)). |
+| D5 | Il server calcola `availableForPlan`, `planGap` e `planExceedsAvailable`; il costruttore del piano (4.2) usa `availableForPlan`, il budget (5.1) non mostra ancora lo scarto. |
+| D6 | Le fonti di finanziamento puntano a voci del piano attivo e il server segnala le incoerenze; **spuntare una voce del piano del mese accredita gli obiettivi** che finanzia (e toglierla lo annulla). Non c'è ancora il controllo che la somma dei saldi degli obiettivi non superi le posizioni reali. |
+| D7 | I permessi atomici sono 12: `account.view`, `balance.view`, `reports.view`, `portfolio.write`, `plan.edit`, `plan.approve`, `budget.edit`, `goals.edit`, `agent.use`, `agent.approve`, `members.manage`, `account.manage`. Arrivano al frontend in `/auth/me` per ogni conto e le schermate li usano con `session.can()` per mostrare o nascondere le azioni. Le quote di proprietà richiedono `account.manage` (non esiste un permesso `shares.edit`). Nei conti condivisi quote, permessi e chiusura tornano **202** con una `ApprovalRequest` da firmare. |
+| D8 | **Strong auth**: il server risponde `403 strong_auth_required`; il componente condiviso `StrongAuthSheet` chiede password o codice TOTP, chiama `POST /auth/strong-auth` e riprova l'azione una volta. Serve per inviare/firmare piani, salvare target, applicare proposte, creare conti, invitare, cambiare quote e permessi, chiudere conti, gestire la 2FA. **PIN del dispositivo**: facoltativo, impostato in 1.9; in `localStorage` c'è solo un hash PBKDF2-SHA256 con sale per utente; blocca l'app alla riapertura e dopo un tempo in background; dopo 3 errori l'attesa cresce, al 10° il PIN viene dimenticato e la persona esce. L'approvazione dei piani **non** passa più dal PIN (4.3 non porta più a 1.7). |
+| D9 | Le proposte dell'agente (`Suggestion`) si applicano o ignorano con `agent.approve` + strong auth; il server registra la decisione e restituisce un `nextStep` (la schermata dove l'utente fa la modifica). Solo "Aggiungi al piano" scrive davvero una voce nel piano del mese; le pause non modificano il piano da sole. |
 
 ## Contesti
 
@@ -40,7 +55,7 @@ flowchart LR
 | Entità | Campi principali | Note |
 |---|---|---|
 | `User` | email, password_hash (Argon2id), email_verified_at, totp_enabled | Una per adulto con login |
-| `Session` | user_id, device_name, platform, refresh_token_hash, last_seen_at, expires_at, revoked_at | Un dispositivo = una sessione; "Dispositivi connessi" (1.9) |
+| `Session` | user_id, device_name, platform, refresh_token_hash, last_seen_at, expires_at, revoked_at | Un dispositivo = una sessione; "Dispositivi connessi" (1.9). Il refresh token ruota a ogni uso; il riuso di uno vecchio revoca la sessione |
 | `TotpFactor` | user_id, secret (cifrato), confirmed_at | 2FA (1.5) |
 | `RecoveryCode` | user_id, code_hash, used_at | 10 codici monouso |
 | `UserPreferences` | active_account_id, hide_amounts, ai_mode | 1.8, 1.10, 2.1 |
@@ -58,7 +73,7 @@ flowchart LR
 | `Guardianship` | account_id, guardian_person_id | Conti figli |
 | `ChildAccountPolicy` | withdraw_approvals, beneficiary_view_age, transfer_age, target_amount, monthly_contribution | 8.6 |
 | `Invitation` | account_id, email, role, overrides, access_expires_at, invite_expires_at, token_hash, status | 8.5 |
-| `ApprovalRequest` / `ApprovalDecision` | action, payload, required approvers, min approvals, status | Doppia firma, piani dei cointestati |
+| `ApprovalRequest` / `ApprovalDecision` | action, payload, required approvers, min approvals, status | Doppia firma su quote, permessi e chiusura dei conti condivisi (risposta 202); i piani usano `PlanApproval` |
 | `AuditEvent` | household_id, account_id?, actor_kind (person/agent/system), action, before/after | Tutto ciò che cambia stato |
 
 Ruoli: `owner`, `co_owner`, `viewer`, `guardian`, `beneficiary`. Permessi atomici e tabella ruoli → permessi nella scheda 08.
