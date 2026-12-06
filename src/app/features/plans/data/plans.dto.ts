@@ -20,6 +20,9 @@ export interface PlanSummaryDto {
   basedOnId: string | null;
   createdBy: string | null;
   createdAt: string;
+  /** Who sent the version for approval (`null` for drafts and versions submitted before this was tracked). */
+  submittedBy: string | null;
+  submittedAt: string | null;
 }
 
 /** `GET /accounts/{a}/plans`, newest first. */
@@ -132,7 +135,12 @@ export interface RunItemDto {
   dueDay: number | null;
   state: RunItemState;
   source: 'plan' | 'manual' | 'rebalance';
+  /** The transaction recorded when the item was marked done on a holding. */
   transactionId: string | null;
+  /** The holding the item was recorded on. */
+  holdingId: string | null;
+  /** The goal credited when the item was done, when it funds exactly one. */
+  goalId: string | null;
   doneAt: string | null;
   sort: number;
 }

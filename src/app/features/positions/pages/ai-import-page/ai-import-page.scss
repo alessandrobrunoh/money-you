@@ -48,6 +48,11 @@
   cursor: pointer;
 }
 
+/* rows that can't be saved (not in the catalog, already imported) */
+.blocked {
+  opacity: 0.6;
+}
+
 .low-text {
   color: var(--mu-on-warning-container);
 }

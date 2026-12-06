@@ -1,46 +1,56 @@
-<mu-top-app-bar title="Importa da screenshot" leading="close" backLink="/positions" />
+<mu-top-app-bar [title]="title()" leading="close" backLink="/positions" />
 
 <mu-page [gap]="14">
   <mu-card [radius]="32" direction="row" align="center">
-    <div class="thumb" aria-hidden="true"><mu-icon name="image" [size]="28" /></div>
+    <div class="thumb" aria-hidden="true"><mu-icon [name]="isCsv() ? 'description' : 'image'" [size]="28" /></div>
     <div class="preview">
-      <span class="mu-title-m">{{ fileName }}</span>
-      <mu-badge class="recognised" tone="success" icon="check">{{ platformName() }} · {{ rows().length }} asset</mu-badge>
-      <span class="local mu-body-s mu-text-variant">
-        <mu-icon name="memory" [size]="16" />
-        Elaborato sul dispositivo, poi eliminato
-      </span>
+      <span class="mu-title-m">{{ fileName() }}</span>
+      <mu-badge class="recognised" tone="success" icon="check">{{ badge() }}</mu-badge>
+      @if (csvInfo(); as info) {
+        <span class="local mu-body-s mu-text-variant">
+          <mu-icon name="table_rows" [size]="16" />
+          {{ info }}
+        </span>
+      }
     </div>
   </mu-card>
 
   <mu-section-header title="Controlla prima di salvare" />
-  <mu-list aria-label="Righe riconosciute">
+  <mu-list [attr.aria-label]="isCsv() ? 'Operazioni lette dal file' : 'Righe riconosciute'">
     @for (r of rows(); track r.id) {
-      @let low = r.confidence < threshold && !r.corrected;
+      @let low = isLow(r);
+      @let score = r.corrected ? 100 : r.confidence;
       <mu-list-item
         [headline]="r.name"
         [value]="rowValue(r)"
         valueSize="s"
         [class.low]="low"
+        [class.blocked]="!!r.blocked"
         (click)="low && edit(r)"
       >
         <mu-progress-ring
           leading
-          [value]="r.corrected ? 100 : r.confidence"
+          [value]="score"
           [size]="44"
           [thickness]="4.4"
-          [color]="low ? 'var(--mu-warning)' : 'var(--mu-success)'"
-          [trackColor]="low ? 'var(--mu-surface-container-lowest)' : 'var(--mu-success-container)'"
+          [color]="low || r.blocked ? 'var(--mu-warning)' : 'var(--mu-success)'"
+          [trackColor]="low ? 'var(--mu-surface-container-lowest)' : r.blocked ? 'var(--mu-warning-container)' : 'var(--mu-success-container)'"
           ariaLabel="Affidabilità della lettura"
-          [valueText]="(r.corrected ? 100 : r.confidence) + '%'"
+          [valueText]="score + '%'"
         >
-          <span class="mu-label-m ring-text">{{ r.corrected ? 100 : r.confidence }}</span>
+          <span class="mu-label-m ring-text">{{ score }}</span>
         </mu-progress-ring>
         <span class="caption" [class.low-text]="low">{{ rowCaption(r) }}</span>
         @if (low) {
           <button trailing mu-icon-button icon="edit" class="edit" [label]="'Correggi ' + r.name"></button>
         } @else {
-          <mu-checkbox trailing [checked]="r.included" (checkedChange)="toggle(r.id, $event)" [label]="'Includi ' + r.name" />
+          <mu-checkbox
+            trailing
+            [checked]="r.included"
+            [disabled]="!!r.blocked"
+            (checkedChange)="toggle(r.id, $event)"
+            [label]="'Includi ' + r.name"
+          />
         }
       </mu-list-item>
     }
@@ -48,6 +58,9 @@
 
   @if (needsCheck().length) {
     <mu-callout tone="warning" icon="warning">{{ warningText() }}</mu-callout>
+  }
+  @if (blocked().length) {
+    <mu-callout tone="secondary" variant="plain" icon="info">{{ blockedText() }}</mu-callout>
   }
 
   <mu-card [radius]="28" [gap]="12">
@@ -73,17 +86,27 @@
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full [disabled]="selectedCount() === 0 || saving() || !canWrite()" (click)="save()">
+  <button
+    mu-button
+    size="l"
+    full
+    [disabled]="selectedCount() === 0 || saving() || reading() || !canWrite()"
+    (click)="save()"
+  >
     {{ saveLabel() }}
   </button>
-  <button mu-button="text" size="m" full icon="add_photo_alternate" (click)="picker.click()">Importa un altro screenshot</button>
+  <button mu-button="text" size="m" full icon="upload_file" [disabled]="reading() || saving() || !canWrite()" (click)="csvPicker.click()">
+    {{ reading() ? 'Lettura del file…' : isCsv() ? 'Importa un altro file CSV' : 'Importa un file CSV' }}
+  </button>
+  <input #csvPicker type="file" accept=".csv,text/csv" hidden (change)="openCsv(csvPicker)" />
+  <button mu-button="text" size="m" full icon="add_photo_alternate" [disabled]="reading() || saving()" (click)="picker.click()">
+    {{ isCsv() ? 'Importa uno screenshot' : 'Importa un altro screenshot' }}
+  </button>
   <input #picker type="file" accept="image/*" hidden (change)="anotherScreenshot(picker)" />
 </mu-bottom-actions>
 
 <mu-bottom-sheet [(open)]="sheetOpen" [title]="'Correggi ' + (editing()?.name ?? '')">
-  <p class="mu-body-m mu-text-variant sheet-text">
-    Nello screenshot la quantità non si legge bene. Controlla sull'app di {{ platformName() }} e scrivila qui.
-  </p>
+  <p class="mu-body-m mu-text-variant sheet-text">{{ sheetText() }}</p>
   <mu-text-field
     label="Quantità"
     inputmode="decimal"

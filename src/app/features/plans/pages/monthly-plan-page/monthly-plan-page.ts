@@ -3,6 +3,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Router } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
+import { PortfolioStore } from '../../../../core/data/portfolio-store';
+import { GoalsStore } from '../../../goals/data/goals-store';
 import { DotTimeline, ProgressRing, TimelineItem } from '../../../../shared/charts';
 import { EuroPipe, formatEuro } from '../../../../shared/format';
 import { Callout } from '../../../../shared/ui/callout/callout';
@@ -20,11 +22,12 @@ import {
   PlansApi,
   currentRunResource,
   isNoActivePlan,
+  isNoPrice,
   planDetailResource,
   platformsResource,
   runHistoryResource,
 } from '../../data/plans-api';
-import { RunItemDto, RunItemState } from '../../data/plans.dto';
+import { RunDto, RunItemDto, RunItemState } from '../../data/plans.dto';
 
 const ITEM_ICON: Record<RunItemState, { icon: string; tone: 'success' | 'neutral' | 'warning' }> = {
   done: { icon: 'check', tone: 'success' },
@@ -73,6 +76,8 @@ export class MonthlyPlanPage {
   private readonly router = inject(Router);
   private readonly session = inject(SessionService);
   private readonly api = inject(PlansApi);
+  private readonly portfolio = inject(PortfolioStore);
+  private readonly goals = inject(GoalsStore);
 
   private readonly runRes = currentRunResource();
   private readonly historyRes = runHistoryResource();
@@ -184,20 +189,63 @@ export class MonthlyPlanPage {
   ];
 
   protected readonly error = signal<string | null>(null);
+  /** Shown after an investment item was ticked without recording a purchase (no open holding, or no price). */
+  protected readonly note = signal<string | null>(null);
+
+  /**
+   * Where ticking an investment item records the purchase: the open holding of the plan item's instrument on the
+   * plan item's platform. `holding: null` when there is none; `undefined` for items that record nothing.
+   */
+  private target(item: RunItemDto): { holding: string | null; platform: string | undefined } | undefined {
+    if (item.kind !== 'investment' && item.kind !== 'trading') return undefined;
+    const plan = this.planRes.hasValue() ? this.planRes.value() : null;
+    const pi = item.planItemId ? plan?.items.find((i) => i.id === item.planItemId) : undefined;
+    if (!pi?.instrumentId) return undefined;
+    const holding = this.portfolio
+      .holdings()
+      .find(
+        (h) =>
+          !h.closedAt &&
+          h.instrument?.id === pi.instrumentId &&
+          (!pi.platformId || h.platform?.id === pi.platformId),
+      );
+    const platforms = this.platformsRes.hasValue() ? this.platformsRes.value() : [];
+    return { holding: holding?.id ?? null, platform: platforms.find((p) => p.id === pi.platformId)?.name };
+  }
 
   protected async toggle(item: MonthlyItem): Promise<void> {
     const account = this.session.activeAccountId();
     const run = this.run();
-    if (!account || !run || !this.canEdit() || this.pending()[item.id]) return;
+    const before = run?.items.find((i) => i.id === item.id);
+    if (!account || !run || !before || !this.canEdit() || this.pending()[item.id]) return;
     const current = this.states()[item.id];
     const original = this.initialStates.get(item.id) ?? 'todo';
     const next: RunItemState = current === 'done' ? (original === 'done' ? 'todo' : original) : 'done';
+    // Undoing needs no holding: the server reverses the recorded purchase and the goal credit by itself.
+    const target = next === 'done' && !before.transactionId ? this.target(before) : undefined;
     this.pending.update((p) => ({ ...p, [item.id]: next }));
     this.error.set(null);
+    this.note.set(null);
     try {
-      const updated = await this.api.setRunItemState(account, run.id, item.id, next);
+      let updated: RunDto;
+      try {
+        updated = await this.api.setRunItemState(account, run.id, item.id, next, target?.holding);
+      } catch (err) {
+        if (!target?.holding || !isNoPrice(err)) throw err;
+        // No price to turn the amount into units: mark it done anyway and let the user record the purchase by hand.
+        updated = await this.api.setRunItemState(account, run.id, item.id, next);
+        this.note.set(`«${item.name}» è fatta, ma manca il prezzo dello strumento: nessun acquisto registrato. Registralo a mano dalla posizione.`);
+      }
+      if (target && !target.holding) {
+        const where = target.platform ? ` su ${target.platform}` : '';
+        this.note.set(`«${item.name}» è fatta, ma nessun acquisto registrato: non hai una posizione aperta di questo strumento${where}.`);
+      }
       this.runRes.set(updated);
       this.historyRes.reload();
+      const after = updated.items.find((i) => i.id === item.id);
+      if (after?.transactionId !== before.transactionId) this.portfolio.reload();
+      // Plan items credit the goals they fund (`goalId` is only set when exactly one goal was credited).
+      if (before.planItemId || before.goalId || after?.goalId) this.goals.reload();
     } catch (err) {
       this.error.set(errorMessage(err));
     } finally {

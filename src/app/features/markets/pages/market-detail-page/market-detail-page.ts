@@ -77,7 +77,7 @@ export class MarketDetailPage {
   protected readonly asset = computed(() => {
     const i = this.market.instrument();
     if (!i || !i.quote) return null;
-    return { name: i.name, ticker: tickerLabel(i.ticker, i.kind), price: i.quote.price, changePct: i.quote.changePctDay };
+    return { id: i.id, name: i.name, ticker: tickerLabel(i.ticker, i.kind), price: i.quote.price, changePct: i.quote.changePctDay };
   });
   protected readonly notFound = computed(() => this.market.instrument() === null);
 
@@ -164,6 +164,23 @@ export class MarketDetailPage {
       // Re-create the rows so the switch shows the saved state again.
       this.rowsRevision.update((n) => n + 1);
       this.market.reloadAlerts();
+    }
+  }
+
+  /** Id of the alert being deleted. */
+  protected readonly deleting = signal<string | null>(null);
+
+  protected async deleteAlert(id: string): Promise<void> {
+    if (this.deleting()) return;
+    this.alertError.set('');
+    this.deleting.set(id);
+    try {
+      await this.market.deleteAlert(id);
+      this.status.set('Avviso eliminato');
+    } catch (err) {
+      this.alertError.set(errorMessage(err));
+    } finally {
+      this.deleting.set(null);
     }
   }
 

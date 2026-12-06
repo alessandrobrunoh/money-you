@@ -207,7 +207,9 @@ export class PlanApprovalPage {
   protected readonly canSelfSign = computed(() => this.session.can('plan.approve'));
   protected readonly canWithdraw = computed(() => {
     const p = this.plan();
-    return !!p && p.status === 'pending_approval' && p.createdBy === this.session.me()?.person.id && this.session.can('plan.edit');
+    if (!p || p.status !== 'pending_approval' || !this.session.can('plan.edit')) return false;
+    // Only the submitter can withdraw; versions submitted before `submittedBy` existed fall back to their creator.
+    return (p.submittedBy ?? p.createdBy) === this.session.me()?.person.id;
   });
   protected readonly statusNote = computed(() => {
     const p = this.plan();

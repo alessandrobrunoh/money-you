@@ -8,6 +8,7 @@ import {
   ConnectionDto,
   CreateHoldingBody,
   CreateTransactionBody,
+  CsvImportBody,
   ImportDto,
   ImportRowInput,
   InstrumentDto,
@@ -167,6 +168,16 @@ export class PositionsApi {
     rows: ImportRowInput[];
   }): Promise<ImportDto> {
     return this.client.post<ImportDto>(this.path('/imports'), body);
+  }
+
+  /** Parses a bank or broker CSV export on the server into a pending import to review (3.7). */
+  createCsvImport(body: CsvImportBody): Promise<ImportDto> {
+    return this.client.post<ImportDto>(this.path('/imports/csv'), body);
+  }
+
+  /** Discards a pending import (nothing is recorded). */
+  rejectImport(id: string): Promise<ImportDto> {
+    return this.client.post<ImportDto>(this.path(`/imports/${id}/reject`));
   }
 
   async confirmImport(id: string, rows: { id: string; quantity?: number }[]): Promise<ImportDto> {
