@@ -118,10 +118,7 @@ export class SessionService {
   });
 
   /** Unused recovery codes (`/auth/me` sends `recoveryCodesRemaining`). */
-  readonly recoveryCodesRemaining = computed(() => {
-    const user = this.me()?.user as { recoveryCodesRemaining?: number; recoveryCodesLeft?: number } | undefined;
-    return user?.recoveryCodesRemaining ?? user?.recoveryCodesLeft ?? 0;
-  });
+  readonly recoveryCodesRemaining = computed(() => this.me()?.user.recoveryCodesRemaining ?? 0);
 
   /**
    * The device PIN lock (1.7): true while a saved session waits for the PIN, after a reopen or a resume. While

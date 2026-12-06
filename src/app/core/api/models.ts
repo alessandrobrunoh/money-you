@@ -47,7 +47,7 @@ export interface MeAccount {
 }
 
 export interface Me {
-  user: { id: string; email: string; emailVerified: boolean; totpEnabled: boolean; recoveryCodesLeft?: number };
+  user: { id: string; email: string; emailVerified: boolean; totpEnabled: boolean; recoveryCodesRemaining?: number };
   person: { id: string; displayName: string; initials: string; color: string; householdRole: string };
   household: { id: string; name: string };
   accounts: MeAccount[];
