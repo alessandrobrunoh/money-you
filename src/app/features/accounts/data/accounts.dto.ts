@@ -143,7 +143,15 @@ export interface ChildPolicyDto {
   beneficiary: PersonRefDto | null;
   beneficiaryAge: number | null;
   guardians: PersonRefDto[];
+  /** A change waiting for the other guardians' signatures. */
+  pendingChange: ApprovalDto | null;
 }
+
+/** `PUT /accounts/{a}/child-policy`: the editable part of {@link ChildPolicyDto}. */
+export type ChildPolicyInput = Pick<
+  ChildPolicyDto,
+  'withdrawApprovals' | 'beneficiaryViewAge' | 'transferAge' | 'transferNoticeDays' | 'targetAmount' | 'monthlyContribution'
+>;
 
 /** The goal fields 8.2 / 8.6 read (`GET /goals`, `GET /accounts/{a}/goals`). */
 export interface GoalDto {

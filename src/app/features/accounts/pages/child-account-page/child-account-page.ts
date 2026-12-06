@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
@@ -7,6 +7,7 @@ import { EuroPipe, formatEuro } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
+import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
@@ -19,10 +20,21 @@ import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { Shape } from '../../../../shared/ui/shape/shape';
 import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
+import { Slider } from '../../../../shared/ui/slider/slider';
+import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 import { MuTone } from '../../../../shared/ui/tone/tone';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AccountsApi } from '../../data/accounts-api';
-import { addYears, approvalTitle, formatMonthYear, formatMonthYearLong, toneOf, yearToDate } from '../../data/accounts.config';
+import { ChildPolicyInput } from '../../data/accounts.dto';
+import {
+  accountErrorMessage,
+  addYears,
+  approvalTitle,
+  formatMonthYear,
+  formatMonthYearLong,
+  toneOf,
+  yearToDate,
+} from '../../data/accounts.config';
 import { DEFAULT_RETURN_PCT, glidePath, projectChild } from '../../data/child-projection';
 
 interface Contributor {
@@ -44,18 +56,40 @@ const GIFT_LOOKS: { shape: ShapeName; tone: MuTone }[] = [
 
 const COUNT_WORDS = ['Nessuna', 'Una', 'Due', 'Tre', 'Quattro', 'Cinque'];
 
+/** The three guardian rules, as fields of the child policy. */
+type RuleKey = 'withdrawApprovals' | 'beneficiaryViewAge' | 'transferAge';
+
+interface Rule {
+  key: RuleKey;
+  icon: string;
+  headline: string;
+  detail: string;
+  value: number;
+  /** Slider range; `min === max` means there is nothing to choose. */
+  min: number;
+  max: number;
+  label: string;
+  format: (v: number) => string;
+}
+
+const years = (v: number) => `${v} anni`;
+const signatures = (v: number) => `${v} ${v === 1 ? 'firma' : 'firme'}`;
+
 /**
  * 8.6 Conto figlio — hero, projection to 18, risk glide path, contributors, gift link, guardian rules.
  * Balance from `/accounts`; age, guardians and rules from `/child-policy`; target and return from the account's
  * goal (`/goals`); year-to-date gain from the 1-year history; contributors from this year's transactions (PAC,
  * gifts, deposits); current equity share from `/portfolio`. Requests on this account waiting for the caller's
  * signature are shown above the rules and open the members screen, where they can be signed.
+ *
+ * A guardian with `account.manage` changes a rule from its sheet (`PUT /child-policy`): with one guardian it applies
+ * at once; with more it becomes a request the others sign (202), shown in the sheet until it is decided.
  */
 @Component({
   selector: 'mu-child-account-page',
   imports: [
     RouterLink, TopAppBar, Page, Card, Shape, ProgressRing, LineChart, BarChart, Legend, SectionHeader, List, ListItem,
-    ListIcon, Avatar, Media, Button, IconButton, Icon, Menu, BottomSheet, EuroPipe,
+    ListIcon, Avatar, Media, Button, IconButton, Icon, Menu, BottomSheet, Callout, Slider, StrongAuthSheet, EuroPipe,
   ],
   templateUrl: './child-account-page.html',
   styleUrl: './child-account-page.scss',
@@ -66,6 +100,7 @@ export class ChildAccountPage {
   private readonly session = inject(SessionService);
   private readonly api = inject(AccountsApi);
   private readonly router = inject(Router);
+  private readonly auth = viewChild.required(StrongAuthSheet);
 
   /** Route param `:id` (account UUID). */
   readonly id = input<string>();
@@ -239,7 +274,7 @@ export class ChildAccountPage {
     return [...groups.values()].sort((a, b) => b.amount - a.amount);
   });
 
-  protected readonly rules = computed(() => {
+  protected readonly rules = computed<Rule[]>(() => {
     const policy = this.policy();
     if (!policy) return [];
     const kid = this.kidName() || 'Il figlio';
@@ -254,24 +289,53 @@ export class ChildAccountPage {
         : `${noticeDays} giorni`;
     return [
       {
+        key: 'withdrawApprovals',
         icon: 'draw',
         headline: `${COUNT_WORDS[n] ?? n} ${n === 1 ? 'firma' : 'firme'} per i prelievi`,
         detail: `Ogni prelievo dal conto di ${kid} richiede la conferma di ${signers}.`,
+        value: n,
+        // No more signatures than guardians (the API allows up to 5).
+        min: 1,
+        max: Math.max(1, Math.min(5, policy.guardians.length)),
+        label: 'Firme per i prelievi',
+        format: signatures,
       },
       {
+        key: 'beneficiaryViewAge',
         icon: 'visibility',
         headline: `${kid} vede il conto da ${policy.beneficiaryViewAge} anni`,
         detail:
           viewDate && viewDate > this.today
             ? `Da ${formatMonthYearLong(viewDate)} ${kid} potrà vedere saldo e versamenti, senza poter fare operazioni.`
             : `${kid} può già vedere saldo e versamenti, senza poter fare operazioni.`,
+        value: policy.beneficiaryViewAge,
+        min: 0,
+        max: Math.min(18, policy.transferAge),
+        label: `Età da cui ${kid} vede il conto`,
+        format: years,
       },
       {
+        key: 'transferAge',
         icon: 'cake',
         headline: `Passaggio automatico a ${policy.transferAge} anni`,
         detail: `A ${formatMonthYearLong(this.transferDate())} il conto passa a ${kid}; i tutori ricevono un avviso ${notice} prima.`,
+        value: policy.transferAge,
+        min: Math.max(18, policy.beneficiaryViewAge),
+        max: 30,
+        label: 'Età del passaggio',
+        format: years,
       },
     ];
+  });
+
+  /** Guardians with `account.manage` may change the rules (not while a change waits for signatures). */
+  protected readonly canEditRules = computed(() => !!this.id() && this.session.can('account.manage', this.id()));
+  /** A rule change waiting for the other guardians. */
+  protected readonly pendingRules = computed(() => {
+    const pending = this.policy()?.pendingChange;
+    if (!pending || pending.status !== 'pending') return null;
+    const by = pending.requestedBy?.displayName;
+    return `Nuove regole in attesa di firma: ${pending.approvals} di ${pending.minApprovals}${by ? `, chieste da ${by}` : ''}.`;
   });
 
   /** Requests on this account waiting for the caller's signature (signed from the members screen). */
@@ -288,11 +352,61 @@ export class ChildAccountPage {
 
   /** Local only: there is no gift-link endpoint yet (`gift_link.manage` is not in the API). */
   protected readonly shared = signal(false);
-  protected readonly rule = signal<{ headline: string; detail: string } | null>(null);
+  /** The rule whose sheet is open (follows reloads of the policy). */
+  private readonly ruleKey = signal<RuleKey | null>(null);
+  protected readonly rule = computed(() => this.rules().find((r) => r.key === this.ruleKey()) ?? null);
   protected readonly ruleOpen = computed(() => this.rule() !== null);
+  protected readonly ruleEditable = computed(() => {
+    const r = this.rule();
+    return !!r && this.canEditRules() && !this.pendingRules() && r.max > r.min;
+  });
+  /** Slider value in the sheet; back to the saved value whenever the rule changes. */
+  protected readonly draft = linkedSignal(() => this.rule()?.value ?? 0);
+  protected readonly ruleChanged = computed(() => this.ruleEditable() && this.draft() !== this.rule()?.value);
+  protected readonly savingRule = signal(false);
+  protected readonly ruleError = signal<string | null>(null);
 
   protected share(): void {
     this.shared.set(true);
+  }
+
+  protected openRule(key: RuleKey): void {
+    this.ruleError.set(null);
+    this.ruleKey.set(key);
+  }
+
+  protected closeRule(): void {
+    this.ruleKey.set(null);
+  }
+
+  protected async saveRule(): Promise<void> {
+    const id = this.id();
+    const policy = this.policy();
+    const rule = this.rule();
+    if (!id || !policy || !rule || !this.ruleChanged() || this.savingRule()) return;
+    const next: ChildPolicyInput = {
+      withdrawApprovals: policy.withdrawApprovals,
+      beneficiaryViewAge: policy.beneficiaryViewAge,
+      transferAge: policy.transferAge,
+      transferNoticeDays: policy.transferNoticeDays,
+      targetAmount: policy.targetAmount,
+      monthlyContribution: policy.monthlyContribution,
+      [rule.key]: this.draft(),
+    };
+    this.savingRule.set(true);
+    this.ruleError.set(null);
+    try {
+      const result = await this.auth().run(() => this.api.putChildPolicy(id, next));
+      if (result === undefined) return;
+      this.policyRes.reload();
+      // Applied: done. Pending: the sheet stays open and shows the request once the policy reloads.
+      if (result.applied) this.closeRule();
+      else this.approvalsRes.reload();
+    } catch (err) {
+      this.ruleError.set(accountErrorMessage(err));
+    } finally {
+      this.savingRule.set(false);
+    }
   }
 
   protected onMenu(value: string): void {

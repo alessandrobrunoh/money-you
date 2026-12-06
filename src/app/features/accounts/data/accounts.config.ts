@@ -213,6 +213,8 @@ export function approvalTitle(action: string): string {
       return 'Nuove quote';
     case 'account.close':
       return 'Chiusura del conto';
+    case 'child_policy.update':
+      return 'Nuove regole dei tutori';
     default:
       return 'Richiesta';
   }

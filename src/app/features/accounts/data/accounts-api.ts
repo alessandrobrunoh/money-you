@@ -7,6 +7,7 @@ import {
   AccountGoalsDto,
   ApprovalDto,
   ChildPolicyDto,
+  ChildPolicyInput,
   CreatedInvitation,
   FamilyGoalsDto,
   GrantPatch,
@@ -159,6 +160,11 @@ export class AccountsApi {
 
   declineInvitation(token: string): Promise<void> {
     return this.client.post(`/invitations/${encodeURIComponent(token)}/decline`);
+  }
+
+  /** New guardian rules: applied at once with one guardian, otherwise an approval request for the others (202). */
+  putChildPolicy(accountId: string, policy: ChildPolicyInput): Promise<Outcome<ChildPolicyDto>> {
+    return outcome(this.client.put<ChildPolicyDto | ApprovalDto>(`/accounts/${accountId}/child-policy`, policy));
   }
 
   /** Sign or reject a multi-signature request (strong auth required). */
