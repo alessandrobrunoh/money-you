@@ -49,11 +49,11 @@ impl From<asset_categories::Model> for CategoryDto {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateCategory {
     /// Lowercase slug: `a-z`, `0-9`, `-`, `_`.
-    #[validate(length(min = 1, max = 40))]
+    #[validate(length(min = 1, max = 40, message = "La chiave deve avere da 1 a 40 caratteri"))]
     pub key: String,
-    #[validate(length(min = 1, max = 60))]
+    #[validate(length(min = 1, max = 60, message = "Il nome deve avere da 1 a 60 caratteri"))]
     pub label: String,
-    #[validate(length(min = 1, max = 30))]
+    #[validate(length(min = 1, max = 30, message = "Il colore deve avere da 1 a 30 caratteri"))]
     pub color: String,
     pub sort: Option<i32>,
 }
@@ -61,9 +61,9 @@ pub struct CreateCategory {
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateCategory {
-    #[validate(length(min = 1, max = 60))]
+    #[validate(length(min = 1, max = 60, message = "Il nome deve avere da 1 a 60 caratteri"))]
     pub label: Option<String>,
-    #[validate(length(min = 1, max = 30))]
+    #[validate(length(min = 1, max = 30, message = "Il colore deve avere da 1 a 30 caratteri"))]
     pub color: Option<String>,
     pub sort: Option<i32>,
 }
@@ -105,7 +105,7 @@ async fn create(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let key = req.key.trim();
     if !is_slug(key) {
-        return Err(invalid("key", "use lowercase letters, digits, `-` or `_`"));
+        return Err(invalid("key", "Usa solo lettere minuscole, cifre, «-» o «_»"));
     }
     let sort = match req.sort {
         Some(s) => s,
@@ -127,7 +127,7 @@ async fn create(
     }
     .insert(&txn)
     .await
-    .map_err(|e| constraint_conflict(e, "a category with this key already exists"))?;
+    .map_err(|e| constraint_conflict(e, "Esiste già una categoria con questa chiave"))?;
     let dto = CategoryDto::from(row);
     audit::Event::on(&ctx, "category.created", Some(dto.id)).after(&dto).record(&txn).await?;
     txn.commit().await?;
@@ -171,20 +171,20 @@ async fn remove(
     let db = &state.db;
     // Closed holdings count too: their history still points at the category.
     if holdings::Entity::find().filter(holdings::Column::CategoryId.eq(id)).count(db).await? > 0 {
-        return Err(ApiError::Conflict("the category still has holdings; move them first".into()));
+        return Err(ApiError::Conflict("La categoria ha ancora delle posizioni: spostale prima".into()));
     }
     let targets =
         allocation_targets::Entity::find().filter(allocation_targets::Column::CategoryId.eq(id)).count(db).await?;
     let items = plan_items::Entity::find().filter(plan_items::Column::CategoryId.eq(id)).count(db).await?;
     if targets + items > 0 {
-        return Err(ApiError::Conflict("the category is used by a plan".into()));
+        return Err(ApiError::Conflict("La categoria è usata da un piano".into()));
     }
     let txn = state.db.begin().await?;
     let before = CategoryDto::from(existing.clone());
     asset_categories::Entity::delete_by_id(id)
         .exec(&txn)
         .await
-        .map_err(|e| constraint_conflict(e, "the category is still referenced"))?;
+        .map_err(|e| constraint_conflict(e, "La categoria è ancora in uso"))?;
     audit::Event::on(&ctx, "category.deleted", Some(id)).before(&before).record(&txn).await?;
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)

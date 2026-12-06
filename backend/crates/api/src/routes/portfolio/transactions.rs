@@ -25,11 +25,17 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use validator::Validate;
 
-use super::{Access, constraint_conflict, ctx, find_holding, invalid, one_of};
+use super::{
+    Access, HOLDING_CLOSED, MUST_BE_POSITIVE, NOT_IN_FUTURE, NOT_NEGATIVE, UNKNOWN_KIND, constraint_conflict, ctx,
+    find_holding, invalid, one_of,
+};
 use crate::{
     audit,
     auth::AuthUser,
-    domain::position::{self, HoldingKind, PositionError, PositionState, Realized, TxKind, TxLine},
+    domain::{
+        format as fmt,
+        position::{self, HoldingKind, PositionError, PositionState, Realized, TxKind, TxLine},
+    },
     error::{ApiError, ApiResult},
     state::AppState,
 };
@@ -157,16 +163,16 @@ pub struct CreateTransaction {
     pub amount: Option<Decimal>,
     pub fees: Option<Decimal>,
     pub taxes: Option<Decimal>,
-    #[validate(length(max = 500))]
+    #[validate(length(max = 500, message = "La nota può avere al massimo 500 caratteri"))]
     pub note: Option<String>,
-    #[validate(length(min = 1, max = 120))]
+    #[validate(length(min = 1, max = 120, message = "L'identificativo esterno deve avere da 1 a 120 caratteri"))]
     pub external_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReverseRequest {
-    #[validate(length(max = 500))]
+    #[validate(length(max = 500, message = "La nota può avere al massimo 500 caratteri"))]
     pub note: Option<String>,
 }
 
@@ -228,11 +234,21 @@ fn holding_kind(h: &holdings::Model) -> ApiResult<HoldingKind> {
 }
 
 fn position_error(err: PositionError) -> ApiError {
+    let qty = |q: Decimal| {
+        let q = q.normalize();
+        fmt::num(q, q.scale())
+    };
     match err {
-        PositionError::Oversold { .. } => ApiError::Conflict(err.to_string()),
-        PositionError::NotApplicable { .. } => invalid("kind", err.to_string()),
-        PositionError::MissingQuantity(_) => invalid("quantity", err.to_string()),
-        PositionError::MissingPrice(_) => invalid("unitPrice", err.to_string()),
+        PositionError::Oversold { held, requested } => ApiError::Conflict(format!(
+            "Non puoi togliere {} quote: in posizione ce ne sono {}",
+            qty(requested),
+            qty(held)
+        )),
+        PositionError::NotApplicable { .. } => {
+            invalid("kind", "Questa operazione non si può registrare su questo tipo di posizione")
+        }
+        PositionError::MissingQuantity(_) => invalid("quantity", "Indica una quantità maggiore di zero"),
+        PositionError::MissingPrice(_) => invalid("unitPrice", "Indica il prezzo unitario o l'importo"),
     }
 }
 
@@ -368,14 +384,14 @@ pub async fn record(
         .await?
         .ok_or(ApiError::NotFound("holding"))?;
     if holding.closed_at.is_some() {
-        return Err(ApiError::Conflict("holding is closed".into()));
+        return Err(ApiError::Conflict(HOLDING_CLOSED.into()));
     }
     let kind = holding_kind(&holding)?;
     let amount = match new.amount {
         Some(a) => a,
         None => match (new.quantity, new.unit_price) {
             (Some(q), Some(p)) => crate::domain::valuation::money(q * p),
-            _ => return Err(invalid("amount", "required (or quantity and unitPrice)")),
+            _ => return Err(invalid("amount", "Indica l'importo, oppure quantità e prezzo unitario")),
         },
     };
 
@@ -389,7 +405,7 @@ pub async fn record(
     let inserted = active_tx(account_id, holding.id, created_by, &new, amount)
         .insert(db)
         .await
-        .map_err(|e| constraint_conflict(e, "a transaction with this externalId already exists on the holding"))?;
+        .map_err(|e| constraint_conflict(e, "Questa operazione è già registrata sulla posizione"))?;
     txs.push(inserted.clone());
 
     let (state, _) = replay_holding(&holding, &txs)?;
@@ -411,7 +427,7 @@ pub async fn reverse(
         .await?
         .ok_or(ApiError::NotFound("transaction"))?;
     if reversal_target(&original).is_some() {
-        return Err(ApiError::Conflict("a reversal cannot be reversed; record the operation again".into()));
+        return Err(ApiError::Conflict("Uno storno non si può stornare: registra di nuovo l'operazione".into()));
     }
     let tag = format!("{REVERSAL_PREFIX}{}", original.id);
     let already = transactions::Entity::find()
@@ -420,7 +436,7 @@ pub async fn reverse(
         .one(db)
         .await?;
     if already.is_some() {
-        return Err(ApiError::Conflict("transaction already reversed".into()));
+        return Err(ApiError::Conflict("Il movimento è già stato stornato".into()));
     }
     let kind = line(&original)?.kind;
     let mut new = NewTransaction::new(kind.opposite(), Utc::now().date_naive());
@@ -498,7 +514,7 @@ pub async fn to_dtos(
 // ---------- handlers ----------
 
 fn parse_cursor(s: &str) -> ApiResult<(NaiveDate, Uuid)> {
-    let bad = || ApiError::BadRequest("invalid `before` cursor".into());
+    let bad = || ApiError::BadRequest("Cursore di paginazione non valido".into());
     let (day, id) = s.split_once('_').ok_or_else(bad)?;
     Ok((NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| bad())?, id.parse().map_err(|_| bad())?))
 }
@@ -521,7 +537,7 @@ async fn list(
     }
     if let Some(kind) = q.kind.as_deref().filter(|k| !k.is_empty()) {
         if TxKind::parse(kind).is_none() {
-            return Err(ApiError::BadRequest(format!("unknown transaction kind `{kind}`")));
+            return Err(ApiError::BadRequest(format!("Tipo di movimento «{kind}» non valido")));
         }
         select = select.filter(transactions::Column::Kind.eq(kind));
     }
@@ -551,7 +567,7 @@ async fn list(
 
 fn non_negative(field: &str, v: Option<Decimal>) -> ApiResult<()> {
     match v {
-        Some(v) if v.is_sign_negative() && !v.is_zero() => Err(invalid(field, "must be ≥ 0")),
+        Some(v) if v.is_sign_negative() && !v.is_zero() => Err(invalid(field, NOT_NEGATIVE)),
         _ => Ok(()),
     }
 }
@@ -565,11 +581,11 @@ async fn create(
     req.validate()?;
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     one_of("kind", &req.kind, &TxKind::KEYS)?;
-    let kind = TxKind::parse(&req.kind).ok_or_else(|| invalid("kind", "unknown kind"))?;
+    let kind = TxKind::parse(&req.kind).ok_or_else(|| invalid("kind", UNKNOWN_KIND))?;
     if let Some(q) = req.quantity
         && q <= Decimal::ZERO
     {
-        return Err(invalid("quantity", "must be > 0"));
+        return Err(invalid("quantity", MUST_BE_POSITIVE));
     }
     non_negative("unitPrice", req.unit_price)?;
     non_negative("amount", req.amount)?;
@@ -578,10 +594,10 @@ async fn create(
     let today = Utc::now().date_naive();
     let trade_date = req.trade_date.unwrap_or(today);
     if trade_date > today {
-        return Err(invalid("tradeDate", "cannot be in the future"));
+        return Err(invalid("tradeDate", NOT_IN_FUTURE));
     }
     if req.external_id.as_deref().is_some_and(|e| e.starts_with(REVERSAL_PREFIX)) {
-        return Err(invalid("externalId", "the `reversal:` prefix is reserved"));
+        return Err(invalid("externalId", "Il prefisso «reversal:» è riservato"));
     }
     // 404 before anything else if the holding is not this account's.
     find_holding(&state.db, account_id, req.holding_id).await?;

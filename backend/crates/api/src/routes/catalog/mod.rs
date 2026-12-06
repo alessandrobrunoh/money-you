@@ -188,7 +188,7 @@ async fn list_platforms(
     let mut select = platforms::Entity::find().order_by_asc(platforms::Column::Name);
     if let Some(kind) = query.kind.as_deref().filter(|k| !k.is_empty()) {
         if !PLATFORM_KINDS.contains(&kind) {
-            return Err(ApiError::BadRequest(format!("unknown platform kind `{kind}`")));
+            return Err(ApiError::BadRequest(format!("Tipo di piattaforma «{kind}» non valido")));
         }
         select = select.filter(platforms::Column::Kind.eq(kind));
     }
@@ -209,7 +209,7 @@ async fn search_instruments(
     let mut select = instruments::Entity::find().order_by_asc(instruments::Column::Name).limit(limit);
     if let Some(kind) = query.kind.as_deref().filter(|k| !k.is_empty()) {
         if !INSTRUMENT_KINDS.contains(&kind) {
-            return Err(ApiError::BadRequest(format!("unknown instrument kind `{kind}`")));
+            return Err(ApiError::BadRequest(format!("Tipo di strumento «{kind}» non valido")));
         }
         select = select.filter(instruments::Column::Kind.eq(kind));
     }
@@ -258,7 +258,7 @@ async fn list_prices(
     let to = query.to.unwrap_or_else(|| Utc::now().date_naive());
     let from = query.from.unwrap_or_else(|| to - Months::new(12));
     if from > to {
-        return Err(ApiError::BadRequest("`from` must not be after `to`".into()));
+        return Err(ApiError::BadRequest("La data di inizio non può essere dopo quella di fine".into()));
     }
     let bars = price_bars::Entity::find()
         .filter(price_bars::Column::InstrumentId.eq(id))

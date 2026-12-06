@@ -183,6 +183,7 @@ async fn buying_recomputes_the_average_price_and_overselling_is_refused() {
 
     let (status, body) = trade(&user, &h, "sell", 25.0, 120.0, 0.0).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["message"], "Non puoi togliere 25 quote: in posizione ce ne sono 20");
 
     let (status, body) = trade(&user, &h, "sell", 5.0, 120.0, 1.0).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");

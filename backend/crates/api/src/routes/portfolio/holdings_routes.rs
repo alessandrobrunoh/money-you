@@ -24,7 +24,8 @@ use uuid::Uuid;
 use validator::Validate;
 
 use super::{
-    Access, ctx, double_option, find_holding, find_instrument, find_platform, invalid, one_of,
+    Access, HOLDING_CLOSED, NOT_IN_FUTURE, NOT_NEGATIVE, REQUIRED, UNKNOWN_KIND, ctx, double_option, find_holding,
+    find_instrument, find_platform, invalid, one_of,
     transactions::{self as tx, NewTransaction, TransactionDto},
 };
 use crate::{
@@ -40,6 +41,8 @@ use crate::{
 };
 
 const RECENT_TRANSACTIONS: u64 = 20;
+const ONLY_CASH_HAS_BALANCE: &str = "Solo conti correnti e depositi hanno un saldo";
+const ONLY_MANUAL_HAS_VALUE: &str = "Solo i beni inseriti a mano hanno un valore manuale";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -122,14 +125,14 @@ pub struct ListQuery {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateHolding {
     pub kind: String,
-    #[validate(length(min = 1, max = 120))]
+    #[validate(length(min = 1, max = 120, message = "Il nome deve avere da 1 a 120 caratteri"))]
     pub name: Option<String>,
     /// Defaults to the account category matching the instrument's default category.
     pub category_id: Option<Uuid>,
     pub platform_id: Option<Uuid>,
     pub connection_id: Option<Uuid>,
     pub instrument_id: Option<Uuid>,
-    #[validate(length(max = 120))]
+    #[validate(length(max = 120, message = "Il luogo può avere al massimo 120 caratteri"))]
     pub location: Option<String>,
     /// Securities: starting quantity, recorded as an opening buy at `avgPrice`.
     pub quantity: Option<Decimal>,
@@ -146,10 +149,10 @@ pub struct CreateHolding {
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateHolding {
-    #[validate(length(min = 1, max = 120))]
+    #[validate(length(min = 1, max = 120, message = "Il nome deve avere da 1 a 120 caratteri"))]
     pub name: Option<String>,
     pub category_id: Option<Uuid>,
-    #[validate(length(max = 120))]
+    #[validate(length(max = 120, message = "Il luogo può avere al massimo 120 caratteri"))]
     pub location: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
     pub platform_id: Option<Option<Uuid>>,
@@ -292,7 +295,7 @@ async fn category_of(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> A
         .filter(asset_categories::Column::AccountId.eq(account_id))
         .one(db)
         .await?
-        .ok_or_else(|| invalid("categoryId", "unknown category"))
+        .ok_or_else(|| invalid("categoryId", "Categoria non trovata"))
 }
 
 /// The account category for an instrument's `default_category` key.
@@ -368,7 +371,7 @@ async fn create(
     req.validate()?;
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     one_of("kind", &req.kind, &HoldingKind::KEYS)?;
-    let kind = HoldingKind::parse(&req.kind).ok_or_else(|| invalid("kind", "unknown kind"))?;
+    let kind = HoldingKind::parse(&req.kind).ok_or_else(|| invalid("kind", UNKNOWN_KIND))?;
     let db = &state.db;
 
     let instrument = match req.instrument_id {
@@ -376,43 +379,43 @@ async fn create(
         None => None,
     };
     if kind == HoldingKind::Security && instrument.is_none() {
-        return Err(invalid("instrumentId", "required for a security"));
+        return Err(invalid("instrumentId", "Scegli lo strumento del titolo"));
     }
     if kind != HoldingKind::Security && (req.quantity.is_some() || req.avg_price.is_some()) {
-        return Err(invalid("quantity", "only securities have a quantity"));
+        return Err(invalid("quantity", "Solo i titoli hanno una quantità"));
     }
     if req.balance.is_some() && !matches!(kind, HoldingKind::Cash | HoldingKind::Deposit) {
-        return Err(invalid("balance", "only cash and deposit accounts have a balance"));
+        return Err(invalid("balance", ONLY_CASH_HAS_BALANCE));
     }
     if req.manual_value.is_some() && kind != HoldingKind::Manual {
-        return Err(invalid("manualValue", "only manual assets have a manual value"));
+        return Err(invalid("manualValue", ONLY_MANUAL_HAS_VALUE));
     }
     if req.quantity.is_some_and(|q| q < Decimal::ZERO) {
-        return Err(invalid("quantity", "must be ≥ 0"));
+        return Err(invalid("quantity", NOT_NEGATIVE));
     }
     if req.avg_price.is_some_and(|p| p < Decimal::ZERO) {
-        return Err(invalid("avgPrice", "must be ≥ 0"));
+        return Err(invalid("avgPrice", NOT_NEGATIVE));
     }
     let opening_qty = req.quantity.filter(|q| *q > Decimal::ZERO);
     if opening_qty.is_some() && req.avg_price.is_none() {
-        return Err(invalid("avgPrice", "required with a starting quantity"));
+        return Err(invalid("avgPrice", "Indica il prezzo medio della quantità iniziale"));
     }
     if req.manual_value.is_some_and(|v| v < Decimal::ZERO) {
-        return Err(invalid("manualValue", "must be ≥ 0"));
+        return Err(invalid("manualValue", NOT_NEGATIVE));
     }
     let today = Utc::now().date_naive();
     let opened_on = req.opened_on.unwrap_or(today);
     if opened_on > today {
-        return Err(invalid("openedOn", "cannot be in the future"));
+        return Err(invalid("openedOn", NOT_IN_FUTURE));
     }
 
     let category = match req.category_id {
         Some(id) => category_of(db, account_id, id).await?,
         None => match &instrument {
-            Some(i) => default_category(db, account_id, i)
-                .await?
-                .ok_or_else(|| invalid("categoryId", "required: the instrument has no matching default category"))?,
-            None => return Err(invalid("categoryId", "required")),
+            Some(i) => default_category(db, account_id, i).await?.ok_or_else(|| {
+                invalid("categoryId", "Scegli una categoria: lo strumento non ne ha una predefinita in questo conto")
+            })?,
+            None => return Err(invalid("categoryId", REQUIRED)),
         },
     };
     if let Some(p) = req.platform_id {
@@ -423,12 +426,12 @@ async fn create(
             .filter(connections::Column::AccountId.eq(account_id))
             .one(db)
             .await?
-            .ok_or_else(|| invalid("connectionId", "unknown connection"))?;
+            .ok_or_else(|| invalid("connectionId", "Collegamento non trovato"))?;
     }
     let name = match (req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()), &instrument) {
         (Some(n), _) => n.to_owned(),
         (None, Some(i)) => i.name.clone(),
-        (None, None) => return Err(invalid("name", "required")),
+        (None, None) => return Err(invalid("name", REQUIRED)),
     };
 
     let now = Utc::now();
@@ -496,17 +499,17 @@ async fn update(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let existing = find_holding(&state.db, account_id, id).await?;
     if existing.closed_at.is_some() {
-        return Err(ApiError::Conflict("holding is closed".into()));
+        return Err(ApiError::Conflict(HOLDING_CLOSED.into()));
     }
     let kind = HoldingKind::parse(&existing.kind).ok_or_else(|| anyhow::anyhow!("unknown holding kind"))?;
     if req.manual_value.is_some() && kind != HoldingKind::Manual {
-        return Err(invalid("manualValue", "only manual assets have a manual value; record a transaction instead"));
+        return Err(invalid("manualValue", format!("{ONLY_MANUAL_HAS_VALUE}: registra un movimento")));
     }
     if req.balance.is_some() && !matches!(kind, HoldingKind::Cash | HoldingKind::Deposit) {
-        return Err(invalid("balance", "only cash and deposit accounts have a balance"));
+        return Err(invalid("balance", ONLY_CASH_HAS_BALANCE));
     }
     if req.manual_value.is_some_and(|v| v < Decimal::ZERO) {
-        return Err(invalid("manualValue", "must be ≥ 0"));
+        return Err(invalid("manualValue", NOT_NEGATIVE));
     }
     if let Some(c) = req.category_id {
         category_of(&state.db, account_id, c).await?;
@@ -556,7 +559,7 @@ async fn close(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let existing = find_holding(&state.db, account_id, id).await?;
     if existing.closed_at.is_some() {
-        return Err(ApiError::Conflict("holding already closed".into()));
+        return Err(ApiError::Conflict("La posizione è già chiusa".into()));
     }
     let txn = state.db.begin().await?;
     let mut am = existing.into_active_model();

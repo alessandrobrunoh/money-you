@@ -144,7 +144,7 @@ async fn create(
         .count(&state.db)
         .await?;
     if duplicate > 0 {
-        return Err(ApiError::Conflict("this platform is already connected with this method".into()));
+        return Err(ApiError::Conflict("Questa piattaforma è già collegata con questo metodo".into()));
     }
     let txn = state.db.begin().await?;
     let row = connections::ActiveModel {
@@ -221,13 +221,13 @@ async fn sync(
     ctx(&state, &user, account_id, Access::Write).await?;
     let existing = find(&state.db, account_id, id).await?;
     if existing.status == "disconnected" {
-        return Err(ApiError::Conflict("connection is disconnected".into()));
+        return Err(ApiError::Conflict("Il collegamento è disattivato: riattivalo prima di sincronizzare".into()));
     }
     if existing.consent_expires_at.is_some_and(|at| at.with_timezone(&Utc) <= Utc::now()) {
         let mut am = existing.into_active_model();
         am.status = Set("expired".into());
         am.update(&state.db).await?;
-        return Err(ApiError::Conflict("consent expired: renew it before syncing".into()));
+        return Err(ApiError::Conflict("Il consenso è scaduto: rinnovalo prima di sincronizzare".into()));
     }
     let mut am = existing.into_active_model();
     am.status = Set("active".into());

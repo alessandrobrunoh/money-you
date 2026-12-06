@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use validator::Validate;
 
-use super::{Access, ctx, double_option, find_instrument, find_platform, invalid};
+use super::{Access, MUST_BE_POSITIVE, ctx, double_option, find_instrument, find_platform, invalid};
 use crate::{
     audit,
     auth::AuthUser,
@@ -68,7 +68,7 @@ pub struct CreateRecurring {
     pub instrument_id: Uuid,
     pub platform_id: Option<Uuid>,
     pub amount: Decimal,
-    #[validate(range(min = 1, max = 28))]
+    #[validate(range(min = 1, max = 28, message = "Scegli un giorno tra 1 e 28"))]
     pub day_of_month: i32,
     pub active: Option<bool>,
 }
@@ -79,7 +79,7 @@ pub struct UpdateRecurring {
     #[serde(default, deserialize_with = "double_option")]
     pub platform_id: Option<Option<Uuid>>,
     pub amount: Option<Decimal>,
-    #[validate(range(min = 1, max = 28))]
+    #[validate(range(min = 1, max = 28, message = "Scegli un giorno tra 1 e 28"))]
     pub day_of_month: Option<i32>,
     pub active: Option<bool>,
 }
@@ -121,7 +121,7 @@ async fn create(
     req.validate()?;
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     if req.amount <= Decimal::ZERO {
-        return Err(invalid("amount", "must be > 0"));
+        return Err(invalid("amount", MUST_BE_POSITIVE));
     }
     find_instrument(&state.db, "instrumentId", req.instrument_id).await?;
     if let Some(p) = req.platform_id {
@@ -155,7 +155,7 @@ async fn update(
     req.validate()?;
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     if req.amount.is_some_and(|a| a <= Decimal::ZERO) {
-        return Err(invalid("amount", "must be > 0"));
+        return Err(invalid("amount", MUST_BE_POSITIVE));
     }
     if let Some(Some(p)) = req.platform_id {
         find_platform(&state.db, "platformId", p).await?;

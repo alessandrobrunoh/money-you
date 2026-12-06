@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use validator::Validate;
 
-use super::{Access, ctx, find_instrument, invalid, one_of};
+use super::{Access, MUST_BE_POSITIVE, ctx, find_instrument, invalid, one_of};
 use crate::{
     audit,
     auth::AuthUser,
@@ -74,10 +74,10 @@ pub struct UpdateAlert {
 
 fn check_threshold(kind: &str, threshold: Decimal) -> ApiResult<()> {
     if threshold <= Decimal::ZERO {
-        return Err(invalid("threshold", "must be > 0"));
+        return Err(invalid("threshold", MUST_BE_POSITIVE));
     }
     if kind == "weight" && threshold > Decimal::ONE_HUNDRED {
-        return Err(invalid("threshold", "a weight is a percentage (0–100]"));
+        return Err(invalid("threshold", "Il peso è una percentuale: al massimo 100"));
     }
     Ok(())
 }

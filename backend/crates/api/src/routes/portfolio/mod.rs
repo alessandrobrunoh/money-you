@@ -67,6 +67,14 @@ async fn ctx(state: &AppState, user: &AuthUser, account_id: Uuid, access: Access
     Ok(ctx)
 }
 
+/// Field messages shared by the validations of this module (Italian, shown next to the field).
+const MUST_BE_POSITIVE: &str = "Deve essere maggiore di zero";
+const NOT_NEGATIVE: &str = "Non può essere negativo";
+const NOT_IN_FUTURE: &str = "La data non può essere nel futuro";
+const REQUIRED: &str = "Campo obbligatorio";
+const UNKNOWN_KIND: &str = "Tipo non valido";
+const HOLDING_CLOSED: &str = "La posizione è chiusa: si può solo consultare";
+
 /// A 422 shaped like `validator` errors: `{ field: [{ code, message }] }`.
 fn invalid(field: &str, message: impl Into<String>) -> ApiError {
     ApiError::Validation(json!({ field: [{ "code": "invalid", "message": message.into(), "params": {} }] }))
@@ -77,7 +85,7 @@ fn one_of(field: &str, value: &str, allowed: &[&str]) -> ApiResult<()> {
     if allowed.contains(&value) {
         Ok(())
     } else {
-        Err(invalid(field, format!("must be one of: {}", allowed.join(", "))))
+        Err(invalid(field, format!("Valore non valido: scegli tra {}", allowed.join(", "))))
     }
 }
 
@@ -102,12 +110,18 @@ async fn find_holding(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> 
 
 /// A catalog instrument referenced by a request body, or 422.
 async fn find_instrument(db: &impl ConnectionTrait, field: &str, id: Uuid) -> ApiResult<instruments::Model> {
-    instruments::Entity::find_by_id(id).one(db).await?.ok_or_else(|| invalid(field, "unknown instrument"))
+    instruments::Entity::find_by_id(id)
+        .one(db)
+        .await?
+        .ok_or_else(|| invalid(field, "Strumento non trovato nel catalogo"))
 }
 
 /// A catalog platform referenced by a request body, or 422.
 async fn find_platform(db: &impl ConnectionTrait, field: &str, id: Uuid) -> ApiResult<platforms::Model> {
-    platforms::Entity::find_by_id(id).one(db).await?.ok_or_else(|| invalid(field, "unknown platform"))
+    platforms::Entity::find_by_id(id)
+        .one(db)
+        .await?
+        .ok_or_else(|| invalid(field, "Piattaforma non trovata nel catalogo"))
 }
 
 /// `Some(Some(v))` = set, `Some(None)` = clear (JSON `null`), `None` = leave unchanged.

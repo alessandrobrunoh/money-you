@@ -318,7 +318,7 @@ async fn taxes(
     let current_year = today.year();
     let year = q.year.unwrap_or(current_year);
     if !(2000..=current_year).contains(&year) {
-        return Err(ApiError::BadRequest(format!("year must be between 2000 and {current_year}")));
+        return Err(ApiError::BadRequest(format!("Anno non valido: scegli tra il 2000 e il {current_year}")));
     }
     let db = &state.db;
 
