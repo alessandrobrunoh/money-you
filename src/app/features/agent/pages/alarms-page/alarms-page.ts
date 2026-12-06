@@ -151,19 +151,30 @@ export class AlarmsPage {
     this.sheetOpen.set(true);
   }
 
-  /** New wake on the selected day, or move the edited one (the API has no update: create the new one, cancel the old). */
+  /** New manual wake on the selected day, or move / rename the edited one in place (`PATCH /agent/wakes/{id}`). */
   protected async saveWake(): Promise<void> {
     const label = this.draftLabel().trim();
-    const at = this.timeOn(this.editing() ? new Date(this.editing()!.scheduledAt) : addDays(startOfDay(), this.selected()));
-    if (!label || !at || this.sheetBusy()) return;
     const old = this.editing();
-    await this.sheetAction(async () => {
-      await this.agent.createWake({
-        label,
-        scheduledAt: isoWithOffset(at),
-        ...(old?.automationId ? { kind: 'scheduled', automationId: old.automationId } : { kind: 'manual' }),
+    const at = this.timeOn(old ? new Date(old.scheduledAt) : addDays(startOfDay(), this.selected()));
+    if (!label || !at || this.sheetBusy()) return;
+    if (!old) {
+      await this.sheetAction(async () => {
+        await this.agent.createWake({ label, scheduledAt: isoWithOffset(at), kind: 'manual' });
       });
-      if (old) await this.agent.cancelWake(old.id);
+      return;
+    }
+    const was = new Date(old.scheduledAt);
+    const moved = at.getHours() !== was.getHours() || at.getMinutes() !== was.getMinutes();
+    const renamed = label !== old.label;
+    if (!moved && !renamed) {
+      this.sheetOpen.set(false);
+      return;
+    }
+    await this.sheetAction(async () => {
+      await this.agent.updateWake(old.id, {
+        ...(renamed ? { label } : {}),
+        ...(moved ? { scheduledAt: isoWithOffset(at) } : {}),
+      });
     });
   }
 

@@ -2,9 +2,7 @@
  * Presentation config of the accounts & family screens (8.1–8.6): how API data is drawn (shapes, tones, colours,
  * labels). No data lives here: everything shown comes from the API.
  */
-import { ApiError, errorMessage } from '../../../core/api/api-error';
 import { AccountKindDto, Permission, Role } from '../../../core/api/models';
-import { HistoryPointDto } from '../../../core/data/portfolio.models';
 import { Account, Tone } from '../../../core/models/finance';
 import { MuTone } from '../../../shared/ui/tone/tone';
 import { ShapeName } from '../../../shared/ui/shape/shape-paths';
@@ -202,7 +200,7 @@ export function invitationClosed(status: string, inviter: string): { title: stri
   }
 }
 
-/* ───────────── approvals & errors ───────────── */
+/* ───────────── approvals ───────────── */
 
 /** What a multi-signature request is about ("doppia firma"). */
 export function approvalTitle(action: string): string {
@@ -218,49 +216,6 @@ export function approvalTitle(action: string): string {
     default:
       return 'Richiesta';
   }
-}
-
-/**
- * The backend answers conflicts with an English sentence; these are the ones the account screens can hit.
- * Everything else goes through the shared `errorMessage`.
- */
-const CONFLICTS: [RegExp, string][] = [
-  [/at least one holder/, 'Il conto deve avere almeno un titolare.'],
-  [/owns a share/, 'Questa persona ha una quota del conto: cambia prima le quote.'],
-  [/invitation for this email is already pending/, "C'è già un invito in attesa per questa email."],
-  [/already has access/, 'Questa persona ha già accesso al conto.'],
-  [/several holders/, 'Con più titolari le quote si cambiano dopo l\'invito.'],
-  [/request for this change is already pending/, "C'è già una richiesta in attesa per questa modifica."],
-  [/already decided/, 'Hai già risposto a questa richiesta.'],
-  [/request (expired|is )/, 'La richiesta non è più in attesa.'],
-  [/account is (closed|closing)/, 'Il conto è chiuso.'],
-  [/you already have access/, 'Hai già accesso a questo conto.'],
-  [/invitation is accepted/, 'Questo invito è già stato accettato.'],
-  [/invitation is (declined|revoked|expired)/, 'Questo invito non è più valido.'],
-  [/account is read-only/, 'Il conto è in sola lettura: non accetta nuovi membri.'],
-];
-
-export function accountErrorMessage(err: unknown): string {
-  const e = ApiError.from(err);
-  if (e.code === 'conflict') {
-    const hit = CONFLICTS.find(([re]) => re.test(e.message));
-    if (hit) return hit[1];
-  }
-  return errorMessage(e);
-}
-
-/* ───────────── history ───────────── */
-
-/**
- * Market gain since 1 January (contributions excluded) from a 1-year monthly history (`range=1y`; the API has no
- * year-to-date range). The base is the last point before 1 January, or the first point of the series.
- */
-export function yearToDate(points: HistoryPointDto[], year = new Date().getFullYear()): { gain: number; end: number } {
-  const last = points[points.length - 1];
-  if (!last || points.length < 2) return { gain: 0, end: last?.totalValue ?? 0 };
-  const base = [...points].reverse().find((p) => p.day < `${year}-01-01`) ?? points[0]!;
-  const gain = last.totalValue - last.netContributions - (base.totalValue - base.netContributions);
-  return { gain, end: last.totalValue };
 }
 
 /* ───────────── dates ───────────── */

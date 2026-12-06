@@ -19,6 +19,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -57,23 +58,40 @@ pub fn due_month_count(frequency: &str) -> Option<usize> {
 
 /// Check `due_months` against the frequency; returns them sorted.
 pub fn check_schedule(frequency: &str, due_months: &[i32]) -> ApiResult<Vec<i32>> {
-    let expected = due_month_count(frequency)
-        .ok_or_else(|| invalid("frequency", "one_of", "must be monthly, bimonthly, quarterly, semiannual or annual"))?;
+    let expected = due_month_count(frequency).ok_or_else(|| {
+        invalid(
+            "frequency",
+            "one_of",
+            "La frequenza deve essere mensile, bimestrale, trimestrale, semestrale o annuale",
+        )
+    })?;
     let mut months = due_months.to_vec();
     months.sort_unstable();
     months.dedup();
     if months.len() != due_months.len() || months.iter().any(|m| !(1..=12).contains(m)) {
-        return Err(invalid("dueMonths", "range", "months must be distinct numbers from 1 to 12"));
+        return Err(invalid("dueMonths", "range", "I mesi devono essere numeri diversi da 1 a 12"));
     }
     if months.len() != expected {
-        let message = if expected == 0 {
-            "a monthly cost has no due months".to_owned()
-        } else {
-            format!("a {frequency} cost needs exactly {expected} due month(s)")
+        let message = match expected {
+            0 => "Un costo mensile non ha mesi di scadenza".to_owned(),
+            1 => format!("Un costo {} ha esattamente 1 mese di scadenza", frequency_label(frequency)),
+            n => format!("Un costo {} ha esattamente {n} mesi di scadenza", frequency_label(frequency)),
         };
         return Err(invalid("dueMonths", "frequency", message));
     }
     Ok(months)
+}
+
+/// Italian adjective of a frequency ("un costo trimestrale").
+fn frequency_label(frequency: &str) -> &str {
+    match frequency {
+        "monthly" => "mensile",
+        "bimonthly" => "bimestrale",
+        "quarterly" => "trimestrale",
+        "semiannual" => "semestrale",
+        "annual" => "annuale",
+        other => other,
+    }
 }
 
 /// Whether an active cost falls due in `month`; a loan instalment only while the loan runs.
@@ -119,14 +137,24 @@ pub async fn load(
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Clone, Serialize)]
+/// A cost that comes back on a schedule (rent, bills, subscriptions, taxes, loan instalments).
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RecurringCost)]
 pub struct RecurringCostDto {
     pub id: Uuid,
+    /// `home`, `utilities`, `subscriptions`, `insurance`, `loans`, `taxes`, `investing`, `other`.
+    #[schema(example = "utilities")]
     pub cost_group: String,
+    #[schema(example = "Bolletta luce")]
     pub label: String,
+    /// EUR per payment.
     pub amount: Decimal,
+    /// `monthly`, `bimonthly`, `quarterly`, `semiannual`, `annual`.
+    #[schema(example = "bimonthly")]
     pub frequency: String,
+    /// Months (1–12) the cost falls due; empty for `monthly`.
+    #[schema(example = json!([2, 4, 6, 8, 10, 12]))]
     pub due_months: Vec<i32>,
     pub due_day: Option<i32>,
     pub is_estimate: bool,
@@ -160,51 +188,74 @@ impl From<recurring_costs::Model> for RecurringCostDto {
     }
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = CreateRecurringCost)]
 pub struct CreateCost {
+    /// `home`, `utilities`, `subscriptions`, `insurance`, `loans`, `taxes`, `investing`, `other`.
+    #[schema(example = "utilities")]
     pub cost_group: String,
     #[validate(length(min = 1, max = 120))]
+    #[schema(min_length = 1, max_length = 120, example = "Bolletta luce")]
     pub label: String,
+    /// EUR per payment, ≥ 0.
+    #[schema(example = 80)]
     pub amount: Decimal,
+    /// `monthly`, `bimonthly`, `quarterly`, `semiannual`, `annual`.
+    #[schema(example = "bimonthly")]
     pub frequency: String,
+    /// Distinct months 1–12, as many as the frequency needs (6, 4, 2, 1; none for `monthly`).
     #[serde(default)]
+    #[schema(example = json!([2, 4, 6, 8, 10, 12]))]
     pub due_months: Vec<i32>,
     #[validate(range(min = 1, max = 31))]
+    #[schema(minimum = 1, maximum = 31)]
     pub due_day: Option<i32>,
     #[serde(default)]
     pub is_estimate: bool,
+    /// A loan of the account; the cost must then be `monthly`.
     pub loan_id: Option<Uuid>,
     #[serde(default)]
     pub investment_related: bool,
+    /// Defaults to `true`.
     pub active: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Cost changes; absent fields are kept, `null` clears `dueDay` and `loanId`. The resulting schedule is checked.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = UpdateRecurringCost)]
 pub struct UpdateCost {
     pub cost_group: Option<String>,
     #[validate(length(min = 1, max = 120))]
+    #[schema(min_length = 1, max_length = 120)]
     pub label: Option<String>,
     pub amount: Option<Decimal>,
+    /// Switching to `monthly` without `dueMonths` clears them.
     pub frequency: Option<String>,
     pub due_months: Option<Vec<i32>>,
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i32>, minimum = 1, maximum = 31)]
     pub due_day: Option<Option<i32>>,
     pub is_estimate: Option<bool>,
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<Uuid>)]
     pub loan_id: Option<Option<Uuid>>,
     pub investment_related: Option<bool>,
     pub active: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct CalendarQuery {
+    /// 1900–2200; defaults to the current year.
+    #[param(example = 2026)]
     pub year: Option<i32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RecurringCalendarItem)]
 pub struct CalendarItem {
     pub id: Uuid,
     pub label: String,
@@ -216,25 +267,30 @@ pub struct CalendarItem {
     pub loan_id: Option<Uuid>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RecurringCalendarMonth)]
 pub struct CalendarMonth {
     /// `YYYY-MM`.
+    #[schema(example = "2026-12")]
     pub month: String,
     pub items: Vec<CalendarItem>,
     pub total: Decimal,
     pub investment_total: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RecurringGroupTotal)]
 pub struct GroupTotal {
     pub cost_group: String,
     pub total: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+/// The year's recurring costs month by month, with totals per group.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RecurringCalendar)]
 pub struct CalendarResponse {
     pub year: i32,
     pub months: Vec<CalendarMonth>,
@@ -253,7 +309,7 @@ fn check_group(group: &str) -> ApiResult<()> {
     if GROUPS.contains(&group) {
         Ok(())
     } else {
-        Err(invalid("costGroup", "one_of", format!("must be one of {}", GROUPS.join(", "))))
+        Err(invalid("costGroup", "one_of", format!("Gruppo non valido: usa uno tra {}", GROUPS.join(", "))))
     }
 }
 
@@ -265,7 +321,7 @@ async fn check_loan(db: &impl ConnectionTrait, account_id: Uuid, loan_id: Uuid, 
         .await?
         .ok_or(ApiError::NotFound("loan"))?;
     if frequency != "monthly" {
-        return Err(invalid("frequency", "loan", "a loan instalment is monthly"));
+        return Err(invalid("frequency", "loan", "La rata di un finanziamento è mensile"));
     }
     Ok(())
 }
@@ -278,7 +334,22 @@ async fn find(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiResul
         .ok_or(ApiError::NotFound("recurring cost"))
 }
 
-async fn list(
+/// The account's recurring costs, inactive ones included.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/recurring-costs",
+    operation_id = "listRecurringCosts",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Costi ricorrenti", body = Vec<RecurringCostDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -288,7 +359,24 @@ async fn list(
     Ok(Json(costs.into_iter().map(Into::into).collect()))
 }
 
-async fn create(
+/// Add a recurring cost.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/recurring-costs",
+    operation_id = "createRecurringCost",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateCost,
+    responses(
+        (status = 201, description = "Costo ricorrente creato", body = RecurringCostDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o finanziamento non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Gruppo, frequenza o mesi di scadenza non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -326,7 +414,27 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn update(
+/// Edit a recurring cost.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/recurring-costs/{id}",
+    operation_id = "updateRecurringCost",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Costo ricorrente"),
+    ),
+    request_body = UpdateCost,
+    responses(
+        (status = 200, description = "Costo ricorrente aggiornato", body = RecurringCostDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto, costo o finanziamento non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Gruppo, frequenza o mesi di scadenza non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -340,7 +448,7 @@ async fn update(
         non_negative("amount", amount)?;
     }
     if req.due_day.flatten().is_some_and(|day| !(1..=31).contains(&day)) {
-        return Err(invalid("dueDay", "range", "must be between 1 and 31"));
+        return Err(invalid("dueDay", "range", "Il giorno va da 1 a 31"));
     }
     let ctx = write_ctx(&state, &user, account_id).await?;
     let txn = state.db.begin().await?;
@@ -392,7 +500,25 @@ async fn update(
     Ok(Json(dto))
 }
 
-async fn remove(
+/// Delete a recurring cost.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/recurring-costs/{id}",
+    operation_id = "deleteRecurringCost",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Costo ricorrente"),
+    ),
+    responses(
+        (status = 204, description = "Costo ricorrente eliminato"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o costo non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn remove(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -408,7 +534,22 @@ async fn remove(
 }
 
 /// Month by month: which active costs fall due in `year`, with totals and the investment-related split.
-async fn calendar(
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/recurring-costs/calendar",
+    operation_id = "getRecurringCostCalendar",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto"), CalendarQuery),
+    responses(
+        (status = 200, description = "Scadenze dell'anno, mese per mese", body = CalendarResponse),
+        (status = 400, description = "Anno non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn calendar(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -416,7 +557,7 @@ async fn calendar(
 ) -> ApiResult<Json<CalendarResponse>> {
     let year = q.year.unwrap_or_else(|| Utc::now().year());
     if !(1900..=2200).contains(&year) {
-        return Err(ApiError::BadRequest(format!("invalid year `{year}`")));
+        return Err(ApiError::BadRequest(format!("Anno non valido: {year}")));
     }
     let ctx = read_ctx(&state, &user, account_id).await?;
     let (costs, loans) = load(&state.db, ctx.account_id(), true).await?;

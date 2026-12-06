@@ -14,6 +14,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -34,14 +35,21 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/{account_id}/expenses/{id}", patch(update).delete(remove))
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Money spent on a day, in a budget category or uncategorised.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Expense)]
 pub struct ExpenseDto {
     pub id: Uuid,
     pub day: NaiveDate,
+    /// EUR, positive.
+    #[schema(example = 42.5)]
     pub amount: Decimal,
+    #[schema(example = "Supermercato")]
     pub description: String,
     pub budget_category_id: Option<Uuid>,
+    /// `manual`, `sync`, `import`.
+    #[schema(example = "manual")]
     pub source: String,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<FixedOffset>,
@@ -62,34 +70,44 @@ impl From<expenses::Model> for ExpenseDto {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
     /// `YYYY-MM`.
+    #[param(example = "2026-12")]
     pub month: Option<String>,
     /// A category id, or `none` for uncategorised expenses.
     pub category: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateExpense {
     pub day: NaiveDate,
+    /// EUR, greater than 0.
+    #[schema(example = 42.5)]
     pub amount: Decimal,
     #[validate(length(min = 1, max = 200))]
+    #[schema(min_length = 1, max_length = 200, example = "Supermercato")]
     pub description: String,
     pub budget_category_id: Option<Uuid>,
+    /// `manual` (default), `sync`, `import`.
     pub source: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Expense changes; absent fields are kept.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateExpense {
     pub day: Option<NaiveDate>,
+    /// EUR, greater than 0.
     pub amount: Option<Decimal>,
     #[validate(length(min = 1, max = 200))]
+    #[schema(min_length = 1, max_length = 200)]
     pub description: Option<String>,
     /// `null` unlinks the expense from its category.
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<Uuid>)]
     pub budget_category_id: Option<Option<Uuid>>,
 }
 
@@ -116,7 +134,23 @@ async fn find(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiResul
         .ok_or(ApiError::NotFound("expense"))
 }
 
-async fn list(
+/// The account's expenses, newest first, optionally for one month and one category.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/expenses",
+    operation_id = "listExpenses",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto"), ListQuery),
+    responses(
+        (status = 200, description = "Spese, dalla più recente", body = Vec<ExpenseDto>),
+        (status = 400, description = "Mese o categoria non validi", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -134,7 +168,7 @@ async fn list(
         Some(id) => {
             let id: Uuid = id
                 .parse()
-                .map_err(|_| ApiError::BadRequest(format!("invalid category `{id}`, expected a uuid or `none`")))?;
+                .map_err(|_| ApiError::BadRequest(format!("Categoria non valida: «{id}» (serve un id o `none`)")))?;
             query = query.filter(expenses::Column::BudgetCategoryId.eq(id));
         }
     }
@@ -143,7 +177,24 @@ async fn list(
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
-async fn create(
+/// Record an expense.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/expenses",
+    operation_id = "createExpense",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateExpense,
+    responses(
+        (status = 201, description = "Spesa registrata", body = ExpenseDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o categoria non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -153,7 +204,7 @@ async fn create(
     positive("amount", req.amount)?;
     let source = req.source.unwrap_or_else(|| "manual".into());
     if !SOURCES.contains(&source.as_str()) {
-        return Err(invalid("source", "one_of", "must be manual, sync or import"));
+        return Err(invalid("source", "one_of", "Origine non valida: usa manual, sync o import"));
     }
     let ctx = write_ctx(&state, &user, account_id).await?;
     let txn = state.db.begin().await?;
@@ -179,7 +230,27 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn update(
+/// Edit an expense.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/expenses/{id}",
+    operation_id = "updateExpense",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Spesa"),
+    ),
+    request_body = UpdateExpense,
+    responses(
+        (status = 200, description = "Spesa aggiornata", body = ExpenseDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto, spesa o categoria non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -215,7 +286,25 @@ async fn update(
     Ok(Json(dto))
 }
 
-async fn remove(
+/// Delete an expense.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/expenses/{id}",
+    operation_id = "deleteExpense",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Spesa"),
+    ),
+    responses(
+        (status = 204, description = "Spesa eliminata"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o spesa non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn remove(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,

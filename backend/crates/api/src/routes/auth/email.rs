@@ -13,6 +13,7 @@ use sea_orm::{
     TransactionTrait, sea_query::Expr,
 };
 use serde::Deserialize;
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -34,24 +35,30 @@ const RESET_TTL: chrono::Duration = chrono::Duration::hours(1);
 /// At most one email of each kind per user in this interval.
 const RESEND_INTERVAL: chrono::Duration = chrono::Duration::minutes(1);
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
+#[schema(as = EmailTokenRequest)]
 pub struct TokenRequest {
-    #[validate(length(min = 1, max = 256))]
+    /// The token from the emailed link.
+    #[validate(length(min = 1, max = 256, message = "Il link non è valido o è scaduto"))]
     pub token: String,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 pub struct ForgotPasswordRequest {
-    #[validate(email)]
+    #[validate(email(message = "Indirizzo email non valido"))]
+    #[schema(format = "email", example = "mario.rossi@example.com")]
     pub email: String,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ResetPasswordRequest {
-    #[validate(length(min = 1, max = 256))]
+    /// The token from the emailed link (valid 1 hour, single use).
+    #[validate(length(min = 1, max = 256, message = "Il link non è valido o è scaduto"))]
     pub token: String,
-    #[validate(length(min = 10, max = 256))]
+    /// 10 to 256 characters.
+    #[validate(length(min = 10, max = 256, message = "La password deve avere da 10 a 256 caratteri"))]
+    #[schema(format = Password, min_length = 10, max_length = 256)]
     pub new_password: String,
 }
 
@@ -69,6 +76,17 @@ pub(super) async fn queue_verification(
 }
 
 /// `POST /auth/verify-email {token}` (public): mark the address verified.
+#[utoipa::path(
+    post,
+    path = "/auth/verify-email",
+    tag = "auth",
+    request_body = TokenRequest,
+    responses(
+        (status = 204, description = "Email verificata"),
+        (status = 400, description = "Link non valido, già usato o scaduto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn verify_email(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -91,6 +109,18 @@ pub(super) async fn verify_email(
 
 /// `POST /auth/verify-email/resend`: send a new verification link (earlier ones stop working). One per minute;
 /// 409 when the address is already verified.
+#[utoipa::path(
+    post,
+    path = "/auth/verify-email/resend",
+    tag = "auth",
+    security(("bearer" = [])),
+    responses(
+        (status = 202, description = "Nuovo link in invio"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Email già verificata", body = crate::openapi::ErrorResponse),
+        (status = 429, description = "Un invio al minuto (`Retry-After`)", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn resend_verification(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -99,7 +129,7 @@ pub(super) async fn resend_verification(
     throttle::limit_ip("verify-resend", &ip)?;
     let account = users::Entity::find_by_id(user.user_id).one(&state.db).await?.ok_or(ApiError::Unauthorized)?;
     if account.email_verified_at.is_some() {
-        return Err(ApiError::Conflict("email already verified".into()).into());
+        return Err(ApiError::Conflict("L'email è già verificata".into()).into());
     }
     if let Some(retry_after) = recently_sent(&state.db, account.id, VERIFY_EMAIL).await? {
         return Err(AuthError::TooManyRequests { retry_after });
@@ -114,6 +144,17 @@ pub(super) async fn resend_verification(
 
 /// `POST /auth/password/forgot {email}` (public): email a reset link. Always 202, whether or not the address is
 /// registered; a user gets at most one link per minute (earlier links stop working).
+#[utoipa::path(
+    post,
+    path = "/auth/password/forgot",
+    tag = "auth",
+    request_body = ForgotPasswordRequest,
+    responses(
+        (status = 202, description = "Sempre, che l'email sia registrata o no"),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+        (status = 429, description = "Troppe richieste da questo indirizzo IP (`Retry-After`)", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn forgot_password(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -141,6 +182,17 @@ pub(super) async fn forgot_password(
 
 /// `POST /auth/password/reset {token, newPassword}` (public): set a new password, sign out every device, clear
 /// any lockout. Opening the link also proves the address, so it counts as verified.
+#[utoipa::path(
+    post,
+    path = "/auth/password/reset",
+    tag = "auth",
+    request_body = ResetPasswordRequest,
+    responses(
+        (status = 204, description = "Password impostata, tutti i dispositivi disconnessi"),
+        (status = 400, description = "Link non valido, già usato o scaduto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
 pub(super) async fn reset_password(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -201,7 +253,7 @@ async fn issue_token(
 
 /// Mark a valid token used and return it; 400 when it is unknown, used, expired or for another purpose.
 async fn consume_token(db: &impl ConnectionTrait, token: &str, purpose: &str) -> ApiResult<auth_tokens::Model> {
-    let invalid = || ApiError::BadRequest("invalid or expired token".into());
+    let invalid = || ApiError::BadRequest("Il link non è valido o è scaduto".into());
     let row = auth_tokens::Entity::find()
         .filter(auth_tokens::Column::TokenHash.eq(tokens::hash_token(token)))
         .filter(auth_tokens::Column::Purpose.eq(purpose))

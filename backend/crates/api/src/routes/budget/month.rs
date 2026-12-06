@@ -16,6 +16,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{categories, expenses, non_negative, read_ctx, recurring, write_ctx};
@@ -41,8 +42,10 @@ pub fn router() -> Router<AppState> {
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// Where the month's income and variable budget come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = BudgetSettingsSource)]
 pub enum SettingsSource {
     /// Set for this very month.
     Month,
@@ -52,8 +55,10 @@ pub enum SettingsSource {
     Default,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A recurring cost due in the month.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = BudgetFixedCost)]
 pub struct FixedCostItem {
     pub id: Uuid,
     pub label: String,
@@ -65,8 +70,10 @@ pub struct FixedCostItem {
     pub loan_id: Option<Uuid>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A budget category's spending in the month against its cap.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = BudgetCategoryUsage)]
 pub struct CategoryUsage {
     pub id: Uuid,
     pub label: String,
@@ -77,11 +84,13 @@ pub struct CategoryUsage {
     pub remaining: Decimal,
     pub used_pct: Decimal,
     /// `ok`, `warning` (≥ 75% of the cap) or `over`.
+    #[schema(value_type = String, example = "ok")]
     pub status: &'static str,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = BudgetActivePlan)]
 pub struct ActivePlan {
     pub id: Uuid,
     pub number: i32,
@@ -89,7 +98,8 @@ pub struct ActivePlan {
     pub monthly_amount: Decimal,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// The month's budget (5.1): income, fixed costs, variable budget, spending and what is left for the plan (D5).
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetSummary {
     /// `YYYY-MM`.
@@ -124,15 +134,21 @@ pub struct BudgetSummary {
     pub days_passed: u32,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PutBudgetMonth)]
 pub struct PutMonth {
+    /// EUR, ≥ 0.
+    #[schema(example = 3200)]
     pub expected_income: Decimal,
+    /// Cap on everyday spending, EUR, ≥ 0.
+    #[schema(example = 900)]
     pub variable_budget: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = BudgetDay)]
 pub struct DayPoint {
     pub date: NaiveDate,
     pub spent: Decimal,
@@ -144,8 +160,10 @@ pub struct DayPoint {
     pub future: bool,
 }
 
-#[derive(Debug, Serialize)]
+/// Daily spending of a month for the chart.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = BudgetDays)]
 pub struct DaysResponse {
     pub month: String,
     pub variable_budget: Decimal,
@@ -313,7 +331,26 @@ pub async fn summary(db: &impl ConnectionTrait, account_id: Uuid, m: NaiveDate) 
 
 // ---------- handlers ----------
 
-async fn get_month(
+/// The month's budget; income and variable budget are inherited from the latest earlier month that set them.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/budget/{month}",
+    operation_id = "getBudgetMonth",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("month" = String, Path, description = "Mese `YYYY-MM`", example = "2026-12"),
+    ),
+    responses(
+        (status = 200, description = "Budget del mese", body = BudgetSummary),
+        (status = 400, description = "Mese non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn get_month(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, m)): Path<(Uuid, String)>,
@@ -324,7 +361,27 @@ async fn get_month(
 }
 
 /// Set the month's expected income and variable budget (later months without their own values inherit them).
-async fn put_month(
+#[utoipa::path(
+    put,
+    path = "/accounts/{account_id}/budget/{month}",
+    operation_id = "putBudgetMonth",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("month" = String, Path, description = "Mese `YYYY-MM`", example = "2026-12"),
+    ),
+    request_body = PutMonth,
+    responses(
+        (status = 200, description = "Budget del mese aggiornato", body = BudgetSummary),
+        (status = 400, description = "Mese non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Importi negativi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn put_month(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, m)): Path<(Uuid, String)>,
@@ -383,7 +440,25 @@ impl From<budget_months::Model> for PutMonthAudit {
 }
 
 /// Daily spending for the chart: per day, cumulative, and the linear budget pace to compare against.
-async fn days(
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/budget/{month}/days",
+    operation_id = "getBudgetDays",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("month" = String, Path, description = "Mese `YYYY-MM`", example = "2026-12"),
+    ),
+    responses(
+        (status = 200, description = "Spesa giorno per giorno", body = DaysResponse),
+        (status = 400, description = "Mese non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn days(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, m)): Path<(Uuid, String)>,

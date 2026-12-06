@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use axum::Router;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer};
+use utoipa::OpenApi;
 use uuid::Uuid;
 use validator::{ValidationError, ValidationErrors};
 
@@ -59,12 +60,16 @@ fn invalid(field: &'static str, code: &'static str, message: impl Into<Cow<'stat
 
 /// Amounts must be zero or positive.
 fn non_negative(field: &'static str, v: Decimal) -> ApiResult<()> {
-    if v.is_sign_negative() && !v.is_zero() { Err(invalid(field, "range", "must be zero or positive")) } else { Ok(()) }
+    if v.is_sign_negative() && !v.is_zero() {
+        Err(invalid(field, "range", "L'importo non può essere negativo"))
+    } else {
+        Ok(())
+    }
 }
 
 /// Amounts that must be strictly positive.
 fn positive(field: &'static str, v: Decimal) -> ApiResult<()> {
-    if v > Decimal::ZERO { Ok(()) } else { Err(invalid(field, "range", "must be positive")) }
+    if v > Decimal::ZERO { Ok(()) } else { Err(invalid(field, "range", "L'importo deve essere positivo")) }
 }
 
 /// For PATCH bodies: distinguishes a missing field (`None`) from an explicit `null` (`Some(None)`).
@@ -76,7 +81,65 @@ where
     Option::<T>::deserialize(de).map(Some)
 }
 
-/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]).
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    utoipa::openapi::OpenApi::default()
+    #[derive(OpenApi)]
+    #[openapi(
+        paths(
+            month::get_month,
+            month::put_month,
+            month::days,
+            categories::list,
+            categories::create,
+            categories::update,
+            categories::remove,
+            expenses::list,
+            expenses::create,
+            expenses::update,
+            expenses::remove,
+            recurring::list,
+            recurring::create,
+            recurring::calendar,
+            recurring::update,
+            recurring::remove,
+            loans::list,
+            loans::create,
+            loans::detail,
+            loans::schedule,
+            loans::update,
+            loans::remove,
+        ),
+        components(schemas(
+            month::SettingsSource,
+            month::FixedCostItem,
+            month::CategoryUsage,
+            month::ActivePlan,
+            month::BudgetSummary,
+            month::PutMonth,
+            month::DayPoint,
+            month::DaysResponse,
+            categories::CategoryDto,
+            categories::CreateCategory,
+            categories::UpdateCategory,
+            expenses::ExpenseDto,
+            expenses::CreateExpense,
+            expenses::UpdateExpense,
+            recurring::RecurringCostDto,
+            recurring::CreateCost,
+            recurring::UpdateCost,
+            recurring::CalendarItem,
+            recurring::CalendarMonth,
+            recurring::GroupTotal,
+            recurring::CalendarResponse,
+            loans::LoanDto,
+            loans::LoanDetailDto,
+            loans::ScheduleDto,
+            loans::CreateLoan,
+            loans::UpdateLoan,
+            crate::domain::loan::Instalment,
+            crate::domain::loan::Progress,
+        ))
+    )]
+    struct Doc;
+    Doc::openapi()
 }

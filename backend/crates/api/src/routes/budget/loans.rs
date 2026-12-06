@@ -14,6 +14,7 @@ use sea_orm::{
     TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -44,15 +45,23 @@ pub fn router() -> Router<AppState> {
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Clone, Serialize)]
+/// A loan's contract terms and where it stands today (residual, interest, instalments paid).
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Loan)]
 pub struct LoanDto {
     pub id: Uuid,
+    #[schema(example = "Mutuo casa")]
     pub title: String,
+    #[schema(example = "Banca Esempio")]
     pub lender: String,
     pub principal: Decimal,
+    /// Nominal yearly rate, 0–100.
+    #[schema(example = 3.2)]
     pub tan_pct: Decimal,
+    /// Effective yearly rate, 0–100.
     pub taeg_pct: Decimal,
+    /// Number of monthly instalments.
     pub instalments: i32,
     /// The instalment written in the contract.
     pub instalment_amount: Decimal,
@@ -68,16 +77,20 @@ pub struct LoanDto {
     pub created_at: DateTime<FixedOffset>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = LoanDetail)]
 pub struct LoanDetailDto {
     #[serde(flatten)]
     pub loan: LoanDto,
+    /// The next 3 instalments after today.
     pub next_instalments: Vec<Instalment>,
 }
 
-#[derive(Debug, Serialize)]
+/// The full French-amortisation schedule.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = LoanSchedule)]
 pub struct ScheduleDto {
     pub loan_id: Uuid,
     pub computed_instalment: Decimal,
@@ -88,18 +101,25 @@ pub struct ScheduleDto {
     pub instalments: Vec<Instalment>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateLoan {
     #[validate(length(min = 1, max = 120))]
+    #[schema(min_length = 1, max_length = 120, example = "Mutuo casa")]
     pub title: String,
     #[validate(length(min = 1, max = 120))]
+    #[schema(min_length = 1, max_length = 120, example = "Banca Esempio")]
     pub lender: String,
+    /// EUR, greater than 0.
+    #[schema(example = 150000)]
     pub principal: Decimal,
+    /// Nominal yearly rate, 0–100.
+    #[schema(example = 3.2)]
     pub tan_pct: Decimal,
     /// Defaults to the TAN.
     pub taeg_pct: Option<Decimal>,
     #[validate(range(min = 1, max = 600))]
+    #[schema(minimum = 1, maximum = 600, example = 240)]
     pub instalments: i32,
     /// Defaults to the computed French instalment.
     pub instalment_amount: Option<Decimal>,
@@ -109,17 +129,21 @@ pub struct CreateLoan {
     pub create_recurring_cost: bool,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Contract changes; absent fields are kept. The linked recurring cost follows the instalment and due day.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateLoan {
     #[validate(length(min = 1, max = 120))]
+    #[schema(min_length = 1, max_length = 120)]
     pub title: Option<String>,
     #[validate(length(min = 1, max = 120))]
+    #[schema(min_length = 1, max_length = 120)]
     pub lender: Option<String>,
     pub principal: Option<Decimal>,
     pub tan_pct: Option<Decimal>,
     pub taeg_pct: Option<Decimal>,
     #[validate(range(min = 1, max = 600))]
+    #[schema(minimum = 1, maximum = 600)]
     pub instalments: Option<i32>,
     pub instalment_amount: Option<Decimal>,
     pub first_due_date: Option<NaiveDate>,
@@ -129,7 +153,7 @@ pub struct UpdateLoan {
 
 fn rate(field: &'static str, v: Decimal) -> ApiResult<()> {
     if v < Decimal::ZERO || v > Decimal::ONE_HUNDRED {
-        Err(invalid(field, "range", "must be between 0 and 100"))
+        Err(invalid(field, "range", "Il tasso va da 0 a 100%"))
     } else {
         Ok(())
     }
@@ -198,7 +222,22 @@ async fn dto_for(db: &impl ConnectionTrait, l: loans::Model) -> ApiResult<LoanDt
 
 // ---------- handlers ----------
 
-async fn list(
+/// The account's loans, by first due date.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/loans",
+    operation_id = "listLoans",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Finanziamenti del conto", body = Vec<LoanDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -216,7 +255,25 @@ async fn list(
     Ok(Json(out))
 }
 
-async fn detail(
+/// One loan with its next instalments.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/loans/{id}",
+    operation_id = "getLoan",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Finanziamento"),
+    ),
+    responses(
+        (status = 200, description = "Finanziamento", body = LoanDetailDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o finanziamento non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn detail(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -230,7 +287,25 @@ async fn detail(
     Ok(Json(LoanDetailDto { loan: to_dto(l, cost, &rows, today), next_instalments }))
 }
 
-async fn schedule(
+/// The full amortisation schedule, computed from the contract terms.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/loans/{id}/schedule",
+    operation_id = "getLoanSchedule",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Finanziamento"),
+    ),
+    responses(
+        (status = 200, description = "Piano di ammortamento", body = ScheduleDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o finanziamento non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn schedule(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -252,7 +327,24 @@ async fn schedule(
     }))
 }
 
-async fn create(
+/// Record a loan, optionally with the monthly recurring cost that counts its instalment in the fixed costs.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/loans",
+    operation_id = "createLoan",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = CreateLoan,
+    responses(
+        (status = 201, description = "Finanziamento registrato", body = LoanDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -316,7 +408,27 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn update(
+/// Edit a loan's contract terms.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/loans/{id}",
+    operation_id = "updateLoan",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Finanziamento"),
+    ),
+    request_body = UpdateLoan,
+    responses(
+        (status = 200, description = "Finanziamento aggiornato", body = LoanDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o finanziamento non trovati", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,
@@ -381,7 +493,24 @@ async fn update(
 }
 
 /// Delete a loan; its linked recurring costs go with it (`ON DELETE CASCADE`).
-async fn remove(
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/loans/{id}",
+    operation_id = "deleteLoan",
+    tag = "budget",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("id" = Uuid, Path, description = "Finanziamento"),
+    ),
+    responses(
+        (status = 204, description = "Finanziamento eliminato con i costi ricorrenti collegati"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o finanziamento non trovati", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn remove(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, id)): Path<(Uuid, Uuid)>,

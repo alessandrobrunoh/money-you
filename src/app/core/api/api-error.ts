@@ -23,12 +23,19 @@ export class ApiError extends Error {
     return this.status === 403 && this.message === 'strong_auth_required';
   }
 
-  /** Field errors of a 422, flattened to `{ field: "first message" }`. */
+  /**
+   * Field errors of a 422, flattened to `{ field: "first message" }`. Each field holds a list of either
+   * `{ code, message }` objects (validator output) or plain message strings (hand-written checks).
+   */
   get fieldErrors(): Record<string, string> {
     if (this.code !== 'validation_failed' || !this.details || typeof this.details !== 'object') return {};
     const out: Record<string, string> = {};
     for (const [field, value] of Object.entries(this.details as Record<string, unknown>)) {
-      const first = Array.isArray(value) ? value[0] : undefined;
+      const first = Array.isArray(value) ? value[0] : value;
+      if (typeof first === 'string' && first) {
+        out[field] = first;
+        continue;
+      }
       const msg = first && typeof first === 'object' ? (first as { message?: string; code?: string }) : undefined;
       out[field] = msg?.message ?? msg?.code ?? 'non valido';
     }

@@ -111,8 +111,23 @@ export interface WakeDto {
   label: string;
   scheduledAt: string;
   status: WakeStatusDto;
+  /** Why the scheduler did not run a `skipped` wake; see `SKIP_REASON_LABEL`. */
+  skipReason: WakeSkipReasonDto | null;
   createdAt: string;
 }
+
+export type WakeSkipReasonDto =
+  | 'paused'
+  | 'quiet_hours'
+  | 'daily_limit'
+  | 'budget'
+  | 'missed'
+  | 'automation_disabled'
+  | 'invalid_rule'
+  | 'no_person'
+  | 'no_access'
+  | 'stale'
+  | 'error';
 
 export interface CreateWakeDto {
   label: string;
@@ -120,6 +135,13 @@ export interface CreateWakeDto {
   scheduledAt: string;
   kind?: 'manual' | 'scheduled';
   automationId?: string;
+}
+
+/** `PATCH /agent/wakes/{id}`: at least one field. */
+export interface UpdateWakeDto {
+  label?: string;
+  /** RFC 3339 with the client's offset, like {@link CreateWakeDto.scheduledAt}. */
+  scheduledAt?: string;
 }
 
 /** `GET /agent/runs` row. */
@@ -225,6 +247,12 @@ export interface CreateMemoryDto {
   kind: MemoryDto['kind'];
   text: string;
   scope?: MemoryDto['scope'];
+}
+
+/** `PATCH /agent/memory/{id}`: at least one field; scope, source and author never change. */
+export interface UpdateMemoryDto {
+  kind?: MemoryDto['kind'];
+  text?: string;
 }
 
 /** `GET /agent/predictions`. */

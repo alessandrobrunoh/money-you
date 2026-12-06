@@ -198,8 +198,9 @@ async fn two_holders_need_both_approvals_and_the_previous_version_is_archived() 
     assert_eq!(pending["personId"], mamma_person.to_string());
 
     // The submitter already signed; a viewer is not an approver; strangers do not see the account.
-    let (status, _) = papa.post(&papa.acct(&format!("/plans/{v2}/approve")), json!({})).await;
+    let (status, body) = papa.post(&papa.acct(&format!("/plans/{v2}/approve")), json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["message"], "Hai già approvato questo piano");
     let (status, body) = viewer.post(&papa.acct(&format!("/plans/{v2}/approve")), json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["error"]["message"], "plan.approve");
@@ -233,15 +234,17 @@ async fn two_holders_need_both_approvals_and_the_previous_version_is_archived() 
     assert_eq!(list[1]["status"], "archived");
 
     // Approving a version that is no longer pending is a conflict.
-    let (status, _) = mamma.post(&papa.acct(&format!("/plans/{v2}/approve")), json!({})).await;
+    let (status, body) = mamma.post(&papa.acct(&format!("/plans/{v2}/approve")), json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["message"], "Il piano è attivo: non è in attesa di approvazione");
 
     // A rejection ends the next round; a withdrawal is only for the submitter.
     let (_, v3) = papa.post(&papa.acct("/plans"), json!({ "basedOnId": v2 })).await;
     let v3 = v3["id"].as_str().unwrap().to_owned();
     papa.post(&papa.acct(&format!("/plans/{v3}/submit")), json!({})).await;
-    let (status, _) = mamma.post(&papa.acct(&format!("/plans/{v3}/withdraw")), json!({})).await;
+    let (status, body) = mamma.post(&papa.acct(&format!("/plans/{v3}/withdraw")), json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"]["message"], "not_the_submitter");
     let (status, body) = mamma.post(&papa.acct(&format!("/plans/{v3}/reject")), json!({ "comment": "no" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "rejected");
