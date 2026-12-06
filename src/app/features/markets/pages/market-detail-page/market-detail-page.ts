@@ -77,7 +77,7 @@ export class MarketDetailPage {
   protected readonly asset = computed(() => {
     const i = this.market.instrument();
     if (!i || !i.quote) return null;
-    return { name: i.name, ticker: tickerLabel(i.ticker, i.kind), price: i.quote.price, changePct: i.quote.changePctDay };
+    return { id: i.id, name: i.name, ticker: tickerLabel(i.ticker, i.kind), price: i.quote.price, changePct: i.quote.changePctDay };
   });
   protected readonly notFound = computed(() => this.market.instrument() === null);
 

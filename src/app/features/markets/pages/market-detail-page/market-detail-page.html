@@ -84,7 +84,7 @@
       {{ refreshing() ? 'Aggiorno…' : 'Aggiorna' }}
     </button>
     @if (market.canWrite()) {
-      <a mu-button size="m" icon="add" routerLink="/positions/new">Nuovo acquisto</a>
+      <a mu-button size="m" icon="add" routerLink="/positions/new" [queryParams]="{ instrument: a.id }">Nuovo acquisto</a>
     }
   </mu-bottom-actions>
 
