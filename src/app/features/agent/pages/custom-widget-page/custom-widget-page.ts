@@ -13,9 +13,12 @@ import { Page } from '../../../../shared/ui/page/page';
 import { Slider } from '../../../../shared/ui/slider/slider';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
-import { CUSTOM_WIDGETS, DEFAULT_WIDGET_ID } from '../../data/agent-b-widgets.mock';
+import { DEFAULT_WIDGET_ID, WIDGET_DEFINITIONS } from '../../data/agent-widgets';
 
-/** 7.13 Widget su misura: the agent's look-through view with a live "what if" scenario. */
+/**
+ * 7.13 Widget su misura: the agent's look-through view with a live "what if" scenario. The definition is local
+ * (no widgets endpoint yet); exposures come from the active account's holdings.
+ */
 @Component({
   selector: 'mu-custom-widget-page',
   imports: [
@@ -43,18 +46,59 @@ export class CustomWidgetPage {
   /** Route param `:id` (component input binding). */
   readonly id = input<string>(DEFAULT_WIDGET_ID);
 
-  protected readonly widget = computed(() => CUSTOM_WIDGETS[this.id()] ?? CUSTOM_WIDGETS[DEFAULT_WIDGET_ID]);
+  protected readonly widget = computed(() => WIDGET_DEFINITIONS[this.id()] ?? WIDGET_DEFINITIONS[DEFAULT_WIDGET_ID]);
 
-  protected readonly exposure = computed(() => this.widget().rows.reduce((s, r) => s + r.value, 0));
-  protected readonly exposurePct = computed(() => (this.exposure() / this.portfolio.totalValue()) * 100);
-  protected readonly maxRow = computed(() => Math.max(...this.widget().rows.map((r) => r.value)));
+  /** Value held in the active account per ticker. */
+  private readonly heldByTicker = computed(() => {
+    const map = new Map<string, number>();
+    for (const h of this.portfolio.holdings()) {
+      const t = h.instrument?.ticker;
+      if (t) map.set(t, (map.get(t) ?? 0) + h.value);
+    }
+    return map;
+  });
+
+  /** Direct holding of the stock, then the ETFs you hold that contain it (look-through value = ETF value × weight). */
+  private readonly exposureRows = computed(() => {
+    const w = this.widget();
+    const held = this.heldByTicker();
+    const direct = held.get(w.stockTicker) ?? 0;
+    const heldEtfs = w.rows.filter((r) => (held.get(r.ticker) ?? 0) > 0);
+    const etfs = (heldEtfs.length ? heldEtfs : w.rows).map((r) => ({
+      name: r.name,
+      ticker: r.ticker,
+      color: r.color,
+      hint: `${r.ticker} · ${formatPercent(r.weight, { decimals: r.weight ? 1 : 0 })}`,
+      value: ((held.get(r.ticker) ?? 0) * r.weight) / 100,
+    }));
+    const directRow = direct
+      ? [{ name: 'Azioni dirette', ticker: w.stockTicker, color: 'var(--mu-secondary)', hint: `${w.stockTicker} · diretto`, value: direct }]
+      : [];
+    return { direct, etfCount: etfs.filter((r) => r.value > 0).length, rows: [...directRow, ...etfs] };
+  });
+
+  protected readonly answer = computed(() => {
+    const { direct, etfCount } = this.exposureRows();
+    const stock = this.widget().stock;
+    const etfs = etfCount === 1 ? 'uno dei tuoi ETF' : `${etfCount} dei tuoi ETF`;
+    if (direct && etfCount) return `Hai azioni ${stock} dirette ed è anche dentro ${etfs}. Ti ho preparato una vista:`;
+    if (direct) return `Hai azioni ${stock} dirette, ma non è dentro i tuoi ETF. Ti ho preparato una vista:`;
+    if (etfCount) return `Non hai azioni ${stock} dirette, ma è dentro ${etfs}. Ti ho preparato una vista:`;
+    return `Non sei esposto a ${stock}, né direttamente né tramite i tuoi ETF.`;
+  });
+
+  protected readonly exposure = computed(() => this.exposureRows().rows.reduce((s, r) => s + r.value, 0));
+  protected readonly exposurePct = computed(() => {
+    const total = this.portfolio.totalValue();
+    return total ? (this.exposure() / total) * 100 : 0;
+  });
+  protected readonly maxRow = computed(() => Math.max(0, ...this.exposureRows().rows.map((r) => r.value)));
 
   protected readonly rows = computed(() =>
-    this.widget().rows.map((r) => ({
+    this.exposureRows().rows.map((r) => ({
       ...r,
-      hint: `${r.ticker} · ${formatPercent(r.weight, { decimals: r.weight ? 1 : 0 })}`,
       valueLabel: r.value ? formatEuro(r.value) : '—',
-      pct: (r.value / this.maxRow()) * 100,
+      pct: this.maxRow() ? (r.value / this.maxRow()) * 100 : 0,
       muted: r.value === 0,
     })),
   );
@@ -82,7 +126,10 @@ export class CustomWidgetPage {
   ];
 
   protected onMenu(value: string): void {
-    if (value === 'refresh') this.move.set(this.widget().scenarioDefault);
+    if (value === 'refresh') {
+      this.portfolio.reload();
+      this.move.set(this.widget().scenarioDefault);
+    }
     if (value === 'chat') void this.router.navigateByUrl('/agent/chat');
   }
 }
