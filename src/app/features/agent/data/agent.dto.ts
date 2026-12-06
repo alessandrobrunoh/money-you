@@ -137,6 +137,13 @@ export interface CreateWakeDto {
   automationId?: string;
 }
 
+/** `PATCH /agent/wakes/{id}`: at least one field. */
+export interface UpdateWakeDto {
+  label?: string;
+  /** RFC 3339 with the client's offset, like {@link CreateWakeDto.scheduledAt}. */
+  scheduledAt?: string;
+}
+
 /** `GET /agent/runs` row. */
 export interface RunSummaryDto {
   id: string;
@@ -240,6 +247,12 @@ export interface CreateMemoryDto {
   kind: MemoryDto['kind'];
   text: string;
   scope?: MemoryDto['scope'];
+}
+
+/** `PATCH /agent/memory/{id}`: at least one field; scope, source and author never change. */
+export interface UpdateMemoryDto {
+  kind?: MemoryDto['kind'];
+  text?: string;
 }
 
 /** `GET /agent/predictions`. */
