@@ -1,9 +1,36 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.level {
+  padding: 6px 14px;
+  border-radius: 16px;
+  background: var(--mu-primary);
+  color: var(--mu-on-primary);
+  font-size: 14px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+
+.summary {
+  margin: 0;
+  text-align: center;
+}
+
+h2 {
+  margin: 0;
+}
+
+.rule-bar {
+  width: 240px;
+  max-width: 100%;
+  margin-top: 4px;
+}
+
+.stress-bar {
+  width: 170px;
+  max-width: 100%;
+  margin-top: 4px;
 }
