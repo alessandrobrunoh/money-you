@@ -269,7 +269,8 @@ Sorgenti: `pages/invite-page/*`; dati `HouseholdStore`, `invitationsResource`.
 - **A cosa serve**: invitare una persona a un conto, con ruolo e scadenza dell'accesso.
 - **Cosa mostra**: illustrazione; titolo "Chi vuoi invitare nel {nome conto}?"; campo email (con selettore contatti solo
   se il browser ha la Contact Picker API); ruoli in tile; scadenza come button group; callout "{Nome} riceverà un'email e
-  dovrà confermare la sua identità prima di accedere"; elenco degli inviti già in attesa, revocabili.
+  dovrà confermare la sua identità prima di accedere" (vero: creando l'invito il backend mette in coda un'email in
+  italiano con il link `{PUBLIC_APP_URL}/invitations/{token}`); elenco degli inviti già in attesa, revocabili.
 
 | Ruolo (`InviteRole`) | Grant creato all'accettazione | Conti che lo accettano |
 |---|---|---|
@@ -287,7 +288,7 @@ Chi non è titolare può invitare solo in sola lettura. Il ruolo si può presele
 |---|---|
 | Indietro | cronologia (fallback `/home`) |
 | Icona contatti | selettore contatti del sistema, se disponibile |
-| "Invia invito" (con `members.manage`, email valida) | `POST /accounts/{id}/invitations { email, role, permissionOverrides?, accessExpiry }` (strong auth) → sheet "invito creato" con il link monouso da copiare |
+| "Invia invito" (con `members.manage`, email valida) | `POST /accounts/{id}/invitations { email, role, permissionOverrides?, accessExpiry }` (strong auth) → sheet "invito creato": "Abbiamo inviato il link a {email}", con il link monouso da copiare se lo si vuole condividere anche a mano |
 | "Copia link" | copia `origin + link` negli appunti (diventa "Copiato") |
 | "Fatto" | `/accounts/{id}/members` |
 | "Annulla" su un invito in attesa | `DELETE /accounts/{id}/invitations/{invId}` |
