@@ -9,7 +9,10 @@ export interface ScreenDef {
   title: string;
   /** Route path (no leading slash). */
   path: string;
-  /** Example URL for screens with params (used by the screen index). */
+  /**
+   * Example URL for screens with params (used by the screen index). Mockup slugs stand in for API ids: the index
+   * replaces them with real ids of the signed-in user when it can.
+   */
   example?: string;
   /** Show the bottom navigation bar. */
   nav: boolean;
