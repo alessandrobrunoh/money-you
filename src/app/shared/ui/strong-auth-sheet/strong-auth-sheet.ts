@@ -1,26 +1,27 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { ApiError, errorMessage } from '../../../../core/api/api-error';
-import { SessionService } from '../../../../core/auth/session';
-import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
-import { Button } from '../../../../shared/ui/button/button';
-import { TextField } from '../../../../shared/ui/text-field/text-field';
+import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ApiError, errorMessage } from '../../../core/api/api-error';
+import { SessionService } from '../../../core/auth/session';
+import { BottomSheet } from '../bottom-sheet/bottom-sheet';
+import { Button } from '../button/button';
+import { TextField } from '../text-field/text-field';
 
 /**
- * Password confirmation for sensitive account actions (`strong_auth_required`). Put one in the page and wrap the
- * write in `run()`: when the server asks for a recent confirmation, the sheet asks for the password, calls
- * `POST /auth/strong-auth` and retries the write once.
+ * Password step-up for sensitive actions (D8). When the server answers `strong_auth_required`, the sheet asks for
+ * the password, calls `POST /auth/strong-auth` and the action is retried once. Put one in the page and wrap the
+ * write in `run()`.
  *
  * @example
- * <mu-strong-auth-sheet #auth />
- * const result = await this.auth().run(() => this.api.putShares(id, shares));
+ * <mu-strong-auth-sheet title="Conferma la firma" message="Per firmare un piano serve la tua password." />
+ * private readonly auth = viewChild.required(StrongAuthSheet);
+ * const result = await this.auth().run(() => this.api.approve(account, id));
  * if (result === undefined) return; // cancelled
  */
 @Component({
   selector: 'mu-strong-auth-sheet',
   imports: [BottomSheet, TextField, Button],
   template: `
-    <mu-bottom-sheet [(open)]="open" title="Conferma la tua identità" (closed)="onClosed()">
-      <p class="mu-body-m mu-text-variant text">Per questa operazione serve la tua password.</p>
+    <mu-bottom-sheet [(open)]="open" [title]="title()" (closed)="onClosed()">
+      <p class="mu-body-m mu-text-variant text">{{ message() }}</p>
       <mu-text-field
         label="Password"
         type="password"
@@ -31,8 +32,10 @@ import { TextField } from '../../../../shared/ui/text-field/text-field';
         (enter)="confirm()"
       />
       <ng-container actions>
-        <button mu-button="outlined" size="m" (click)="open.set(false)">Annulla</button>
-        <button mu-button size="m" [disabled]="busy() || !password()" (click)="confirm()">Conferma</button>
+        <button mu-button="outlined" size="m" type="button" (click)="open.set(false)">Annulla</button>
+        <button mu-button size="m" type="button" [disabled]="busy() || !password()" (click)="confirm()">
+          Conferma
+        </button>
       </ng-container>
     </mu-bottom-sheet>
   `,
@@ -45,6 +48,9 @@ import { TextField } from '../../../../shared/ui/text-field/text-field';
 })
 export class StrongAuthSheet {
   private readonly session = inject(SessionService);
+
+  readonly title = input('Conferma la tua identità');
+  readonly message = input('Per questa operazione serve la tua password.');
 
   protected readonly open = signal(false);
   protected readonly password = signal('');
@@ -60,7 +66,7 @@ export class StrongAuthSheet {
     try {
       return await action();
     } catch (err) {
-      if (!(err instanceof ApiError) || !err.needsStrongAuth) throw err;
+      if (!ApiError.from(err).needsStrongAuth) throw err;
       if (!(await this.ask())) return undefined;
       return action();
     }
@@ -83,8 +89,7 @@ export class StrongAuthSheet {
       await this.session.strongAuth({ password: this.password() });
       this.finish(true);
     } catch (err) {
-      const e = ApiError.from(err);
-      this.error.set(e.message === 'invalid_credentials' ? 'Password non corretta' : errorMessage(e));
+      this.error.set(errorMessage(err));
     } finally {
       this.busy.set(false);
     }
@@ -100,4 +105,9 @@ export class StrongAuthSheet {
     this.open.set(false);
     resolve?.(confirmed);
   }
+}
+
+/** Same as `sheet.run(action)`, for call sites that keep the sheet in a variable. */
+export function withStrongAuth<T>(sheet: StrongAuthSheet, action: () => Promise<T>): Promise<T | undefined> {
+  return sheet.run(action);
 }

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { ApiError, errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
@@ -20,7 +20,7 @@ import { AllocationCard } from '../../components/allocation-card/allocation-card
 import { maskAmount } from '../../components/mask';
 import { PlanCard } from '../../components/plan-card/plan-card';
 import { QuickLinks } from '../../components/quick-links/quick-links';
-import { StrongAuthSheet } from '../../components/strong-auth-sheet/strong-auth-sheet';
+import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 import { WealthHero } from '../../components/wealth-hero/wealth-hero';
 import { HomeApi } from '../../data/home-api';
 import { ACCOUNT_CARD_SHAPE, HOME_QUICK_LINKS, HomeAccountCard, PlanAction } from '../../data/home.models';
@@ -97,7 +97,7 @@ export class HomePage {
   });
   protected readonly suggestionBusy = signal(false);
   protected readonly suggestionError = signal('');
-  protected readonly authOpen = signal(false);
+  private readonly auth = viewChild.required(StrongAuthSheet);
 
   protected readonly greeting = computed(() => {
     const h = new Date().getHours();
@@ -134,7 +134,7 @@ export class HomePage {
         await this.applySuggestion();
       }
     } catch (err) {
-      if (err instanceof ApiError && err.needsStrongAuth) this.authOpen.set(true);
+      if (err instanceof ApiError && err.needsStrongAuth) void this.auth().ask().then((ok) => (ok ? this.retryApply() : undefined));
       else this.suggestionError.set(errorMessage(err));
     } finally {
       this.suggestionBusy.set(false);

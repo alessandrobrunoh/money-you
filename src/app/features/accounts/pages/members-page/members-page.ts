@@ -39,7 +39,7 @@ import {
   strongColor,
   toneOf,
 } from '../../data/accounts.config';
-import { StrongAuthSheet } from '../../ui/strong-auth-sheet/strong-auth-sheet';
+import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 
 interface MemberView {
   dto: MemberDto;

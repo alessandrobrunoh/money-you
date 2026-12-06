@@ -15,7 +15,7 @@ import { Shape } from '../../../../shared/ui/shape/shape';
 import { Slider } from '../../../../shared/ui/slider/slider';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlanLegend, PlanLegendItem } from '../../components/plan-legend/plan-legend';
-import { StrongAuthSheet, withStrongAuth } from '../../components/strong-auth-sheet/strong-auth-sheet';
+import { StrongAuthSheet, withStrongAuth } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 import { categoryColor, categoryShape, pctLabel, targetsSumming100 } from '../../data/plan-view';
 import { PlansApi } from '../../data/plans-api';
 

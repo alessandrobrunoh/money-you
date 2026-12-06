@@ -20,7 +20,7 @@ import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AccountsApi } from '../../data/accounts-api';
 import { CreatedInvitation, InvitationDto } from '../../data/accounts.dto';
 import { INVITE_ROLES, InviteExpiry, InviteRole, expiresIn, invitationRoleLabel } from '../../data/accounts.config';
-import { StrongAuthSheet } from '../../ui/strong-auth-sheet/strong-auth-sheet';
+import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

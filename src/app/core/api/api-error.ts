@@ -56,7 +56,11 @@ export function errorMessage(err: unknown): string {
     case 'unauthorized':
       return 'Sessione scaduta. Accedi di nuovo.';
     case 'forbidden':
-      return e.needsStrongAuth ? 'Conferma la tua identità per continuare.' : 'Non hai i permessi per questa azione.';
+      if (e.needsStrongAuth) return 'Conferma la tua identità per continuare.';
+      if (e.message === 'invalid_credentials') return 'Password non corretta.';
+      return 'Non hai i permessi per questa azione.';
+    case 'invalid_credentials':
+      return 'Email o password non corrette.';
     case 'not_found':
       return 'Elemento non trovato.';
     case 'validation_failed':

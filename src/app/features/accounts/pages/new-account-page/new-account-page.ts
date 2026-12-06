@@ -15,7 +15,7 @@ import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AccountsApi } from '../../data/accounts-api';
 import { ACCOUNT_TYPES, AccountType, toneOf } from '../../data/accounts.config';
-import { StrongAuthSheet } from '../../ui/strong-auth-sheet/strong-auth-sheet';
+import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 
 /** Beneficiary option for a child not yet in the household. */
 const NEW_CHILD = 'new';

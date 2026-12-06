@@ -17,7 +17,7 @@ import { SectionHeader } from '../../../../shared/ui/section-header/section-head
 import { StatGrid } from '../../../../shared/ui/stat-tile/stat-grid';
 import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { StrongAuthSheet, withStrongAuth } from '../../components/strong-auth-sheet/strong-auth-sheet';
+import { StrongAuthSheet, withStrongAuth } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 import { currentMonth, itemPct, longDate, monthName, shortDate } from '../../data/plan-view';
 import { PlansApi, planDetailResource, planDiffResource, plansResource } from '../../data/plans-api';
 import { PlanDetailDto, PlanStatus } from '../../data/plans.dto';

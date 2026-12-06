@@ -7,6 +7,7 @@ import {
   inject,
   input,
   signal,
+  viewChild,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { ApiError, errorMessage } from '../../../../core/api/api-error';
@@ -29,7 +30,7 @@ import { SectionHeader } from '../../../../shared/ui/section-header/section-head
 import { StatGrid } from '../../../../shared/ui/stat-tile/stat-grid';
 import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { StrongAuthSheet } from '../../components/strong-auth-sheet/strong-auth-sheet';
+import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 import { AllocationDetailApi } from '../../data/allocation-detail';
 import { SuggestionDto } from '../../data/home.dto';
 import { SuggestionsApi, appliedLabel, applyLabel } from '../../data/suggestions-api';
@@ -169,7 +170,7 @@ export class AllocationDetailPage {
 
   protected readonly busy = signal(false);
   protected readonly error = signal('');
-  protected readonly authOpen = signal(false);
+  private readonly auth = viewChild.required(StrongAuthSheet);
 
   constructor() {
     // Keep the selected chip visible when the page opens on a category at the end of the row.
@@ -196,7 +197,7 @@ export class AllocationDetailPage {
     try {
       await this.apply();
     } catch (err) {
-      if (err instanceof ApiError && err.needsStrongAuth) this.authOpen.set(true);
+      if (err instanceof ApiError && err.needsStrongAuth) void this.auth().ask().then((ok) => (ok ? this.retryApply() : undefined));
       else this.error.set(errorMessage(err));
     } finally {
       this.busy.set(false);
