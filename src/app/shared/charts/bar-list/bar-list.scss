@@ -1,0 +1,63 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.43;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface);
+}
+
+.mu-bar-list__grid {
+  display: grid;
+  column-gap: 10px;
+  align-items: center;
+}
+
+// Each row's children become grid cells so the label column aligns across rows.
+.mu-bar-list__row {
+  display: contents;
+}
+
+.mu-bar-list__label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.mu-bar-list__value {
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.mu-bar-list__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mu-bar-list__text {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+
+  .mu-bar-list__value {
+    margin-left: auto;
+  }
+}
+
+.mu-bar-list__hint {
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  color: var(--mu-on-surface-variant);
+  white-space: nowrap;
+}
+
+.mu-bar-list__row--muted > *,
+.mu-bar-list__item.mu-bar-list__row--muted {
+  opacity: 0.5;
+}

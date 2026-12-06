@@ -1,0 +1,71 @@
+:host {
+  display: flex;
+  background: var(--mu-surface-container-high);
+  color: var(--mu-on-surface);
+  cursor: text;
+  transition: box-shadow var(--mu-dur-short) linear;
+}
+
+:host(:focus-within) {
+  box-shadow: inset 0 0 0 2px var(--mu-primary);
+}
+
+.control {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 16px;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface);
+  caret-color: var(--mu-primary);
+
+  &::placeholder {
+    color: var(--mu-on-surface-variant);
+    opacity: 1;
+  }
+}
+
+/* box */
+:host(.mu-prompt--box) {
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: var(--mu-radius-xxl);
+
+  .control {
+    width: 100%;
+    line-height: 23px;
+    resize: none;
+    field-sizing: content;
+    max-height: 8lh;
+  }
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+/* bar */
+:host(.mu-prompt--bar) {
+  align-items: center;
+  gap: 4px;
+  height: 56px;
+  padding: 0 6px 0 8px;
+  border-radius: 28px;
+
+  .control {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    line-height: 20px;
+    padding-left: 4px;
+  }
+}

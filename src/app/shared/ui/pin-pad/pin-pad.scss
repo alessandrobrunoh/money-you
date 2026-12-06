@@ -1,0 +1,51 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.key {
+  @include sl.button-reset;
+  @include sl.state-layer;
+
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 36px;
+  transition:
+    border-radius var(--mu-dur-medium) var(--mu-ease-spring),
+    transform var(--mu-dur-medium) var(--mu-ease-spring);
+
+  &:active {
+    border-radius: 20px;
+    transition-duration: var(--mu-dur-short);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.38;
+  }
+}
+
+.digit {
+  background: var(--mu-surface-container-high);
+  color: var(--mu-on-surface);
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: -0.3px;
+
+  &:active {
+    background: var(--mu-secondary-container);
+  }
+}
+
+.bio {
+  color: var(--mu-primary);
+}
+
+.back {
+  color: var(--mu-on-surface-variant);
+}

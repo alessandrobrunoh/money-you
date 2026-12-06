@@ -1,0 +1,106 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.opt {
+  @include sl.button-reset;
+
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  transition: transform var(--mu-dur-medium) var(--mu-ease-spring);
+
+  &:active {
+    transform: scale(0.9);
+  }
+
+  &:focus-visible {
+    outline-offset: 3px;
+  }
+}
+
+.shape {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--mu-surface-container-high);
+  color: var(--mu-on-surface-variant);
+  transition:
+    background-color var(--mu-dur-short) linear,
+    color var(--mu-dur-short) linear;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--mu-on-surface);
+    opacity: 0;
+    transition: opacity var(--mu-dur-short) linear;
+  }
+}
+
+@media (hover: hover) {
+  .opt:hover .shape::before {
+    opacity: var(--mu-state-hover);
+  }
+}
+
+.opt:active .shape::before {
+  opacity: var(--mu-state-pressed);
+}
+
+.selected .shape {
+  background: var(--mu-primary);
+  color: var(--mu-on-primary);
+  animation: mu-picker-pop var(--mu-dur-long) var(--mu-ease-spring);
+}
+
+@keyframes mu-picker-pop {
+  0% {
+    transform: scale(0.85) rotate(-20deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* shapes (clip-paths copied from the 6.2 mockup, 52px box) */
+.shape-flower {
+  clip-path: path(
+    'M22.556 1.427C24.761 0.513 27.239 0.513 29.444 1.427L40.941 6.189C43.146 7.102 44.898 8.854 45.811 11.059L50.573 22.556C51.487 24.761 51.487 27.239 50.573 29.444L45.811 40.941C44.898 43.146 43.146 44.898 40.941 45.811L29.444 50.573C27.239 51.487 24.761 51.487 22.556 50.573L11.059 45.811C8.854 44.898 7.102 43.146 6.189 40.941L1.427 29.444C0.513 27.239 0.513 24.761 1.427 22.556L6.189 11.059C7.102 8.854 8.854 7.102 11.059 6.189L22.556 1.427Z'
+  );
+}
+
+.shape-square {
+  border-radius: 16px;
+}
+
+.shape-cookie {
+  clip-path: path(
+    'M22.959 1.107C24.923 0.392 27.077 0.392 29.041 1.107L39.671 4.976C41.636 5.691 43.285 7.075 44.331 8.886L49.987 18.682C51.032 20.493 51.406 22.614 51.043 24.673L49.079 35.813C48.716 37.871 47.639 39.737 46.037 41.08L37.372 48.352C35.77 49.695 33.747 50.432 31.656 50.432L20.344 50.432C18.253 50.432 16.23 49.695 14.628 48.352L5.963 41.08C4.361 39.737 3.284 37.871 2.921 35.813L0.957 24.673C0.594 22.614 0.968 20.493 2.013 18.682L7.669 8.886C8.715 7.075 10.364 5.691 12.329 4.976L22.959 1.107Z'
+  );
+}
+
+.shape-gem {
+  clip-path: path(
+    'M20.5 3.175C23.903 1.21 28.097 1.21 31.5 3.175L43.017 9.825C46.42 11.79 48.517 15.421 48.517 19.351L48.517 32.649C48.517 36.579 46.42 40.21 43.017 42.175L31.5 48.825C28.097 50.79 23.903 50.79 20.5 48.825L8.983 42.175C5.58 40.21 3.483 36.579 3.483 32.649L3.483 19.351C3.483 15.421 5.58 11.79 8.983 9.825L20.5 3.175Z'
+  );
+}
+
+.shape-circle {
+  border-radius: 50%;
+}
+
+.shape-leaf {
+  border-radius: 26px 6.5px 26px 6.5px;
+}

@@ -1,0 +1,20 @@
+<svg
+  class="mu-donut__svg"
+  role="img"
+  [attr.aria-label]="label()"
+  [attr.viewBox]="'0 0 ' + size() + ' ' + size()"
+  [attr.width]="size()"
+  [attr.height]="size()"
+>
+  @for (arc of arcs(); track $index) {
+    <path
+      [attr.d]="arc.d"
+      [attr.fill]="arc.color"
+      fill-rule="evenodd"
+      [attr.stroke]="arc.stroke ? arc.color : null"
+      [attr.stroke-width]="arc.stroke || null"
+      stroke-linejoin="round"
+    />
+  }
+</svg>
+<div class="mu-donut__center"><ng-content /></div>

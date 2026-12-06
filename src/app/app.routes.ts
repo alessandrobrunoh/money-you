@@ -8,6 +8,11 @@ export const routes: Routes = [
     title: 'Schermate · Money You',
     loadComponent: () => import('./core/navigation/screen-index/screen-index').then((m) => m.ScreenIndex),
   },
+  {
+    path: 'ui',
+    title: 'Componenti · Money You',
+    loadComponent: () => import('./shared/showcase/showcase-page').then((m) => m.ShowcasePage),
+  },
   ...SCREENS.map((s) => ({
     path: s.path,
     title: `${s.title} · Money You`,

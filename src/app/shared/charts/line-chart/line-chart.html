@@ -1,0 +1,63 @@
+<div class="mu-line__plot" role="img" [attr.aria-label]="label()" [style.height.px]="height()">
+  @if (w() > 0) {
+    <svg class="mu-line__svg" aria-hidden="true" [attr.width]="w()" [attr.height]="height()">
+      <defs>
+        @for (s of drawn(); track s.gradientId) {
+          @if (s.area) {
+            <linearGradient [attr.id]="s.gradientId" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" [attr.stop-color]="s.color" stop-opacity="0.25" />
+              <stop offset="1" [attr.stop-color]="s.color" stop-opacity="0" />
+            </linearGradient>
+          }
+        }
+      </defs>
+      @for (g of gridLines(); track $index) {
+        <line x1="0" [attr.x2]="w()" [attr.y1]="g" [attr.y2]="g" [attr.stroke]="gridColor()" stroke-width="1" opacity="0.6" />
+      }
+      <g class="mu-line__series">
+        @for (s of drawn(); track s.gradientId) {
+          @if (s.area) {
+            <path [attr.d]="s.area" [attr.fill]="'url(#' + s.gradientId + ')'" />
+          }
+        }
+        @for (s of drawn(); track s.gradientId) {
+          <path
+            [attr.d]="s.line"
+            fill="none"
+            [attr.stroke]="s.color"
+            [attr.stroke-width]="s.width"
+            [attr.stroke-dasharray]="s.dash"
+            [attr.stroke-opacity]="s.opacity"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        }
+      </g>
+      @for (r of refLines(); track $index) {
+        <line
+          x1="0"
+          [attr.x2]="w()"
+          [attr.y1]="r.y"
+          [attr.y2]="r.y"
+          [attr.stroke]="r.color"
+          [attr.stroke-width]="r.width"
+          [attr.stroke-dasharray]="r.dash"
+        />
+      }
+      @for (s of drawn(); track s.gradientId) {
+        @if (s.dot; as p) {
+          <g class="mu-line__dot" [attr.transform]="'translate(' + p[0] + ' ' + p[1] + ')'">
+            <circle r="6" [attr.fill]="s.color" [attr.stroke]="dotRing()" stroke-width="3" />
+          </g>
+        }
+      }
+    </svg>
+  }
+</div>
+@if (labels().length) {
+  <div class="mu-line__axis mu-label-s" aria-hidden="true" [style.color]="labelColor()">
+    @for (l of labels(); track $index) {
+      <span>{{ l }}</span>
+    }
+  </div>
+}

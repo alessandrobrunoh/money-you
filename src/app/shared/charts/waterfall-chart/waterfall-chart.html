@@ -1,0 +1,22 @@
+<div class="mu-fall__plot" aria-hidden="true" [style.height.px]="height()" [style.gap.px]="gap()">
+  @for (s of drawn(); track $index) {
+    <div class="mu-fall__col">
+      <div
+        class="mu-fall__bar"
+        [style.bottom.px]="s.bottom"
+        [style.height.px]="s.height"
+        [style.background]="s.color"
+        [style.border-radius.px]="radius()"
+        [style.animation-delay.ms]="$index * 70"
+      ></div>
+      <span class="mu-fall__value mu-label-m" [style.bottom.px]="s.bottom + s.height + 4" [style.color]="s.valueColor">{{
+        s.valueLabel
+      }}</span>
+    </div>
+  }
+</div>
+<div class="mu-fall__labels mu-label-s" aria-hidden="true" [style.gap.px]="gap()">
+  @for (s of drawn(); track $index) {
+    <span>{{ s.label }}</span>
+  }
+</div>

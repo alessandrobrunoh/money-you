@@ -1,0 +1,118 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  /* 8px end padding leaves room for the 40px clear / trailing buttons */
+  padding: 0 8px 0 16px;
+  border-radius: 28px;
+  background: var(--mu-surface-container-high);
+  cursor: text;
+  transition: box-shadow var(--mu-dur-short) linear;
+}
+
+@media (hover: hover) {
+  :host(:not(.focused)) .bar:hover {
+    background: color-mix(in srgb, var(--mu-on-surface) 4%, var(--mu-surface-container-high));
+  }
+}
+
+:host(.focused) .bar {
+  box-shadow: inset 0 0 0 2px var(--mu-primary);
+}
+
+.lead {
+  color: var(--mu-on-surface-variant);
+  transition: color var(--mu-dur-short) linear;
+}
+
+:host(.focused) .lead {
+  color: var(--mu-primary);
+}
+
+.body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.label {
+  font-size: 12px;
+  line-height: 14px;
+  letter-spacing: 0.3px;
+  color: var(--mu-on-surface-variant);
+  animation: mu-search-label var(--mu-dur-medium) var(--mu-ease-emphasized);
+}
+
+:host(.focused) .label {
+  color: var(--mu-primary);
+}
+
+@keyframes mu-search-label {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.control {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 16px;
+  line-height: 20px;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface);
+  caret-color: var(--mu-primary);
+
+  &::placeholder {
+    color: var(--mu-on-surface-variant);
+    opacity: 1;
+  }
+
+  &::-webkit-search-cancel-button,
+  &::-webkit-search-decoration {
+    appearance: none;
+  }
+}
+
+.clear {
+  appearance: none;
+  border: 0;
+  background: none;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--mu-on-surface-variant);
+  cursor: pointer;
+  animation: mu-search-clear var(--mu-dur-medium) var(--mu-ease-spring);
+  -webkit-tap-highlight-color: transparent;
+
+  &:hover {
+    background: color-mix(in srgb, var(--mu-on-surface-variant) 8%, transparent);
+  }
+
+  &:active {
+    background: color-mix(in srgb, var(--mu-on-surface-variant) 12%, transparent);
+  }
+}
+
+@keyframes mu-search-clear {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}

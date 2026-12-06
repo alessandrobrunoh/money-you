@@ -1,0 +1,39 @@
+<div class="mu-bars__plot" aria-hidden="true" [style.height.px]="height()" [style.gap.px]="gap()">
+  @if (hasNegative()) {
+    <div class="mu-bars__zero" [style.bottom.px]="zeroY()"></div>
+  }
+  @for (col of columns(); track $index) {
+    <div class="mu-bars__col">
+      <div
+        class="mu-bars__bar"
+        [class.mu-bars__bar--down]="col.negative"
+        [style.bottom.px]="col.bottom"
+        [style.height.px]="col.height"
+        [style.gap.px]="stackGap()"
+        [style.animation-delay.ms]="$index * 35"
+      >
+        @for (p of col.pieces; track $index) {
+          <div class="mu-bars__piece" [style.height.px]="p.height" [style.background]="p.color" [style.border-radius]="p.radius"></div>
+        }
+      </div>
+      @if (col.valueLabel) {
+        <span
+          class="mu-bars__value mu-label-s"
+          [style.bottom.px]="col.negative ? col.bottom - 18 : col.bottom + col.height + 4"
+          >{{ col.valueLabel }}</span
+        >
+      }
+    </div>
+  }
+  @let tb = targetBottom();
+  @if (tb !== null) {
+    <div class="mu-bars__target" [style.bottom.px]="tb" [style.border-color]="targetColor()"></div>
+  }
+</div>
+@if (hasLabels()) {
+  <div class="mu-bars__labels mu-label-s" aria-hidden="true" [style.gap.px]="gap()" [style.color]="labelColor()">
+    @for (col of columns(); track $index) {
+      <span>{{ col.label }}</span>
+    }
+  </div>
+}

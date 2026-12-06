@@ -1,0 +1,124 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px;
+  background: var(--mu-surface);
+  color: var(--mu-on-surface);
+}
+
+:host(.variant-large) {
+  padding-bottom: 12px;
+}
+
+:host(.sticky) {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+/* M3: the bar picks up surface-container when content scrolls underneath (no JS). */
+@supports (animation-timeline: scroll()) {
+  :host(.sticky) {
+    animation: scrolled linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 24px;
+  }
+}
+@keyframes scrolled {
+  to {
+    background: var(--mu-surface-container);
+  }
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  height: 64px;
+  min-width: 0;
+}
+
+.leading {
+  color: var(--mu-on-surface);
+}
+
+.leading-gap {
+  width: 12px;
+  flex-shrink: 0;
+}
+
+.small-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.spacer {
+  flex: 1 1 0;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 16px;
+}
+
+.eyebrow {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--mu-primary);
+
+  &.tertiary {
+    color: var(--mu-tertiary);
+  }
+}
+
+.large-title {
+  font-size: 32px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+
+  &.m {
+    font-size: 28px;
+    letter-spacing: -0.3px;
+  }
+}
+
+.subtitle {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface-variant);
+}
+
+.below {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 16px 0;
+
+  &:empty {
+    display: none;
+  }
+}

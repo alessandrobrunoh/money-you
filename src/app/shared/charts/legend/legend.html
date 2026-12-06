@@ -1,0 +1,15 @@
+@for (item of items(); track $index) {
+  @let m = item.marker ?? marker();
+  <div class="mu-legend__item" role="listitem">
+    <span
+      [class]="'mu-legend__marker mu-legend__marker--' + m"
+      [style.background]="m === 'dash' ? null : item.color"
+      [style.color]="item.color"
+      aria-hidden="true"
+    ></span>
+    <span class="mu-legend__label">{{ item.label }}</span>
+    @if (item.value) {
+      <span class="mu-legend__value" [style.color]="item.valueColor ?? toneColor(item.tone)">{{ item.value }}</span>
+    }
+  </div>
+}

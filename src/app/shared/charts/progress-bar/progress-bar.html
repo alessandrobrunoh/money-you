@@ -1,0 +1,52 @@
+@if (w() > 0) {
+  <svg class="mu-bar__svg" aria-hidden="true" [attr.width]="w()" [attr.height]="height()">
+    @if (track(); as tr) {
+      <rect
+        [attr.x]="tr.x"
+        [attr.y]="cy() - thickness() / 2"
+        [attr.width]="tr.width"
+        [attr.height]="thickness()"
+        [attr.rx]="rx()"
+        [attr.fill]="trackColor()"
+      />
+    }
+    @if (stopDot(); as s) {
+      <circle [attr.cx]="s.cx" [attr.cy]="cy()" [attr.r]="s.r" [attr.fill]="stopColor() ?? color()" />
+    }
+    @if (wavy()) {
+      @if (wave(); as d) {
+        <path
+          class="mu-bar__active"
+          [attr.d]="d"
+          fill="none"
+          [attr.stroke]="color()"
+          [attr.stroke-width]="thickness()"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      }
+    } @else if (activeEnd() > 0) {
+      <rect
+        class="mu-bar__active"
+        x="0"
+        [attr.y]="cy() - thickness() / 2"
+        [attr.width]="activeEnd()"
+        [attr.height]="thickness()"
+        [attr.rx]="rx()"
+        [attr.fill]="color()"
+      />
+    }
+    @let tx = targetX();
+    @if (tx !== null) {
+      <rect
+        class="mu-bar__target"
+        [attr.x]="tx - 1.5"
+        [attr.y]="cy() - thickness() / 2 - 4"
+        width="3"
+        [attr.height]="thickness() + 8"
+        rx="1.5"
+        [attr.fill]="targetColor()"
+      />
+    }
+  </svg>
+}

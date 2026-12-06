@@ -1,0 +1,125 @@
+:host {
+  --_handle-h: 40px;
+  --_gap: 6px; /* half handle (2px) + 4px gap */
+
+  display: block;
+  min-width: 0;
+  user-select: none;
+}
+
+:host(.compact) {
+  --_handle-h: 32px;
+}
+
+.track {
+  position: relative;
+  height: calc(var(--_handle-h) + 4px);
+  touch-action: none;
+  cursor: pointer;
+
+  /* centre of the handle, kept 2px inside both ends */
+  --_x: calc(2px + var(--p) * (100% - 4px));
+}
+
+.active,
+.inactive {
+  position: absolute;
+  top: 50%;
+  height: 16px;
+  transform: translateY(-50%);
+}
+
+.active {
+  left: 0;
+  width: max(0px, calc(var(--_x) - var(--_gap)));
+  border-radius: 8px 2px 2px 8px;
+  background: var(--mu-primary);
+}
+
+.inactive {
+  left: calc(var(--_x) + var(--_gap));
+  right: 0;
+  border-radius: 2px 8px 8px 2px;
+  background: var(--mu-secondary-container);
+}
+
+.stop {
+  position: absolute;
+  top: 50%;
+  left: clamp(6px, calc(var(--s) * 100%), calc(100% - 6px));
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--mu-primary);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+
+  &.past {
+    background: var(--mu-on-primary);
+  }
+}
+
+.handle {
+  position: absolute;
+  top: 50%;
+  left: var(--_x);
+  width: 4px;
+  height: var(--_handle-h);
+  border-radius: 2px;
+  background: var(--mu-primary);
+  transform: translate(-50%, -50%);
+  outline: none;
+  cursor: grab;
+  transition: width var(--mu-dur-short) var(--mu-ease-standard);
+
+  &:focus-visible {
+    box-shadow: 0 0 0 3px var(--mu-surface), 0 0 0 5px var(--mu-primary);
+  }
+}
+
+:host(.dragging) .handle {
+  width: 2px;
+  cursor: grabbing;
+}
+
+.bubble {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  min-width: 40px;
+  padding: 10px 14px;
+  border-radius: var(--mu-radius-full);
+  background: var(--mu-inverse-surface);
+  color: var(--mu-inverse-on-surface);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateX(-50%) scale(0.6);
+  transform-origin: bottom center;
+  pointer-events: none;
+  transition:
+    opacity var(--mu-dur-short) linear,
+    transform var(--mu-dur-medium) var(--mu-ease-spring);
+}
+
+:host(.dragging) .bubble {
+  opacity: 1;
+  transform: translateX(-50%);
+}
+
+.labels {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  color: var(--mu-on-surface-variant);
+}
+
+:host(.disabled) {
+  opacity: 0.38;
+  pointer-events: none;
+}

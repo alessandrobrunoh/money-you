@@ -1,0 +1,81 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  display: inline-flex;
+  gap: 2px;
+  vertical-align: middle;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+
+.seg {
+  @include sl.button-reset;
+  @include sl.state-layer;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--_h);
+  font-size: inherit;
+  font-weight: inherit;
+  white-space: nowrap;
+  transition:
+    border-radius var(--mu-dur-medium) var(--mu-ease-spring),
+    box-shadow var(--mu-dur-short) linear;
+}
+
+.lead {
+  padding: 0 calc(var(--_h) * 0.43);
+  border-radius: calc(var(--_h) / 2) 6px 6px calc(var(--_h) / 2);
+
+  &:active {
+    border-radius: calc(var(--_h) / 4) 6px 6px calc(var(--_h) / 4);
+  }
+}
+
+.trail {
+  width: var(--_tw);
+  border-radius: 6px calc(var(--_h) / 2) calc(var(--_h) / 2) 6px;
+
+  &:active {
+    border-radius: 6px calc(var(--_h) / 4) calc(var(--_h) / 4) 6px;
+  }
+
+  &.open {
+    border-radius: calc(var(--_h) / 2);
+  }
+}
+
+.chevron {
+  transition: transform var(--mu-dur-medium) var(--mu-ease-spring);
+}
+
+.open .chevron {
+  transform: rotate(180deg);
+}
+
+:host(.mu-split--filled) .seg {
+  background: var(--mu-primary);
+  color: var(--mu-on-primary);
+}
+
+:host(.mu-split--tonal) .seg {
+  background: var(--mu-secondary-container);
+  color: var(--mu-on-secondary-container);
+}
+
+:host(.mu-split--outlined) .seg {
+  color: var(--mu-primary);
+  box-shadow: inset 0 0 0 1px var(--mu-outline-variant);
+}
+
+:host(.mu-split--elevated) .seg {
+  background: var(--mu-surface-container-low);
+  color: var(--mu-primary);
+  box-shadow: var(--mu-elevation-1);
+}
+
+.seg:disabled {
+  @include sl.disabled-filled;
+}

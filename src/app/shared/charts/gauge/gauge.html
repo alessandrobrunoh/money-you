@@ -1,0 +1,31 @@
+<svg
+  class="mu-gauge__svg"
+  role="meter"
+  [attr.aria-valuemin]="min()"
+  [attr.aria-valuemax]="max()"
+  [attr.aria-valuenow]="value()"
+  [attr.aria-valuetext]="text()"
+  [attr.aria-label]="ariaLabel() ?? null"
+  [attr.viewBox]="viewBox()"
+>
+  <path
+    [attr.d]="trackPath()"
+    fill="none"
+    [attr.stroke]="trackColor()"
+    [attr.stroke-width]="stroke()"
+    [attr.stroke-linecap]="rounded() ? 'round' : 'butt'"
+  />
+  @if (bandArc(); as b) {
+    <path [attr.d]="b.d" fill="none" [attr.stroke]="b.color" [attr.stroke-width]="stroke()" />
+  }
+  <path
+    class="mu-gauge__active"
+    [attr.d]="activePath()"
+    pathLength="1"
+    fill="none"
+    [attr.stroke]="color()"
+    [attr.stroke-width]="stroke()"
+    [attr.stroke-linecap]="rounded() ? 'round' : 'butt'"
+  />
+</svg>
+<div class="mu-gauge__center"><ng-content /></div>

@@ -1,0 +1,24 @@
+<div class="mu-heat__grid" aria-hidden="true" [style.grid-template-columns]="template()" [style.gap.px]="gap()">
+  @for (row of cells(); track $index; let r = $index) {
+    @if (rows().length) {
+      <span class="mu-heat__row-label mu-label-s" [style.height.px]="cellHeight()">{{ rows()[r] }}</span>
+    }
+    @for (cell of row; track $index) {
+      <span
+        class="mu-heat__cell"
+        [style.height.px]="cellHeight()"
+        [style.background]="cell?.color ?? emptyColor()"
+        [style.border-radius.px]="cell?.shape === 'round' ? cellHeight() / 2 : radius()"
+        [style.animation-delay.ms]="($index + r) * 25"
+      ></span>
+    }
+  }
+  @if (columns().length) {
+    @if (rows().length) {
+      <span></span>
+    }
+    @for (c of columns(); track $index) {
+      <span class="mu-heat__col-label mu-label-s">{{ c }}</span>
+    }
+  }
+</div>

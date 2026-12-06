@@ -1,0 +1,48 @@
+<div class="bar">
+  @switch (leading()) {
+    @case ('none') {
+      <span class="leading-gap"></span>
+    }
+    @default {
+      @if (backLink() && handleLeading()) {
+        <a
+          mu-icon-button
+          class="leading"
+          [icon]="leadingIcon()"
+          [label]="resolvedLeadingLabel()"
+          [routerLink]="backLink()"
+          (click)="leadingClick.emit()"
+        ></a>
+      } @else {
+        <button
+          type="button"
+          mu-icon-button
+          class="leading"
+          [icon]="leadingIcon()"
+          [label]="resolvedLeadingLabel()"
+          (click)="onLeading()"
+        ></button>
+      }
+    }
+  }
+  <ng-content select="[start]" />
+  @if (variant() === 'small' && title()) {
+    <h1 class="small-title">{{ title() }}</h1>
+  }
+  <span class="spacer"></span>
+  <div class="actions"><ng-content /></div>
+</div>
+@if (variant() === 'large') {
+  <div class="title-block">
+    @if (eyebrow()) {
+      <p class="eyebrow" [class.tertiary]="eyebrowTone() === 'tertiary'">{{ eyebrow() }}</p>
+    }
+    @if (title()) {
+      <h1 class="large-title" [class.m]="titleSize() === 'm'">{{ title() }}</h1>
+    }
+    @if (subtitle()) {
+      <p class="subtitle">{{ subtitle() }}</p>
+    }
+  </div>
+}
+<div class="below"><ng-content select="[below]" /></div>

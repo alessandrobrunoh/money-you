@@ -1,0 +1,30 @@
+@for (item of drawn(); track $index) {
+  <div class="mu-dots__item" role="listitem" [attr.aria-label]="item.a11y" [style.animation-delay.ms]="$index * 40">
+    @switch (item.state) {
+      @case ('done') {
+        <svg [attr.width]="size()" [attr.height]="size()" viewBox="0 0 22 22" aria-hidden="true">
+          <path [attr.d]="cookie" [attr.fill]="doneColor()" />
+        </svg>
+      }
+      @case ('current') {
+        <mu-progress-ring
+          aria-hidden="true"
+          [value]="item.progress ?? 0"
+          [size]="size()"
+          [thickness]="size() * 0.15"
+          [color]="doneColor()"
+        />
+      }
+      @default {
+        <span
+          class="mu-dots__circle"
+          aria-hidden="true"
+          [style.width.px]="size()"
+          [style.height.px]="size()"
+          [style.background]="item.state === 'missed' ? missedColor() : todoColor()"
+        ></span>
+      }
+    }
+    <span class="mu-dots__label mu-label-s" aria-hidden="true">{{ item.label }}</span>
+  </div>
+}

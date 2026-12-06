@@ -1,0 +1,30 @@
+@use '../core/chart-motion' as motion;
+
+:host {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.mu-heat__grid {
+  display: grid;
+  align-items: center;
+}
+
+.mu-heat__row-label {
+  display: flex;
+  align-items: center;
+  color: var(--mu-on-surface-variant);
+}
+
+.mu-heat__cell {
+  display: block;
+  @include motion.enter(mu-chart-pop, 450ms, 0ms, var(--mu-ease-spring));
+}
+
+.mu-heat__col-label {
+  text-align: center;
+  color: var(--mu-on-surface-variant);
+}
+
+@include motion.keyframes;

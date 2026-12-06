@@ -1,0 +1,27 @@
+@use '../core/chart-motion' as motion;
+
+:host {
+  display: inline-block;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.mu-donut__svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  @include motion.enter(mu-chart-spin-in);
+}
+
+.mu-donut__center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  line-height: 1.15;
+}
+
+@include motion.keyframes;

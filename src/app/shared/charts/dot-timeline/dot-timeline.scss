@@ -1,0 +1,27 @@
+@use '../core/chart-motion' as motion;
+
+:host {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
+}
+
+.mu-dots__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  @include motion.enter(mu-chart-pop, 450ms, 0ms, var(--mu-ease-spring));
+}
+
+.mu-dots__circle {
+  display: block;
+  border-radius: 50%;
+}
+
+.mu-dots__label {
+  color: var(--mu-on-surface-variant);
+}
+
+@include motion.keyframes;

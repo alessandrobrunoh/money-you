@@ -1,0 +1,28 @@
+<ng-content select="[leading]" />
+<span class="text">
+  <ng-content select="[overline]" />
+  @if (headline()) {
+    <span class="headline" [class.strong]="headlineStyle() === 'strong'" [class.small]="headlineStyle() !== 'default'">
+      {{ headline() }}
+    </span>
+  }
+  <ng-content select="[headline]" />
+  @if (supporting()) {
+    <span class="supporting" [style.color]="textTones[supportingTone()]">{{ supporting() }}</span>
+  }
+  <ng-content />
+</span>
+@if (value() || valueSub()) {
+  <span class="values">
+    @if (value()) {
+      <span class="value" [class.small]="valueSize() === 's'" [style.color]="textTones[valueTone()]">{{ value() }}</span>
+    }
+    @if (valueSub()) {
+      <span class="value-sub" [style.color]="textTones[valueSubTone()]">{{ valueSub() }}</span>
+    }
+  </span>
+}
+<ng-content select="[trailing]" />
+@if (chevron()) {
+  <mu-icon class="chevron" name="chevron_right" />
+}

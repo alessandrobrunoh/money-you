@@ -1,0 +1,179 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.card {
+  @include sl.button-reset;
+  @include sl.state-layer(var(--mu-on-surface));
+
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--mu-surface-container);
+  color: var(--mu-on-surface);
+  text-align: start;
+  transition:
+    border-radius var(--mu-dur-medium) var(--mu-ease-spring),
+    background-color var(--mu-dur-short) linear,
+    box-shadow var(--mu-dur-short) linear,
+    color var(--mu-dur-short) linear;
+
+  &.selected {
+    background: var(--mu-primary-container);
+    color: var(--mu-on-primary-container);
+    box-shadow: inset 0 0 0 2px var(--mu-primary);
+    border-radius: 32px;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.38;
+  }
+}
+
+.text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.headline {
+  font-size: 16px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+
+.desc {
+  font-size: 12px;
+  line-height: 1.35;
+  letter-spacing: 0.3px;
+  color: var(--mu-on-surface-variant);
+}
+
+.selected .desc {
+  color: inherit;
+}
+
+.radio {
+  color: var(--mu-on-surface-variant);
+}
+
+.selected .radio {
+  color: var(--mu-primary);
+  animation: mu-rcard-pop var(--mu-dur-medium) var(--mu-ease-spring);
+}
+
+@keyframes mu-rcard-pop {
+  40% {
+    transform: scale(0.75);
+  }
+}
+
+/* ---------- connected (grouped list) ---------- */
+:host(.mu-rcard--connected) .card {
+  padding: 14px 16px;
+  border-radius: 6px;
+  background: var(--mu-surface-container-low);
+
+  &.selected {
+    background: var(--mu-primary-container);
+  }
+}
+
+:host(.mu-rcard--connected:first-child) .card {
+  border-radius: 24px 24px 6px 6px;
+}
+
+:host(.mu-rcard--connected:last-child) .card {
+  border-radius: 6px 6px 24px 24px;
+}
+
+:host(.mu-rcard--connected:first-child:last-child) .card {
+  border-radius: 24px;
+}
+
+/* ---------- plain ---------- */
+:host(.mu-rcard--plain) .card {
+  padding: 12px 8px;
+  border-radius: var(--mu-radius-l);
+  background: transparent;
+
+  &.selected {
+    box-shadow: none;
+    color: inherit;
+  }
+}
+
+/* ---------- tiles ---------- */
+:host(.mu-rcard--tiles) {
+  height: 100%;
+
+  .card {
+    height: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--mu-surface-container-low);
+
+    &.selected {
+      background: var(--mu-primary);
+      color: var(--mu-on-primary);
+      box-shadow: none;
+      border-radius: 28px;
+    }
+  }
+
+  .text {
+    gap: 8px;
+  }
+
+  .headline {
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .selected .desc {
+    color: var(--mu-primary-fixed-dim);
+  }
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.icon {
+  color: var(--mu-primary);
+}
+
+.selected .icon {
+  color: inherit;
+}
+
+.check {
+  display: inline-flex;
+  opacity: 0;
+  transform: scale(0.3);
+  transition:
+    opacity var(--mu-dur-short) linear,
+    transform var(--mu-dur-medium) var(--mu-ease-spring);
+
+  &.on {
+    opacity: 1;
+    transform: none;
+  }
+}

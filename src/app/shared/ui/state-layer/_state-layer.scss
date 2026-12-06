@@ -1,0 +1,63 @@
+// Shared helpers for the interactive controls (owned by the controls agent).
+// Usage inside a component stylesheet:
+//   @use '../state-layer/state-layer' as sl;
+//   .thing { @include sl.state-layer; }
+
+/// M3 state layer: a `::before` overlay tinted with `currentColor` (or $color)
+/// at 8% on hover and 10% on focus-visible / press. The host gets its own stacking
+/// context so the overlay sits above the background but below the content.
+@mixin state-layer($color: currentColor) {
+  position: relative;
+  isolation: isolate;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: $color;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--mu-dur-short) linear;
+  }
+
+  @media (hover: hover) {
+    &:hover::before {
+      opacity: var(--mu-state-hover);
+    }
+  }
+
+  &:focus-visible::before {
+    opacity: var(--mu-state-focus);
+  }
+
+  &:active::before {
+    opacity: var(--mu-state-pressed);
+  }
+}
+
+/// Resets a native <button> so it can be fully styled.
+@mixin button-reset {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/// M3 disabled look: container on-surface 12%, content on-surface 38%.
+@mixin disabled-filled {
+  cursor: default;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--mu-on-surface) 12%, transparent);
+  color: color-mix(in srgb, var(--mu-on-surface) 38%, transparent);
+  box-shadow: none;
+}

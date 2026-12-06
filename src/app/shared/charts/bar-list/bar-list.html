@@ -1,0 +1,40 @@
+@if (layout() === 'inline') {
+  <div class="mu-bar-list__grid" [style.grid-template-columns]="columns()" [style.row-gap.px]="rowGap()">
+    @for (row of rows(); track $index) {
+      <div class="mu-bar-list__row" role="listitem" [class.mu-bar-list__row--muted]="row.muted">
+        <span class="mu-bar-list__label">{{ row.label }}</span>
+        <mu-progress-bar
+          aria-hidden="true"
+          [value]="row.pct"
+          [thickness]="thickness()"
+          [color]="row.barColor"
+          [trackColor]="trackColor()"
+          [hideTrack]="hideTrack()"
+          [stop]="stop()"
+        />
+        <span class="mu-bar-list__value" [style.color]="row.valueColor">{{ row.valueLabel }}</span>
+      </div>
+    }
+  </div>
+} @else {
+  @for (row of rows(); track $index) {
+    <div class="mu-bar-list__item" role="listitem" [class.mu-bar-list__row--muted]="row.muted">
+      <div class="mu-bar-list__text">
+        <span class="mu-bar-list__label">{{ row.label }}</span>
+        @if (row.hint) {
+          <span class="mu-bar-list__hint">{{ row.hint }}</span>
+        }
+        <span class="mu-bar-list__value" [style.color]="row.valueColor">{{ row.valueLabel }}</span>
+      </div>
+      <mu-progress-bar
+        aria-hidden="true"
+        [value]="row.pct"
+        [thickness]="thickness()"
+        [color]="row.barColor"
+        [trackColor]="trackColor()"
+        [hideTrack]="hideTrack()"
+        [stop]="stop()"
+      />
+    </div>
+  }
+}

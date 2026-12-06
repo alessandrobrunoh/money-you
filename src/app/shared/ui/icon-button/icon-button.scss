@@ -1,0 +1,93 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  @include sl.button-reset;
+  @include sl.state-layer;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: var(--_size, 48px);
+  height: var(--_size, 48px);
+  border-radius: calc(var(--_size, 48px) / 2);
+  color: var(--mu-on-surface-variant);
+  text-decoration: none;
+  transition:
+    border-radius var(--mu-dur-medium) var(--mu-ease-spring),
+    background-color var(--mu-dur-short) linear,
+    color var(--mu-dur-short) linear;
+}
+
+:host(:active) {
+  border-radius: calc(var(--_size, 48px) / 4);
+  transition-duration: var(--mu-dur-short);
+}
+
+mu-icon {
+  transition: transform var(--mu-dur-medium) var(--mu-ease-spring);
+}
+
+:host(.mu-ibtn--selected) mu-icon {
+  animation: mu-ibtn-pop var(--mu-dur-medium) var(--mu-ease-spring);
+}
+
+@keyframes mu-ibtn-pop {
+  40% {
+    transform: scale(0.8);
+  }
+}
+
+/* standard */
+:host(.mu-ibtn--standard.mu-ibtn--selected) {
+  color: var(--mu-primary);
+}
+
+/* filled */
+:host(.mu-ibtn--filled) {
+  background: var(--mu-primary);
+  color: var(--mu-on-primary);
+}
+
+/* tonal */
+:host(.mu-ibtn--tonal) {
+  background: var(--mu-secondary-container);
+  color: var(--mu-on-secondary-container);
+}
+
+:host(.mu-ibtn--tonal.mu-ibtn--selected) {
+  background: var(--mu-secondary);
+  color: var(--mu-on-secondary);
+}
+
+/* outlined */
+:host(.mu-ibtn--outlined) {
+  box-shadow: inset 0 0 0 1px var(--mu-outline-variant);
+}
+
+:host(.mu-ibtn--outlined.mu-ibtn--selected) {
+  box-shadow: none;
+  background: var(--mu-inverse-surface);
+  color: var(--mu-inverse-on-surface);
+}
+
+/* glass: translucent white, for icon buttons sitting on tinted cards */
+:host(.mu-ibtn--glass) {
+  background: rgb(255 255 255 / 60%);
+  color: inherit;
+}
+
+/* disabled */
+:host(:disabled),
+:host([aria-disabled='true']) {
+  cursor: default;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--mu-on-surface) 38%, transparent);
+}
+
+:host(.mu-ibtn--filled:disabled),
+:host(.mu-ibtn--tonal:disabled),
+:host(.mu-ibtn--glass:disabled) {
+  background: color-mix(in srgb, var(--mu-on-surface) 12%, transparent);
+}

@@ -1,0 +1,80 @@
+// Entrance motion shared by every chart. Subtle, one-shot, disabled for reduced motion.
+// Animations only run while the host has the `mu-enter` class (see core/entrance.ts:
+// set when the chart is on screen), so off-screen charts render in their final state.
+// Usage in a component stylesheet:
+//   @use '../core/chart-motion' as motion;
+//   .thing { @include motion.enter(mu-chart-grow-y); }
+//   @include motion.keyframes;
+// and in the component: host: { '[class.mu-enter]': 'enter()' }, enter = injectChartEntrance().
+
+@mixin enter($name, $duration: 700ms, $delay: 0ms, $easing: var(--mu-ease-emphasized)) {
+  :host(.mu-enter) & {
+    animation: $name $duration $easing $delay both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :host(.mu-enter) & {
+      animation: none;
+    }
+  }
+}
+
+@mixin keyframes {
+  @keyframes mu-chart-spin-in {
+    from {
+      opacity: 0;
+      transform: rotate(-50deg) scale(0.92);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes mu-chart-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes mu-chart-grow-y {
+    from {
+      transform: scaleY(0);
+    }
+    to {
+      transform: none;
+    }
+  }
+
+  @keyframes mu-chart-grow-x {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: none;
+    }
+  }
+
+  @keyframes mu-chart-reveal-x {
+    from {
+      clip-path: inset(-20px 100% -20px -20px);
+    }
+    to {
+      clip-path: inset(-20px -20px -20px -20px);
+    }
+  }
+
+  @keyframes mu-chart-pop {
+    from {
+      opacity: 0;
+      transform: scale(0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}

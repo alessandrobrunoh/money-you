@@ -1,0 +1,106 @@
+:host {
+  position: relative;
+  display: block;
+}
+
+.boxes {
+  display: flex;
+  gap: 8px;
+}
+
+.box {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  background: var(--mu-surface-container-highest);
+  transition:
+    border-radius var(--mu-dur-medium) var(--mu-ease-spring),
+    background-color var(--mu-dur-short) linear,
+    box-shadow var(--mu-dur-short) linear;
+
+  &.filled {
+    background: var(--mu-primary-container);
+    color: var(--mu-on-primary-container);
+  }
+
+  &.active {
+    border-radius: 30px;
+    background: var(--mu-surface-container-lowest);
+    box-shadow: inset 0 0 0 2px var(--mu-primary);
+  }
+}
+
+.digit {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  animation: mu-code-digit var(--mu-dur-medium) var(--mu-ease-spring);
+}
+
+@keyframes mu-code-digit {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+
+.caret {
+  width: 2px;
+  height: 24px;
+  border-radius: 1px;
+  background: var(--mu-primary);
+  animation: mu-code-caret 1s steps(1) infinite;
+}
+
+@keyframes mu-code-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* transparent native input covering the boxes */
+.native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  opacity: 0;
+  color: transparent;
+  caret-color: transparent;
+  background: transparent;
+  font-size: 16px; /* avoids iOS zoom */
+  cursor: text;
+}
+
+:host(.error) .box {
+  background: var(--mu-error-container);
+  color: var(--mu-on-error-container);
+  box-shadow: none;
+}
+
+:host(.error) .boxes {
+  animation: mu-code-shake 400ms var(--mu-ease-standard);
+}
+
+@keyframes mu-code-shake {
+  20%,
+  60% {
+    transform: translateX(-6px);
+  }
+  40%,
+  80% {
+    transform: translateX(6px);
+  }
+}
+
+:host(.disabled) {
+  opacity: 0.38;
+}

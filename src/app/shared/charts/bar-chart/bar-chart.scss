@@ -1,0 +1,80 @@
+@use '../core/chart-motion' as motion;
+
+:host {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.mu-bars__plot {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.mu-bars__col {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.mu-bars__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  transform-origin: 50% 100%;
+  @include motion.enter(mu-chart-grow-y, 700ms);
+}
+
+.mu-bars__bar--down {
+  transform-origin: 50% 0;
+}
+
+.mu-bars__piece {
+  flex-shrink: 0;
+  width: 100%;
+}
+
+.mu-bars__value {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--mu-on-surface);
+  @include motion.enter(mu-chart-fade-in, 400ms, 500ms);
+}
+
+.mu-bars__zero {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--mu-outline-variant);
+}
+
+.mu-bars__target {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 2px dashed;
+  transform: translateY(1px);
+  pointer-events: none;
+}
+
+.mu-bars__labels {
+  display: flex;
+  margin-top: 6px;
+
+  > span {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+    white-space: nowrap;
+  }
+}
+
+@include motion.keyframes;

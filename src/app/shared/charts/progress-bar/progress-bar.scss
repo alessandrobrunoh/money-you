@@ -1,0 +1,26 @@
+@use '../core/chart-motion' as motion;
+
+:host {
+  display: block;
+  position: relative;
+  width: 100%;
+  min-width: 24px;
+}
+
+.mu-bar__svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.mu-bar__active {
+  transform-box: view-box;
+  transform-origin: 0 50%;
+  @include motion.enter(mu-chart-grow-x, 800ms);
+}
+
+.mu-bar__target {
+  @include motion.enter(mu-chart-fade-in, 400ms, 500ms);
+}
+
+@include motion.keyframes;

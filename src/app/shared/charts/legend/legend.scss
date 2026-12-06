@@ -1,0 +1,82 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.43;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface);
+}
+
+:host(.mu-legend--s) {
+  font-size: 12px;
+  line-height: 1.35;
+  letter-spacing: 0.3px;
+}
+
+:host(.mu-legend--horizontal) {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.mu-legend__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+:host(.mu-legend--s) .mu-legend__item {
+  gap: 6px;
+}
+
+.mu-legend__marker {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+:host(.mu-legend--s) .mu-legend__marker--dot {
+  width: 8px;
+  height: 8px;
+}
+
+.mu-legend__marker--square {
+  border-radius: 3px;
+}
+
+.mu-legend__marker--line,
+.mu-legend__marker--dash {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.mu-legend__marker--dash {
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px);
+}
+
+.mu-legend__label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:host(.mu-legend--horizontal) .mu-legend__label {
+  flex: 0 1 auto;
+  white-space: nowrap;
+}
+
+.mu-legend__value {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+}
+
+:host(.mu-legend--horizontal) .mu-legend__value {
+  margin-left: 0;
+  padding-left: 0;
+}

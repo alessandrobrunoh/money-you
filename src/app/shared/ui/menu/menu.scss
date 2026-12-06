@@ -1,0 +1,91 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  max-width: 280px;
+  max-height: min(400px, 70vh);
+  overflow: auto;
+  border-radius: var(--mu-radius-l);
+  background: var(--mu-surface-container);
+  color: var(--mu-on-surface);
+  box-shadow: var(--mu-elevation-2);
+  transform-origin: top center;
+}
+
+:host(:popover-open) {
+  animation: mu-menu-in var(--mu-dur-medium) var(--mu-ease-emphasized);
+}
+
+@keyframes mu-menu-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.6) translateY(-8px);
+  }
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.item {
+  @include sl.button-reset;
+  @include sl.state-layer;
+
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 16px 0 12px;
+  border-radius: var(--mu-radius-m);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-surface);
+  text-align: start;
+  white-space: nowrap;
+
+  mu-icon {
+    color: var(--mu-on-surface-variant);
+  }
+
+  &.selected {
+    background: var(--mu-secondary-container);
+    color: var(--mu-on-secondary-container);
+    font-weight: 600;
+
+    mu-icon {
+      color: inherit;
+    }
+  }
+
+  &.danger,
+  &.danger mu-icon {
+    color: var(--mu-error);
+  }
+
+  &:disabled {
+    cursor: default;
+    color: color-mix(in srgb, var(--mu-on-surface) 38%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mu-primary);
+    outline-offset: -2px;
+  }
+}
+
+.text {
+  flex: 1 1 auto;
+}
+
+.meta {
+  color: var(--mu-on-surface-variant);
+  font-size: 12px;
+  font-weight: 400;
+}

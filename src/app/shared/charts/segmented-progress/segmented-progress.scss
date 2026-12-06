@@ -1,0 +1,15 @@
+@use '../core/chart-motion' as motion;
+
+:host {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.mu-seg__pill {
+  flex: 1 1 0;
+  min-width: 2px;
+  @include motion.enter(mu-chart-fade-in, 400ms);
+}
+
+@include motion.keyframes;

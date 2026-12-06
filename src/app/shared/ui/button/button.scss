@@ -1,0 +1,152 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  @include sl.button-reset;
+  @include sl.state-layer;
+
+  --_h: 40px;
+  --_px: 16px;
+  --_radius: calc(var(--_h) / 2);
+  --_radius-pressed: 8px;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  height: var(--_h);
+  min-width: 48px;
+  padding: 0 var(--_px);
+  border-radius: var(--_radius);
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  text-decoration: none;
+  vertical-align: middle;
+  transition:
+    border-radius var(--mu-dur-medium) var(--mu-ease-spring),
+    background-color var(--mu-dur-short) linear,
+    box-shadow var(--mu-dur-short) linear;
+}
+
+:host(:active) {
+  border-radius: var(--_radius-pressed);
+  transition-duration: var(--mu-dur-short), var(--mu-dur-short), var(--mu-dur-short);
+}
+
+/* Like the mockups, a long label may eat into the side padding (centred overflow)
+   instead of being truncated. */
+.mu-btn-label {
+  flex-shrink: 0;
+}
+
+mu-icon {
+  flex-shrink: 0;
+}
+
+.mu-btn-label:empty {
+  display: none;
+}
+
+/* ---------- sizes ---------- */
+:host(.mu-btn--xs) {
+  --_h: 32px;
+  --_px: 12px;
+  gap: 6px;
+}
+
+:host(.mu-btn--m) {
+  --_h: 56px;
+  --_px: 24px;
+  --_radius-pressed: 16px;
+  font-size: 16px;
+}
+
+:host(.mu-btn--l) {
+  --_h: 72px;
+  --_px: 32px;
+  --_radius-pressed: 20px;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+:host(.mu-btn--full) {
+  display: flex;
+  width: 100%;
+}
+
+/* ---------- variants ---------- */
+:host(.mu-btn--filled) {
+  background: var(--mu-primary);
+  color: var(--mu-on-primary);
+}
+
+:host(.mu-btn--tonal) {
+  background: var(--mu-secondary-container);
+  color: var(--mu-on-secondary-container);
+}
+
+:host(.mu-btn--tertiary) {
+  background: var(--mu-tertiary-container);
+  color: var(--mu-on-tertiary-container);
+}
+
+:host(.mu-btn--danger) {
+  background: var(--mu-error);
+  color: var(--mu-on-error);
+}
+
+:host(.mu-btn--outlined) {
+  background: transparent;
+  color: var(--mu-primary);
+  box-shadow: inset 0 0 0 1px var(--mu-outline-variant);
+}
+
+:host(.mu-btn--text) {
+  background: transparent;
+  color: var(--mu-primary);
+  min-width: 0;
+}
+
+:host(.mu-btn--text.mu-btn--s),
+:host(.mu-btn--text.mu-btn--xs) {
+  --_px: 12px;
+}
+
+:host(.mu-btn--elevated) {
+  background: var(--mu-surface-container-low);
+  color: var(--mu-primary);
+  box-shadow: var(--mu-elevation-1);
+}
+
+@media (hover: hover) {
+  :host(.mu-btn--filled:hover),
+  :host(.mu-btn--danger:hover),
+  :host(.mu-btn--tonal:hover) {
+    box-shadow: var(--mu-elevation-1);
+  }
+  :host(.mu-btn--elevated:hover) {
+    box-shadow: var(--mu-elevation-2);
+  }
+}
+
+/* ---------- disabled ---------- */
+:host(:disabled),
+:host([aria-disabled='true']) {
+  @include sl.disabled-filled;
+}
+
+:host(.mu-btn--text:disabled),
+:host(.mu-btn--text[aria-disabled='true']) {
+  background: transparent;
+}
+
+:host(.mu-btn--outlined:disabled),
+:host(.mu-btn--outlined[aria-disabled='true']) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mu-on-surface) 12%, transparent);
+}

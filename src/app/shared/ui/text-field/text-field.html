@@ -1,0 +1,97 @@
+<label class="field" [class.multi]="multiline()">
+  @if (leadingIcon(); as name) {
+    <mu-icon class="lead" [name]="name" [size]="24" />
+  }
+  <span class="body">
+    @if (label(); as text) {
+      <span class="label">
+        {{ text }}
+        @if (required()) {
+          <span aria-hidden="true">*</span>
+        }
+      </span>
+    }
+    <span class="row">
+      @if (prefix(); as p) {
+        <span class="affix" aria-hidden="true">{{ p }}</span>
+      }
+      @if (multiline()) {
+        <textarea
+          #control
+          class="control"
+          [id]="id"
+          [value]="value()"
+          [rows]="rows()"
+          [style.min-height.px]="rows() * 20"
+          [attr.placeholder]="placeholder() ?? null"
+          [attr.name]="name() ?? null"
+          [attr.maxlength]="maxlength() ?? null"
+          [attr.aria-invalid]="invalid()"
+          [attr.aria-describedby]="support() ? id + '-support' : null"
+          [disabled]="disabled()"
+          [readOnly]="readonly()"
+          [required]="required()"
+          (input)="onInput($event)"
+          (focus)="focused.set(true)"
+          (blur)="onBlur()"
+        ></textarea>
+      } @else {
+        <input
+          #control
+          class="control"
+          [id]="id"
+          [type]="inputType()"
+          [value]="value()"
+          [attr.inputmode]="inputmode() ?? null"
+          [attr.placeholder]="placeholder() ?? null"
+          [attr.autocomplete]="autocomplete() ?? null"
+          [attr.name]="name() ?? null"
+          [attr.maxlength]="maxlength() ?? null"
+          [attr.aria-invalid]="invalid()"
+          [attr.aria-describedby]="support() ? id + '-support' : null"
+          [disabled]="disabled()"
+          [readOnly]="readonly()"
+          [required]="required()"
+          (input)="onInput($event)"
+          (focus)="focused.set(true)"
+          (blur)="onBlur()"
+          (keydown.enter)="enter.emit(value())"
+        />
+      }
+    </span>
+  </span>
+  @if (suffix(); as s) {
+    <span class="affix suffix" aria-hidden="true">{{ s }}</span>
+  }
+  @if (type() === 'password') {
+    <button
+      type="button"
+      class="trail-btn"
+      [attr.aria-label]="reveal() ? 'Nascondi password' : 'Mostra password'"
+      [attr.aria-pressed]="reveal()"
+      [disabled]="disabled()"
+      (click)="reveal.set(!reveal())"
+    >
+      <mu-icon [name]="reveal() ? 'visibility_off' : 'visibility'" [size]="24" />
+    </button>
+  } @else if (trailingIcon(); as name) {
+    @if (trailingAction()) {
+      <button
+        type="button"
+        class="trail-btn"
+        [attr.aria-label]="trailingLabel() ?? name"
+        [disabled]="disabled()"
+        (click)="trailingClick.emit()"
+      >
+        <mu-icon [name]="name" [size]="24" />
+      </button>
+    } @else {
+      <mu-icon class="trail" [name]="name" [size]="24" />
+    }
+  } @else if (invalid()) {
+    <mu-icon class="trail err" name="error" [size]="24" />
+  }
+</label>
+@if (support(); as text) {
+  <div class="support" [id]="id + '-support'" [attr.role]="invalid() ? 'alert' : null">{{ text }}</div>
+}

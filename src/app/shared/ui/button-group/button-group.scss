@@ -1,0 +1,102 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  --_h: 44px;
+
+  display: flex;
+  gap: 2px;
+  width: 100%;
+}
+
+:host(.mu-bgroup--s) {
+  --_h: 36px;
+}
+
+:host(.mu-bgroup--m) {
+  --_h: 40px;
+}
+
+.seg {
+  @include sl.button-reset;
+  @include sl.state-layer;
+
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--_h);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  background: var(--mu-secondary-container);
+  color: var(--mu-on-secondary-container);
+  transition:
+    flex-grow var(--mu-dur-medium) var(--mu-ease-spring),
+    border-radius var(--mu-dur-medium) var(--mu-ease-spring),
+    background-color var(--mu-dur-short) linear,
+    color var(--mu-dur-short) linear;
+
+  &.first {
+    border-radius: calc(var(--_h) / 2) 8px 8px calc(var(--_h) / 2);
+  }
+
+  &.last {
+    border-radius: 8px calc(var(--_h) / 2) calc(var(--_h) / 2) 8px;
+  }
+
+  &.first.last,
+  &.selected {
+    border-radius: calc(var(--_h) / 2);
+  }
+
+  &.selected {
+    background: var(--mu-primary);
+    color: var(--mu-on-primary);
+  }
+
+  &:active {
+    flex-grow: 1.15;
+  }
+
+  &:focus-visible {
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    cursor: default;
+    color: color-mix(in srgb, var(--mu-on-surface) 38%, transparent);
+    background: color-mix(in srgb, var(--mu-on-surface) 12%, transparent);
+  }
+
+  mu-icon {
+    margin-right: 6px;
+  }
+}
+
+:host(.mu-bgroup--glass) .seg:not(.selected) {
+  background: rgb(255 255 255 / 60%);
+}
+
+/* Long labels may eat into the 4px side padding (as in 3.6 "✓ Acquisto") rather than truncate. */
+.label {
+  flex-shrink: 0;
+}
+
+.check {
+  display: inline-flex;
+  width: 0;
+  overflow: hidden;
+  transition: width var(--mu-dur-medium) var(--mu-ease-spring);
+
+  mu-icon {
+    margin-right: 0;
+  }
+
+  &.on {
+    width: 24px; /* 18px icon + 6px gap */
+  }
+}

@@ -1,0 +1,18 @@
+@use '../core/chart-motion' as motion;
+
+:host {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+}
+
+.mu-tiles__tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 8px;
+  min-width: 0;
+  @include motion.enter(mu-chart-fade-in, 500ms);
+}
+
+@include motion.keyframes;

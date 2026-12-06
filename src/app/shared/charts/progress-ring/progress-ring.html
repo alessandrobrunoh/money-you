@@ -1,0 +1,36 @@
+<svg
+  class="mu-ring__svg"
+  role="progressbar"
+  aria-valuemin="0"
+  aria-valuemax="100"
+  [attr.aria-valuenow]="fraction() * 100"
+  [attr.aria-valuetext]="text()"
+  [attr.aria-label]="ariaLabel() ?? null"
+  [attr.viewBox]="'0 0 ' + size() + ' ' + size()"
+  [attr.width]="size()"
+  [attr.height]="size()"
+>
+  @if (trackPath(); as d) {
+    <path
+      class="mu-ring__track"
+      [attr.d]="d"
+      fill="none"
+      [attr.stroke]="trackColor()"
+      [attr.stroke-width]="stroke()"
+      [attr.stroke-linecap]="rounded() ? 'round' : 'butt'"
+    />
+  }
+  @if (indicatorPath(); as d) {
+    <path
+      class="mu-ring__indicator"
+      [attr.d]="d"
+      pathLength="1"
+      fill="none"
+      [attr.stroke]="color()"
+      [attr.stroke-width]="stroke()"
+      [attr.stroke-linecap]="rounded() ? 'round' : 'butt'"
+      stroke-linejoin="round"
+    />
+  }
+</svg>
+<div class="mu-ring__center"><ng-content /></div>

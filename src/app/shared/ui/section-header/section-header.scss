@@ -1,0 +1,69 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 4px 0;
+  color: var(--mu-on-surface);
+}
+
+/* a leading avatar/icon gets a wider gap (3.3: 12px) */
+:host ::ng-deep > [leading] {
+  margin-right: 4px;
+}
+
+.text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.title {
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+
+.subtitle {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.3px;
+  color: var(--mu-on-surface-variant);
+}
+
+.trailing {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+}
+
+.action {
+  @include sl.button-reset;
+  @include sl.state-layer;
+  margin: -6px -8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-primary);
+  white-space: nowrap;
+}
+
+:host(.label) {
+  padding: 0;
+
+  .title {
+    font-size: 12px;
+    line-height: 16px;
+    letter-spacing: 0.4px;
+    color: var(--mu-on-surface-variant);
+  }
+}

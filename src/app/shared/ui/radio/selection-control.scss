@@ -1,0 +1,92 @@
+// Shared styles of mu-checkbox and mu-radio.
+
+:host {
+  display: inline-flex;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.control {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+
+  display: inline-flex;
+  align-items: center;
+  text-align: start;
+  font-size: 14px;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface);
+
+  &:focus-visible {
+    outline: none;
+  }
+}
+
+.target {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  margin: -8px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--mu-on-surface-variant);
+  transition: color var(--mu-dur-short) linear;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: currentColor;
+    opacity: 0;
+    transition: opacity var(--mu-dur-short) linear;
+  }
+}
+
+.on .target {
+  color: var(--mu-primary);
+}
+
+.on .glyph {
+  animation: mu-sel-pop var(--mu-dur-medium) var(--mu-ease-spring);
+}
+
+@keyframes mu-sel-pop {
+  40% {
+    transform: scale(0.75);
+  }
+}
+
+@media (hover: hover) {
+  .control:hover .target::before {
+    opacity: var(--mu-state-hover);
+  }
+}
+
+.control:active .target::before {
+  opacity: var(--mu-state-pressed);
+}
+
+.control:focus-visible .target {
+  outline: 3px solid var(--mu-primary);
+  outline-offset: -3px;
+}
+
+.text:not(:empty) {
+  margin-left: 12px; /* the 40px target has -8px margins, so the glyph lays out as 24px */
+}
+
+.control:disabled {
+  cursor: default;
+  opacity: 0.38;
+}

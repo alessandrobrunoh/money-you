@@ -1,0 +1,38 @@
+@use '../core/chart-motion' as motion;
+
+:host {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.mu-line__plot {
+  position: relative;
+  width: 100%;
+}
+
+.mu-line__svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.mu-line__series {
+  @include motion.enter(mu-chart-reveal-x, 1100ms);
+}
+
+.mu-line__dot > circle {
+  transform-box: fill-box;
+  transform-origin: center;
+  @include motion.enter(mu-chart-pop, 400ms, 900ms, var(--mu-ease-spring));
+}
+
+.mu-line__axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 8px;
+  white-space: nowrap;
+}
+
+@include motion.keyframes;

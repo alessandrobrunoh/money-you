@@ -1,0 +1,45 @@
+@use '../core/chart-motion' as motion;
+
+:host {
+  display: inline-block;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.mu-ring__svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.mu-ring__track {
+  @include motion.enter(mu-chart-fade-in, 500ms);
+}
+
+// The indicator "draws" itself from 0 to its value (pathLength=1 normalises the dash).
+.mu-ring__indicator {
+  stroke-dasharray: 1 2;
+  @include motion.enter(mu-ring-draw, 900ms);
+}
+
+.mu-ring__center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  line-height: 1.15;
+}
+
+@include motion.keyframes;
+
+@keyframes mu-ring-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}

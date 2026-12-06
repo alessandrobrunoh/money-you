@@ -1,0 +1,107 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  @include sl.button-reset;
+  @include sl.state-layer;
+
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--mu-radius-s);
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  text-decoration: none;
+  color: var(--mu-on-surface-variant);
+  transition:
+    background-color var(--mu-dur-short) linear,
+    box-shadow var(--mu-dur-short) linear,
+    padding var(--mu-dur-medium) var(--mu-ease-spring),
+    border-radius var(--mu-dur-medium) var(--mu-ease-spring);
+}
+
+:host(:active) {
+  border-radius: var(--mu-radius-m);
+}
+
+:host(.mu-chip--lead) {
+  padding-left: 8px;
+}
+
+:host(.mu-chip--trail) {
+  padding-right: 8px;
+}
+
+/* tones */
+:host(.mu-chip--outlined) {
+  box-shadow: inset 0 0 0 1px var(--mu-outline-variant);
+}
+
+:host(.mu-chip--surface) {
+  background: var(--mu-surface-container-lowest);
+}
+
+:host(.mu-chip--container) {
+  background: var(--mu-surface-container);
+}
+
+:host(.mu-chip--selected) {
+  background: var(--mu-secondary-container);
+  color: var(--mu-on-secondary-container);
+  box-shadow: none;
+}
+
+/* leading / trailing parts */
+.lead,
+.trail {
+  display: inline-flex;
+}
+
+.icon {
+  color: var(--mu-primary);
+  margin-right: 6px;
+}
+
+:host(.mu-chip--selected) .icon {
+  color: inherit;
+}
+
+.check {
+  width: 0;
+  overflow: hidden;
+  transition:
+    width var(--mu-dur-medium) var(--mu-ease-spring),
+    margin var(--mu-dur-medium) var(--mu-ease-spring);
+
+  &.on {
+    width: 18px;
+    margin-right: 6px;
+  }
+}
+
+.trail {
+  margin-left: 6px;
+  color: var(--mu-on-surface-variant);
+}
+
+.remove {
+  border-radius: 50%;
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+}
+
+:host(:disabled),
+:host([aria-disabled='true']) {
+  cursor: default;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--mu-on-surface) 38%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mu-on-surface) 12%, transparent);
+}

@@ -1,0 +1,131 @@
+@use '../state-layer/state-layer' as sl;
+
+:host {
+  @include sl.button-reset;
+  @include sl.state-layer;
+
+  --_h: 56px;
+  --_radius: 16px;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  height: var(--_h);
+  min-width: var(--_h);
+  padding: 0;
+  border-radius: var(--_radius);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  text-decoration: none;
+  box-shadow: 0 4px 10px rgb(0 0 0 / 16%);
+  transition:
+    border-radius var(--mu-dur-medium) var(--mu-ease-spring),
+    box-shadow var(--mu-dur-short) linear,
+    padding var(--mu-dur-medium) var(--mu-ease-spring),
+    gap var(--mu-dur-medium) var(--mu-ease-spring);
+}
+
+:host(:active) {
+  border-radius: calc(var(--_radius) * 0.75);
+}
+
+@media (hover: hover) {
+  :host(:hover) {
+    box-shadow: 0 6px 14px rgb(0 0 0 / 20%);
+  }
+}
+
+/* sizes */
+:host(.mu-fab--s) {
+  --_h: 40px;
+  --_radius: 12px;
+}
+
+:host(.mu-fab--l) {
+  --_h: 96px;
+  --_radius: 28px;
+}
+
+/* extended */
+:host(.mu-fab--extended) {
+  gap: 10px;
+  padding: 0 20px;
+}
+
+.label {
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  transition:
+    max-width var(--mu-dur-medium) var(--mu-ease-spring),
+    opacity var(--mu-dur-short) linear;
+}
+
+:host(.mu-fab--extended.mu-fab--collapsed) {
+  gap: 0;
+  padding: 0;
+  width: var(--_h);
+
+  .label {
+    max-width: 0;
+    opacity: 0;
+  }
+}
+
+/* tones */
+:host(.mu-fab--primary) {
+  background: var(--mu-primary-container);
+  color: var(--mu-on-primary-container);
+}
+
+:host(.mu-fab--secondary) {
+  background: var(--mu-secondary-container);
+  color: var(--mu-on-secondary-container);
+}
+
+:host(.mu-fab--tertiary) {
+  background: var(--mu-tertiary-container);
+  color: var(--mu-on-tertiary-container);
+}
+
+:host(.mu-fab--surface) {
+  background: var(--mu-surface-container-high);
+  color: var(--mu-primary);
+}
+
+:host(.mu-fab--filled) {
+  background: var(--mu-primary);
+  color: var(--mu-on-primary);
+}
+
+/* floating: bottom-end corner of the centred app frame */
+:host(.mu-fab--float-above-nav),
+:host(.mu-fab--float-bottom) {
+  position: fixed;
+  z-index: 30;
+  right: max(16px, calc((100% - var(--mu-frame-width)) / 2 + 16px));
+  animation: mu-fab-in var(--mu-dur-long) var(--mu-ease-spring);
+}
+
+:host(.mu-fab--float-above-nav) {
+  bottom: calc(var(--mu-nav-height) + 16px + env(safe-area-inset-bottom));
+}
+
+:host(.mu-fab--float-bottom) {
+  bottom: calc(16px + env(safe-area-inset-bottom));
+}
+
+@keyframes mu-fab-in {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+
+:host(:disabled) {
+  @include sl.disabled-filled;
+}
