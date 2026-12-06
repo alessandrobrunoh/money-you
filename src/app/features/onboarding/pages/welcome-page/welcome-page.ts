@@ -1,33 +1,28 @@
-import { ChangeDetectionStrategy, Component, ElementRef, inject, signal, viewChild } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, ElementRef, signal, viewChild } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
-import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Icon } from '../../../../shared/ui/icon/icon';
-import { List } from '../../../../shared/ui/list/list';
-import { ListIcon } from '../../../../shared/ui/list/list-icon';
-import { ListItem } from '../../../../shared/ui/list/list-item';
 import { OnboardingHero } from '../../components/onboarding-hero/onboarding-hero';
 import { WELCOME_SLIDES } from '../../data/onboarding-welcome.mock';
 
 /**
- * 1.1 Benvenuto — onboarding carousel (swipe or tap the dots), "Inizia" starts the setup
- * (`/onboarding/plan`), "Ripristina da backup" opens a small sheet.
+ * 1.1 Benvenuto — onboarding carousel (swipe or tap the dots). "Inizia" creates an account (`/register`, then the
+ * setup 1.2–1.3); "Ho già un account" goes to `/login`. The mockup's "Ripristina da backup" is gone: there is no
+ * device backup to restore, the data lives on the server.
  */
 @Component({
   selector: 'mu-welcome-page',
-  imports: [BottomActions, BottomSheet, Button, Icon, List, ListIcon, ListItem, OnboardingHero, RouterLink],
+  imports: [BottomActions, Button, Icon, OnboardingHero, RouterLink],
   templateUrl: './welcome-page.html',
   styleUrl: './welcome-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WelcomePage {
-  private readonly router = inject(Router);
   private readonly track = viewChild.required<ElementRef<HTMLElement>>('track');
 
   protected readonly slides = WELCOME_SLIDES;
   protected readonly active = signal(0);
-  protected readonly restoreOpen = signal(false);
 
   protected onScroll(): void {
     const el = this.track().nativeElement;
@@ -47,10 +42,5 @@ export class WelcomePage {
     if (!delta) return;
     event.preventDefault();
     this.goTo(Math.min(this.slides.length - 1, Math.max(0, this.active() + delta)));
-  }
-
-  protected restore(): void {
-    this.restoreOpen.set(false);
-    void this.router.navigateByUrl('/login');
   }
 }

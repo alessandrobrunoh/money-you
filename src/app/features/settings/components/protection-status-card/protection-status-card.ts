@@ -2,14 +2,14 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import { Card } from '../../../../shared/ui/card/card';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { Media } from '../../../../shared/ui/media/media';
-import { ProtectionLevel } from '../../data/security-settings-store';
+import { ProtectionLevel } from '../../data/security-format';
 
 /**
  * 1.8 "Status Card": 64px filled cookie with a shield, protection level (22px bold) and the active
  * protections. Tone follows the level (success / warning / error).
  *
  * @example
- * <mu-protection-status-card [level]="settings.protection()" />
+ * <mu-protection-status-card [level]="protection()" />
  */
 @Component({
   selector: 'mu-protection-status-card',

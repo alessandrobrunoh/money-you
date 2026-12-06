@@ -1,50 +1,139 @@
 <mu-top-app-bar variant="large" title="Sicurezza e privacy" />
 
 <mu-page [gap]="12">
-  <mu-protection-status-card [level]="settings.protection()" />
+  <mu-protection-status-card [level]="protection()" />
+
+  @if (notice(); as text) {
+    <mu-callout tone="success" icon="check_circle">{{ text }}</mu-callout>
+  }
+  @if (error(); as text) {
+    <mu-callout tone="error" icon="error">{{ text }}</mu-callout>
+  }
 
   <mu-section-header title="Accesso" />
   <mu-list>
-    <mu-list-item headline="PIN a 6 cifre" supporting="Richiesto all'apertura">
-      <mu-list-icon leading icon="pin" />
-      <mu-switch trailing [(checked)]="settings.pin" label="PIN a 6 cifre" />
+    <mu-list-item
+      headline="Verifica in due passaggi"
+      [supporting]="totpOn() ? 'App authenticator a ogni nuovo accesso' : 'Non attiva: basta la password per entrare'"
+    >
+      <mu-list-icon leading icon="phonelink_lock" [tone]="totpOn() ? 'success' : 'secondary'" />
+      @if (totpOn()) {
+        <mu-badge trailing tone="success" icon="check_circle">Attiva</mu-badge>
+      } @else {
+        <button trailing mu-button type="button" [disabled]="busy() === 'totp'" (click)="enableTotp()">Attiva</button>
+      }
     </mu-list-item>
-    <mu-list-item headline="Face ID" supporting="Sblocca senza PIN">
-      <mu-list-icon leading icon="face" shape="square" />
-      <mu-switch trailing [(checked)]="settings.faceId" label="Face ID" />
+    @if (totpOn()) {
+      <mu-list-item
+        headline="Codici di recupero"
+        [supporting]="codesLeft() + (codesLeft() === 1 ? ' codice rimasto' : ' codici rimasti')"
+        [supportingTone]="codesLeft() <= 2 ? 'warning' : 'variant'"
+      >
+        <mu-list-icon leading icon="password" shape="flower" />
+        <button trailing mu-button="outlined" type="button" [disabled]="busy() === 'codes'" (click)="regenerateCodes()">
+          Rigenera
+        </button>
+      </mu-list-item>
+      <button mu-list-item type="button" headline="Disattiva la verifica in due passaggi" chevron (click)="openDisable()">
+        <mu-list-icon leading icon="remove_moderator" shape="cookie" tone="error" />
+      </button>
+    }
+    <button mu-list-item type="button" headline="Cambia password" supporting="Disconnette gli altri dispositivi" chevron (click)="passwordOpen.set(true)">
+      <mu-list-icon leading icon="key" shape="gem" />
+    </button>
+    <a
+      mu-list-item
+      routerLink="/settings/device"
+      headline="PIN a 6 cifre"
+      [supporting]="lock.hasPin() ? 'Attivo su questo dispositivo' : 'Non impostato su questo dispositivo'"
+      chevron
+    >
+      <mu-list-icon leading icon="pin" [tone]="lock.hasPin() ? 'success' : 'secondary'" />
+    </a>
+    @if (lock.hasPin()) {
+      <a mu-list-item routerLink="/settings/device" headline="Blocco automatico" [supporting]="lockSummary()" chevron>
+        <mu-list-icon leading icon="timer" shape="flower" />
+      </a>
+    }
+  </mu-list>
+
+  <mu-section-header title="Email" />
+  <mu-list>
+    <mu-list-item
+      [headline]="user()?.email ?? ''"
+      [supporting]="emailVerified() ? 'Confermata' : 'Da confermare: controlla la posta'"
+      [supportingTone]="emailVerified() ? 'success' : 'warning'"
+    >
+      <mu-list-icon leading [icon]="emailVerified() ? 'mark_email_read' : 'mail'" [tone]="emailVerified() ? 'success' : 'warning'" />
+      @if (!emailVerified()) {
+        <button trailing mu-button="outlined" type="button" [disabled]="busy() === 'email'" (click)="resendVerification()">
+          Invia di nuovo
+        </button>
+      }
     </mu-list-item>
-    <a mu-list-item routerLink="/settings/device" headline="Blocco automatico" [supporting]="settings.lockSummary()" chevron>
-      <mu-list-icon leading icon="timer" shape="flower" />
-    </a>
-    <a mu-list-item routerLink="/unlock" headline="Cambia PIN" chevron>
-      <mu-list-icon leading icon="password" shape="gem" />
-    </a>
   </mu-list>
 
   <mu-section-header title="Privacy" />
   <mu-list>
     <mu-list-item headline="Nascondi importi" supporting="Mostra solo le % finché non tocchi">
       <mu-list-icon leading icon="visibility_off" />
-      <mu-switch trailing [(checked)]="household.hideAmounts" label="Nascondi importi" />
+      <mu-switch trailing [checked]="household.hideAmounts()" (checkedChange)="household.toggleHideAmounts()" label="Nascondi importi" />
     </mu-list-item>
-    <mu-list-item headline="Sfoca nel multitasking">
-      <mu-list-icon leading icon="blur_on" shape="square" />
-      <mu-switch trailing [(checked)]="settings.blurInMultitasking" label="Sfoca nel multitasking" />
-    </mu-list-item>
+    <a mu-list-item routerLink="/settings/ai-privacy" headline="AI e privacy" supporting="Dove gira il modello, cosa può fare l'agente" chevron>
+      <mu-list-icon leading icon="stars" shape="square" />
+    </a>
   </mu-list>
 
-  <mu-section-header title="Protezione dati" />
-  <mu-list>
-    <button mu-list-item type="button" headline="Backup crittografato" [supporting]="settings.backupLabel()" chevron (click)="settings.backupNow()">
-      <mu-list-icon leading icon="cloud" />
-    </button>
-    <mu-list-item headline="Cancella dopo 10 tentativi" supporting="Elimina tutti i dati locali">
-      <mu-list-icon leading icon="delete" shape="cookie" tone="error" />
-      <mu-switch trailing [(checked)]="settings.eraseAfterFailures" label="Cancella dopo 10 tentativi" />
-    </mu-list-item>
-  </mu-list>
+  <mu-section-header title="Attività recente" />
+  @if (events().length) {
+    <mu-list>
+      @for (e of events(); track e.id) {
+        <mu-list-item [headline]="e.headline" [supporting]="e.supporting">
+          <mu-list-icon leading [icon]="e.icon" [tone]="e.tone" />
+        </mu-list-item>
+      }
+    </mu-list>
+    @if (moreEvents()) {
+      <button mu-button="text" type="button" class="more" (click)="showAllEvents.set(!showAllEvents())">
+        {{ showAllEvents() ? 'Mostra meno' : 'Mostra tutto' }}
+      </button>
+    }
+  } @else {
+    <p class="mu-body-m mu-text-variant empty">{{ eventsLoading() ? 'Caricamento…' : 'Nessuna attività registrata.' }}</p>
+  }
 
   <mu-callout tone="secondary" icon="encrypted">
-    I dati restano sul dispositivo e sono cifrati con AES-256. Nessun accesso ai tuoi conti: solo inserimenti manuali.
+    Il PIN resta su questo dispositivo e non arriva mai al server. Nessun accesso ai tuoi soldi: Money You legge e propone,
+    non muove denaro.
   </mu-callout>
 </mu-page>
+
+<mu-bottom-actions>
+  <button mu-button="outlined" size="m" full icon="logout" type="button" (click)="logout()">Esci</button>
+</mu-bottom-actions>
+
+<mu-strong-auth-sheet message="Per cambiare la sicurezza dell'account serve la tua password." />
+<mu-totp-setup-sheet [(open)]="setupOpen" [setup]="setup()" (enabled)="onEnabled($event)" />
+<mu-recovery-codes-sheet [(open)]="codesOpen" [codes]="codes()" />
+<mu-change-password-sheet [(open)]="passwordOpen" (changed)="onPasswordChanged()" />
+
+<mu-bottom-sheet [(open)]="disableOpen" title="Disattivare la verifica?">
+  <p class="mu-body-m mu-text-variant sheet-text">
+    Senza il codice dell'app, la password da sola basterà per entrare. I codici di recupero smetteranno di funzionare.
+  </p>
+  <mu-text-field
+    label="Password"
+    type="password"
+    autocomplete="current-password"
+    leadingIcon="lock"
+    [error]="disableError()"
+    [(value)]="disablePassword"
+    (enter)="disableTotp()"
+  />
+  <ng-container actions>
+    <button mu-button="outlined" size="m" type="button" (click)="disableOpen.set(false)">Annulla</button>
+    <button mu-button="danger" size="m" type="button" [disabled]="busy() === 'disable' || !disablePassword()" (click)="disableTotp()">
+      Disattiva
+    </button>
+  </ng-container>
+</mu-bottom-sheet>

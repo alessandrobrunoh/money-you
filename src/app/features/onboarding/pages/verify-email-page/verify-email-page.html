@@ -1,0 +1,59 @@
+<mu-top-app-bar variant="large" titleSize="m" leading="none" title="Conferma email" />
+
+<mu-page [gap]="16" padding="8px 16px 24px">
+  @switch (state()) {
+    @case ('checking') {
+      <mu-card [radius]="32" [padding]="20" role="status">
+        <mu-media title="Verifica in corso…" subtitle="Un attimo, stiamo controllando il link." titleSize="l" [gap]="16">
+          <mu-list-icon leading icon="hourglass_top" shape="cookie" [size]="64" [iconSize]="30" />
+        </mu-media>
+      </mu-card>
+    }
+    @case ('ok') {
+      <mu-card tone="success" [radius]="32" [padding]="20" role="status">
+        <mu-media title="Email confermata" subtitle="Grazie! Il tuo indirizzo è verificato." titleSize="l" [gap]="16">
+          <mu-list-icon leading icon="mark_email_read" shape="cookie" tone="success" filled [size]="64" [iconSize]="30" />
+        </mu-media>
+      </mu-card>
+    }
+    @default {
+      <mu-card tone="error" [radius]="32" [padding]="20" role="alert">
+        <mu-media
+          title="Link non valido"
+          [subtitle]="state() === 'missing' ? 'Il link è incompleto: aprilo di nuovo dall\'email.' : (error() ?? '')"
+          titleSize="l"
+          [gap]="16"
+        >
+          <mu-list-icon leading icon="link_off" shape="cookie" tone="error" filled [size]="64" [iconSize]="30" />
+        </mu-media>
+      </mu-card>
+      @if (signedIn()) {
+        @if (alreadyVerified()) {
+          <mu-callout tone="success" icon="verified">Il tuo indirizzo {{ email() }} è già confermato.</mu-callout>
+        } @else {
+          <mu-callout tone="secondary" icon="mail">
+            I link valgono 48 ore e solo l'ultimo inviato funziona. Possiamo mandarne uno nuovo a {{ email() }}.
+          </mu-callout>
+        }
+      } @else {
+        <mu-callout tone="secondary" icon="info">Accedi per farti mandare un nuovo link.</mu-callout>
+      }
+    }
+  }
+  @if (resendNote(); as note) {
+    <p class="note" role="status">{{ note }}</p>
+  }
+</mu-page>
+
+<mu-bottom-actions>
+  @if (canResend()) {
+    <button mu-button size="l" full type="button" icon="send" [disabled]="resendBusy()" (click)="resend()">
+      {{ resendBusy() ? 'Invio…' : 'Invia di nuovo' }}
+    </button>
+  }
+  @if (signedIn()) {
+    <a [mu-button]="canResend() ? 'text' : 'filled'" [size]="canResend() ? 'm' : 'l'" full routerLink="/home">Vai alla Home</a>
+  } @else {
+    <a mu-button size="l" full routerLink="/login">Accedi</a>
+  }
+</mu-bottom-actions>

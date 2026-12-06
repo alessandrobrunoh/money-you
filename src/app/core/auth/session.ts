@@ -1,13 +1,87 @@
 import { HttpBackend, HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
+import { NavigationStart, Router } from '@angular/router';
+import { filter, firstValueFrom } from 'rxjs';
 import { ApiClient, api } from '../api/api-client';
 import { ApiError } from '../api/api-error';
 import { MeAccount, Me, MfaChallenge, Permission, TokenResponse } from '../api/models';
 import { StoredTokens, tokenStorage } from './token-storage';
 
 export type LoginResult = { kind: 'ok' } | { kind: 'mfa'; mfaToken: string };
+
+/** `GET /auth/sessions`: one signed-in device (1.9). */
+export interface DeviceSession {
+  id: string;
+  deviceName: string;
+  /** `web`, `ios`, `android`, `desktop`. */
+  platform: string;
+  location: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  current: boolean;
+}
+
+/** `GET /auth/security-events`: one entry of the user's security log (1.8), newest first. */
+export interface SecurityEvent {
+  id: string;
+  /** `login`, `login_failed`, `password_changed`, `totp_enabled`, … (see the backend DTO). */
+  kind: string;
+  ip: string | null;
+  userAgent: string | null;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
+/** `POST /auth/totp/setup`: the new secret, to add to an authenticator app. */
+export interface TotpSetup {
+  /** Base32, for manual entry. */
+  secret: string;
+  otpauthUri: string;
+  digits: number;
+  period: number;
+}
+
+/**
+ * The device PIN (D8: it never leaves the device). Only a salted PBKDF2 hash is stored, per user, in
+ * `localStorage`; the onboarding feature (`DeviceLock`) writes it, the session reads it to lock the app when it is
+ * reopened or resumed.
+ */
+export interface DevicePin {
+  /** Base64 salt and PBKDF2-SHA256 hash. */
+  salt: string;
+  hash: string;
+  iterations: number;
+  /** Lock again after the app has been in the background this long (0 = as soon as it is hidden). */
+  lockAfterSeconds: number;
+}
+
+const DEVICE_PINS_KEY = 'mu.device-pins';
+
+export const devicePins = {
+  read(userId: string | null | undefined): DevicePin | null {
+    if (!userId) return null;
+    try {
+      const all = JSON.parse(localStorage.getItem(DEVICE_PINS_KEY) ?? '{}') as Record<string, DevicePin>;
+      return all[userId] ?? null;
+    } catch {
+      return null;
+    }
+  },
+
+  write(userId: string, pin: DevicePin | null): void {
+    try {
+      const all = JSON.parse(localStorage.getItem(DEVICE_PINS_KEY) ?? '{}') as Record<string, DevicePin>;
+      if (pin) all[userId] = pin;
+      else delete all[userId];
+      localStorage.setItem(DEVICE_PINS_KEY, JSON.stringify(all));
+    } catch {
+      // Storage blocked: the PIN cannot be kept on this device.
+    }
+  },
+};
+
+/** Pages reachable while the device is locked (the unlock screen and the ways out of it). */
+const LOCK_FREE = /^\/(unlock|profiles|login|register|forgot-password|reset-password|verify-email)(\/|\?|$)/;
 
 function deviceInfo() {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
@@ -43,7 +117,59 @@ export class SessionService {
     return me?.accounts.find((a) => a.id === this.activeAccountId()) ?? me?.accounts[0] ?? null;
   });
 
+  /** Unused recovery codes (`/auth/me` sends `recoveryCodesRemaining`). */
+  readonly recoveryCodesRemaining = computed(() => {
+    const user = this.me()?.user as { recoveryCodesRemaining?: number; recoveryCodesLeft?: number } | undefined;
+    return user?.recoveryCodesRemaining ?? user?.recoveryCodesLeft ?? 0;
+  });
+
+  /**
+   * The device PIN lock (1.7): true while a saved session waits for the PIN, after a reopen or a resume. While
+   * locked, every navigation outside the unlock screen is redirected to `/unlock?returnUrl=…`.
+   */
+  readonly locked = signal(false);
+  private hiddenAt: number | null = null;
+
   private refreshing: Promise<boolean> | null = null;
+
+  constructor() {
+    this.router.events.pipe(filter((e) => e instanceof NavigationStart)).subscribe((e) => {
+      if (!this.locked() || LOCK_FREE.test(e.url)) return;
+      void this.router.navigate(['/unlock'], { queryParams: { returnUrl: e.url } });
+    });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => this.onVisibilityChange());
+    }
+  }
+
+  /** The PIN saved on this device for the signed-in user, if any. */
+  devicePin(): DevicePin | null {
+    return devicePins.read(this.me()?.user.id);
+  }
+
+  /** Lock now (only when a PIN is set on this device) and show the unlock screen. */
+  lock(): void {
+    if (!this.isAuthenticated() || !this.devicePin()) return;
+    this.locked.set(true);
+    const url = this.router.url;
+    if (!LOCK_FREE.test(url)) void this.router.navigate(['/unlock'], { queryParams: { returnUrl: url } });
+  }
+
+  /** Called by the unlock screen once the PIN has been checked. */
+  unlock(): void {
+    this.locked.set(false);
+  }
+
+  private onVisibilityChange(): void {
+    if (document.visibilityState === 'hidden') {
+      this.hiddenAt = Date.now();
+      return;
+    }
+    const pin = this.devicePin();
+    const hiddenAt = this.hiddenAt;
+    this.hiddenAt = null;
+    if (pin && hiddenAt !== null && Date.now() - hiddenAt >= pin.lockAfterSeconds * 1000) this.lock();
+  }
 
   /** Whether the caller holds `permission` on the active account (or on `accountId`). */
   can(permission: Permission, accountId?: string): boolean {
@@ -56,6 +182,8 @@ export class SessionService {
     if (!this.tokens()) return;
     try {
       await this.loadMe();
+      // Reopening the app with a saved session asks for the device PIN first (D8).
+      if (this.devicePin()) this.locked.set(true);
     } catch {
       this.clear();
     }
@@ -83,6 +211,79 @@ export class SessionService {
   async strongAuth(proof: { password: string } | { code: string }): Promise<void> {
     await this.client.post('/auth/strong-auth', proof);
     this.me.update((m) => (m ? { ...m, strongAuthValid: true } : m));
+  }
+
+  // ---------- password and email (public links) ----------
+
+  /** Ask for a reset link. The server always answers 202, whether or not the address is registered. */
+  async forgotPassword(email: string): Promise<void> {
+    await this.client.post('/auth/password/forgot', { email });
+  }
+
+  /** Set a new password from the emailed link; every device is signed out. */
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    await this.client.post('/auth/password/reset', { token, newPassword });
+  }
+
+  /** Confirm the address from the emailed link; refreshes `/auth/me` when signed in. */
+  async verifyEmail(token: string): Promise<void> {
+    await this.client.post('/auth/verify-email', { token });
+    if (this.isAuthenticated()) await this.loadMe().catch(() => undefined);
+  }
+
+  /** Send a new verification link (one per minute; 409 when already verified). */
+  async resendVerification(): Promise<void> {
+    await this.client.post('/auth/verify-email/resend');
+  }
+
+  /** Change the password; the server signs out the other devices. */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.client.post('/auth/password', { currentPassword, newPassword });
+  }
+
+  // ---------- two-step verification ----------
+
+  /** Start enrolment (needs strong auth): a fresh secret to add to the authenticator app. */
+  totpSetup(): Promise<TotpSetup> {
+    return this.client.post<TotpSetup>('/auth/totp/setup');
+  }
+
+  /** First code from the app: turns two-step verification on and returns the recovery codes (shown once). */
+  async totpConfirm(code: string): Promise<string[]> {
+    const res = await this.client.post<{ recoveryCodes: string[] }>('/auth/totp/confirm', { code });
+    await this.loadMe();
+    return res.recoveryCodes;
+  }
+
+  /** Turn two-step verification off (needs strong auth plus a current code or the password). */
+  async totpDisable(proof: { code: string } | { password: string }): Promise<void> {
+    await this.client.post('/auth/totp/disable', proof);
+    await this.loadMe();
+  }
+
+  /** Replace every recovery code with new ones (needs strong auth). */
+  async regenerateRecoveryCodes(): Promise<string[]> {
+    const res = await this.client.post<{ recoveryCodes: string[] }>('/auth/recovery-codes/regenerate');
+    await this.loadMe();
+    return res.recoveryCodes;
+  }
+
+  // ---------- devices and security log ----------
+
+  sessions(): Promise<DeviceSession[]> {
+    return this.client.get<DeviceSession[]>('/auth/sessions');
+  }
+
+  revokeSession(id: string): Promise<void> {
+    return this.client.delete(`/auth/sessions/${id}`);
+  }
+
+  revokeOtherSessions(): Promise<void> {
+    return this.client.post('/auth/sessions/revoke-others');
+  }
+
+  securityEvents(limit = 50): Promise<SecurityEvent[]> {
+    return this.client.get<SecurityEvent[]>('/auth/security-events', { limit });
   }
 
   async logout(): Promise<void> {
@@ -147,6 +348,7 @@ export class SessionService {
   private async start(res: TokenResponse): Promise<void> {
     this.tokens.set(tokenStorage.write(res));
     this.activeAccountId.set(null);
+    this.locked.set(false);
     await this.loadMe();
   }
 
@@ -155,5 +357,6 @@ export class SessionService {
     this.tokens.set(null);
     this.me.set(null);
     this.activeAccountId.set(null);
+    this.locked.set(false);
   }
 }

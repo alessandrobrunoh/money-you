@@ -9,27 +9,9 @@
   flex-direction: column;
 }
 
-.strength {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 4px;
-  min-height: 20px;
-}
-
-.meter {
-  flex: 0 1 260px;
-  min-width: 0;
-}
-
-.strength-label {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-  letter-spacing: 0.1px;
-  white-space: nowrap;
-  color: var(--strength-color);
-  transition: color var(--mu-dur-short) linear;
+.forgot {
+  align-self: flex-start;
+  margin: -8px 0 -4px -8px;
 }
 
 .zk {

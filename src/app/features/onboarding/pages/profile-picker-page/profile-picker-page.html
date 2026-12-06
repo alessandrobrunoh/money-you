@@ -2,12 +2,12 @@
   variant="large"
   leading="none"
   title="Chi sta usando l'app?"
-  subtitle="Ogni profilo ha il suo PIN, i suoi conti e il suo agente. I conti condivisi compaiono a entrambi."
+  subtitle="Ogni profilo ha il suo accesso, i suoi conti e il suo PIN su questo dispositivo. I conti condivisi compaiono a entrambi."
 />
 
 <mu-page [gap]="12" padding="16px 16px 24px">
   <div class="profiles">
-    @for (p of session.profiles(); track p.person.id) {
+    @for (p of profiles(); track p.key) {
       <button
         mu-card
         type="button"
@@ -16,33 +16,38 @@
         [padding]="20"
         [gap]="12"
         align="center"
-        [attr.aria-label]="'Entra come ' + p.person.name"
-        (click)="pick(p.person.id)"
+        [attr.aria-label]="(p.current ? 'Continua come ' : 'Accedi come ') + p.name"
+        (click)="pick(p)"
       >
         <mu-avatar
-          [initials]="p.person.initials"
-          [label]="p.person.name"
+          [initials]="p.initials"
+          [label]="p.name"
           [shape]="p.shape"
           [tone]="p.tone"
           filled
           [size]="104"
           [fontSize]="44"
         />
-        <span class="name">{{ p.person.name }}</span>
-        <mu-badge [tone]="p.tone">{{ p.accountCount }} {{ p.accountCount === 1 ? 'conto' : 'conti' }}</mu-badge>
+        <span class="name">{{ p.name }}</span>
+        <mu-badge [tone]="p.tone">{{ p.badge }}</mu-badge>
         <span class="mu-body-s mu-text-variant">{{ p.lastAccess }}</span>
       </button>
     }
   </div>
 
-  <a mu-card tone="outlined" class="add" routerLink="/accounts/cointestato/invite" direction="row" align="center" [radius]="28" [padding]="20">
-    <mu-list-icon icon="person_add" [size]="48" [iconSize]="22" />
-    <span class="add-text">
-      <span class="add-title">Aggiungi un profilo</span>
-      <span class="mu-body-s mu-text-variant">partner, familiare o consulente</span>
-    </span>
-    <mu-icon class="chevron" name="chevron_right" />
-  </a>
+  @if (inviteLink(); as link) {
+    <a mu-card tone="outlined" class="add" [routerLink]="link" direction="row" align="center" [radius]="28" [padding]="20">
+      <mu-list-icon icon="person_add" [size]="48" [iconSize]="22" />
+      <span class="add-text">
+        <span class="add-title">Aggiungi un profilo</span>
+        <span class="mu-body-s mu-text-variant">partner, familiare o consulente</span>
+      </span>
+      <mu-icon class="chevron" name="chevron_right" />
+    </a>
+  }
 
+  @if (profiles().length > 1) {
+    <mu-callout tone="secondary" icon="swap_horiz">Scegliendo un altro profilo esci da quello attuale.</mu-callout>
+  }
   <mu-callout tone="secondary" icon="child_care">I conti dei figli si gestiscono dai profili dei genitori.</mu-callout>
 </mu-page>

@@ -1,6 +1,7 @@
 /**
  * 1.2 "Il tuo piano": the agent turns a pasted, messy list ("FTSE All-World 440 € 44%") into
- * plan groups. Pure functions + Italian mock content, no Angular.
+ * plan groups. Pure functions + the mockup's example list, no Angular. `OnboardingApi.saveSetup` turns the lines
+ * into the first budget month and a draft plan.
  */
 
 export type PlanCategory = 'budget' | 'savings' | 'etf' | 'thematic' | 'crypto' | 'other';
@@ -125,13 +126,16 @@ export function groupPlanLines(lines: readonly PlanLine[]): PlanGroup[] {
   }));
 }
 
+/** Every recognised line of a pasted list, in order. */
+export function parsePlanLines(text: string): PlanLine[] {
+  return text
+    .split(/\r?\n|;/)
+    .map(parsePlanLine)
+    .filter((l): l is PlanLine => l !== null);
+}
+
 export function parsePlanText(text: string): PlanGroup[] {
-  return groupPlanLines(
-    text
-      .split(/\r?\n|;/)
-      .map(parsePlanLine)
-      .filter((l): l is PlanLine => l !== null),
-  );
+  return groupPlanLines(parsePlanLines(text));
 }
 
 /**

@@ -1,8 +1,12 @@
 <mu-top-app-bar variant="large" title="AI e privacy" />
 
 <mu-page [gap]="12">
+  @if (error(); as text) {
+    <mu-callout tone="error" icon="error">{{ text }}</mu-callout>
+  }
+
   <mu-section-header title="Dove gira il modello" />
-  <mu-radio-group class="modes" label="Dove gira il modello" appearance="cards" [(value)]="settings.aiMode">
+  <mu-radio-group class="modes" label="Dove gira il modello" appearance="cards" [value]="aiMode()" (valueChange)="setMode($event)">
     @for (m of modes; track m.value) {
       <mu-radio-card [option]="m.value" [headline]="m.headline" [description]="m.description">
         <mu-list-icon
@@ -10,8 +14,8 @@
           [icon]="m.icon"
           [shape]="m.shape"
           [size]="44"
-          [tone]="settings.aiMode() === m.value ? 'primary' : 'secondary'"
-          [filled]="settings.aiMode() === m.value"
+          [tone]="aiMode() === m.value ? 'primary' : 'secondary'"
+          [filled]="aiMode() === m.value"
         />
       </mu-radio-card>
     }
@@ -35,7 +39,7 @@
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button="outlined" size="m" full icon="delete" [disabled]="historyCleared()" (click)="settings.clearAiHistory()">
-    {{ historyCleared() ? 'Cronologia cancellata' : 'Cancella cronologia chat' }}
+  <button mu-button="outlined" size="m" full icon="delete" type="button" [disabled]="historyCleared() || busy()" (click)="clearHistory()">
+    {{ historyCleared() ? 'Nessuna chat salvata' : busy() ? 'Cancellazione…' : 'Cancella cronologia chat' }}
   </button>
 </mu-bottom-actions>

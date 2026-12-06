@@ -1,0 +1,65 @@
+<mu-top-app-bar
+  variant="large"
+  titleSize="m"
+  title="Crea il tuo account"
+  subtitle="Un account per persona. La famiglia la inviti dopo, ognuno con la sua password."
+  backLink="/welcome"
+/>
+
+<form class="form" novalidate (submit)="$event.preventDefault(); submit()">
+  <mu-page [gap]="16" padding="8px 16px 24px">
+    <mu-text-field
+      #name
+      label="Il tuo nome"
+      name="name"
+      autocomplete="given-name"
+      leadingIcon="person"
+      [error]="nameError()"
+      [(value)]="displayName"
+    />
+    <mu-text-field
+      label="Email"
+      type="email"
+      name="email"
+      autocomplete="email"
+      inputmode="email"
+      leadingIcon="mail"
+      [error]="emailError() ?? serverError()"
+      [(value)]="email"
+    />
+    <mu-text-field
+      label="Password principale"
+      type="password"
+      name="new-password"
+      autocomplete="new-password"
+      leadingIcon="lock"
+      [supportingText]="'Almeno ' + minPassword + ' caratteri'"
+      [error]="passwordError()"
+      [(value)]="password"
+    />
+    <mu-password-strength [password]="password()" />
+    <mu-text-field
+      label="Nome della famiglia"
+      name="household"
+      autocomplete="off"
+      leadingIcon="home"
+      placeholder="La mia famiglia"
+      supportingText="Facoltativo, puoi cambiarlo dopo"
+      [error]="householdError()"
+      [(value)]="householdName"
+    />
+
+    <mu-card tone="secondary" direction="row" align="flex-start" [radius]="24" [gap]="14">
+      <mu-list-icon icon="mark_email_read" shape="gem" tone="primary" filled [size]="44" [iconSize]="22" />
+      <p class="note">
+        Ti mandiamo un link per confermare l'email. Nessun accesso ai tuoi soldi: Money You legge e propone, non muove
+        denaro.
+      </p>
+    </mu-card>
+  </mu-page>
+
+  <mu-bottom-actions>
+    <button mu-button size="l" full type="submit" [disabled]="busy()">{{ busy() ? 'Creazione…' : 'Crea account' }}</button>
+    <a mu-button="text" size="m" full routerLink="/login">Ho già un account</a>
+  </mu-bottom-actions>
+</form>

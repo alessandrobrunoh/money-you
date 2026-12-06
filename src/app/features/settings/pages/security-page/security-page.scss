@@ -3,3 +3,16 @@
   flex-direction: column;
   flex: 1 0 auto;
 }
+
+.more {
+  align-self: center;
+}
+
+.empty,
+.sheet-text {
+  margin: 0;
+}
+
+.empty {
+  padding: 0 4px;
+}

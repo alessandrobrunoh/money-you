@@ -1,4 +1,6 @@
-<mu-top-app-bar variant="large" titleSize="m" eyebrow="PASSO 1 DI 3" title="Come dividi i soldi ogni mese?" backLink="/welcome" />
+<mu-top-app-bar variant="large" titleSize="m" leading="none" eyebrow="PASSO 1 DI 2" title="Come dividi i soldi ogni mese?">
+  <a mu-button="text" routerLink="/home">Salta</a>
+</mu-top-app-bar>
 
 <mu-page [gap]="16">
   <mu-card tone="outlined" class="paste" [radius]="24" [gap]="10">
@@ -17,7 +19,11 @@
         [(value)]="draft"
       />
       <div class="paste-actions">
-        <button mu-button="text" type="button" (click)="pasting.set(false)">Annulla</button>
+        @if (lines().length) {
+          <button mu-button="text" type="button" (click)="pasting.set(false)">Annulla</button>
+        } @else {
+          <button mu-button="text" type="button" (click)="useSample()">Usa l'esempio</button>
+        }
         <button mu-button icon="stars" type="button" [disabled]="!draft().trim()" (click)="recognise()">
           Riconosci
         </button>
@@ -54,28 +60,42 @@
                 icon="remove_circle"
                 [size]="40"
                 [label]="'Rimuovi ' + row.title"
-                (click)="remove(row.id)"
+                (click)="remove(row.category)"
               ></button>
             </ng-container>
           }
         </mu-list-item>
       }
     </mu-list>
-  } @else {
+
+    @if (!hasAmounts()) {
+      <mu-callout tone="warning" icon="euro">
+        Senza importi in euro non possiamo creare il piano: aggiungili alle voci, oppure continua e lo imposti dopo.
+      </mu-callout>
+    }
+  } @else if (!pasting()) {
     <mu-callout tone="warning" icon="warning">
       Nessuna voce riconosciuta. Scrivi una voce per riga con un importo o una percentuale.
     </mu-callout>
   }
+
+  @if (error(); as message) {
+    <mu-callout tone="error" icon="error">{{ message }}</mu-callout>
+  }
 </mu-page>
 
 <mu-bottom-actions row>
-  <button mu-button="outlined" size="m" type="button" [attr.aria-pressed]="editing()" (click)="editing.set(!editing())">
+  <button
+    mu-button="outlined"
+    size="m"
+    type="button"
+    [disabled]="!rows().length"
+    [attr.aria-pressed]="editing()"
+    (click)="editing.set(!editing())"
+  >
     {{ editing() ? 'Fatto' : 'Modifica' }}
   </button>
-  <a
-    mu-button
-    size="m"
-    [routerLink]="rows().length ? '/onboarding/connect' : null"
-    [attr.aria-disabled]="!rows().length || null"
-  >Continua</a>
+  <button mu-button size="m" type="button" [disabled]="!rows().length || busy()" (click)="continue()">
+    {{ busy() ? 'Salvataggio…' : 'Continua' }}
+  </button>
 </mu-bottom-actions>

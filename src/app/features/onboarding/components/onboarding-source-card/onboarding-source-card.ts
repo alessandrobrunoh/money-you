@@ -5,7 +5,7 @@ import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { Media } from '../../../../shared/ui/media/media';
-import type { DataSource } from '../../data/onboarding-sources.mock';
+import type { DataSource } from '../../data/onboarding-sources';
 
 /**
  * 1.3 platform card: avatar · name/kind · "Collega" (filled) or "Importa" (tonal), then a white

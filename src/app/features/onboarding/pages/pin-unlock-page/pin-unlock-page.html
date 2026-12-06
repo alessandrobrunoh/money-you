@@ -1,12 +1,10 @@
-@let p = session.profile();
+@let p = person();
 <section class="content">
-  <mu-avatar [label]="p.person.name" [shape]="p.shape" [tone]="p.tone" filled [size]="96" [fontSize]="36">
-    <span class="initial">{{ p.person.initials }}</span>
+  <mu-avatar [label]="p.name" shape="cookie" [tone]="p.tone" filled [size]="96" [fontSize]="36">
+    <span class="initial">{{ p.initials }}</span>
   </mu-avatar>
-  <h1 class="greeting">Ciao {{ p.person.name }}</h1>
-  <p class="hint" [class.error]="wrong()" aria-live="polite">
-    {{ wrong() ? 'PIN errato, riprova' : 'Inserisci il PIN per sbloccare' }}
-  </p>
+  <h1 class="greeting">Ciao {{ p.name }}</h1>
+  <p class="hint" [class.error]="wrong()" aria-live="polite">{{ hint() }}</p>
 
   <mu-pin-dots [length]="6" [filled]="pin().length" [error]="wrong()" />
 
@@ -16,13 +14,13 @@
     (valueChange)="onInput($event)"
     [maxLength]="6"
     [disabled]="busy()"
+    [showBiometric]="false"
     captureKeyboard
     (complete)="submit($event)"
-    (biometric)="biometric()"
   />
 </section>
 
 <nav class="links" aria-label="Altre opzioni di accesso">
   <a mu-button="text" routerLink="/profiles">Non sei tu? Cambia profilo</a>
-  <a mu-button="text" routerLink="/login">Hai dimenticato il PIN?</a>
+  <button mu-button="text" type="button" (click)="forgot()">Hai dimenticato il PIN?</button>
 </nav>
