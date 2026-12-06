@@ -400,7 +400,7 @@ export class PositionDetailPage {
 
   /* ───────── more menu ───────── */
   protected readonly menuItems = computed<MenuItem<string>[]>(() => [
-    ...(this.canWrite() ? [{ value: 'move', label: 'Sposta su un altro conto', icon: 'swap_horiz' }] : []),
+    ...(this.canWrite() ? [{ value: 'move', label: "Sposta su un'altra piattaforma", icon: 'swap_horiz' }] : []),
     { value: 'export', label: 'Esporta storico', icon: 'download' },
     ...(this.canWrite() ? [{ value: 'delete', label: 'Elimina posizione', icon: 'delete', danger: true }] : []),
   ]);

@@ -90,7 +90,7 @@
 
     <mu-section-header title="Tasse e costi dell'operazione" />
     <mu-list>
-      <mu-list-item headline="Imposta di bollo" supporting="0,20% annuo · stimata" [value]="stampText()" valueSize="s">
+      <mu-list-item headline="Imposta di bollo" [supporting]="stamp().note" [value]="stampText()" valueSize="s">
         <mu-list-icon leading icon="receipt_long" tone="warning" />
       </mu-list-item>
       <mu-list-item headline="Tassazione plusvalenze" [supporting]="capitalGains().rate">

@@ -6,7 +6,7 @@ import { errorMessage } from '../../../../core/api/api-error';
 import { HoldingDto } from '../../../../core/data/portfolio.models';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { ProgressBar } from '../../../../shared/charts';
-import { formatEuro } from '../../../../shared/format';
+import { formatEuro, formatPercent } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { Button } from '../../../../shared/ui/button/button';
@@ -27,6 +27,16 @@ import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar
 import { fieldDate, isoDay, parseFieldDate } from '../../data/dates';
 import { TYPE_LABELS, instrumentInitials, instrumentNote, instrumentType } from '../../data/instruments';
 import { parseItNumber, toFieldText } from '../../data/parse-number';
+import {
+  LOSS_CARRY_FORWARD_YEARS,
+  STAMP_DUTY_PCT,
+  capitalGainsRatePct,
+  daysBetween,
+  realizedGain,
+  stampDutyProRata,
+  taxOnGain,
+  taxRegime,
+} from '../../data/tax-rules';
 import { KIND_LABEL, METHOD_LABEL, NO_PLATFORM, PlatformMark, platformMark } from '../../data/platforms';
 import { PositionsApi } from '../../data/positions-api';
 import { InstrumentDto, PlatformDto } from '../../data/positions.dto';
@@ -54,9 +64,7 @@ const NO_VENUE: Venue = {
   connectionId: null,
 };
 
-/** Italian stamp duty on financial products, yearly. */
-const STAMP_DUTY = 0.002;
-/** Italian financial transaction tax on Italian shares. */
+/** Italian financial transaction tax on Italian shares (not modelled by the backend's `domain/tax.rs`). */
 const TOBIN_TAX = 0.001;
 
 /** Category keys proposed by default for manual positions. */
@@ -255,14 +263,48 @@ export class NewPositionPage {
 
   private readonly gross = computed(() => (this.qty() > 0 && this.unitPrice() > 0 ? this.qty() * this.unitPrice() : 0));
 
-  /* ───────── taxes ───────── */
-  protected readonly stampDuty = computed(() => this.gross() * STAMP_DUTY);
+  /* ───────── taxes (same rules as the backend, see data/tax-rules.ts) ───────── */
+  private readonly regime = computed(() => taxRegime(this.instrument()?.taxRegime));
+  private readonly taxDay = computed(() => this.tradeDate() ?? isoDay(new Date()));
+  private readonly taxYear = computed(() => Number(this.taxDay().slice(0, 4)));
+
+  /** Stamp duty (IC-CRIPTO for crypto) pro rata on the days held this year: to 31/12, or up to the sale. */
+  protected readonly stamp = computed(() => {
+    const day = this.taxDay();
+    const year = this.taxYear();
+    const prefix = this.regime() === 'crypto' ? 'IC-CRIPTO ' : '';
+    const rate = `${prefix}${formatPercent(STAMP_DUTY_PCT, { decimals: 2 })} annuo`;
+    if (this.operation() === 'sell') {
+      const opened = this.existing()?.createdAt.slice(0, 10) ?? '';
+      const from = opened > `${year}-01-01` ? opened : `${year}-01-01`;
+      const days = Math.max(0, daysBetween(from, day));
+      return { note: `${rate} · fino alla vendita`, amount: stampDutyProRata(this.gross(), days, year) };
+    }
+    const days = daysBetween(day, `${year}-12-31`);
+    return { note: `${rate} · ${days} giorni quest'anno`, amount: stampDutyProRata(this.gross(), days, year) };
+  });
 
   protected readonly capitalGains = computed(() => {
-    const i = this.instrument();
-    if (i?.taxRegime === 'government_bond') return { rate: '12,5% · titoli di Stato', value: 'dal broker' };
-    if (i?.taxRegime === 'crypto' || i?.kind === 'crypto') return { rate: '33% · regime dichiarativo', value: 'in dichiarazione' };
-    return { rate: '26% · regime amministrato', value: 'dal broker' };
+    const regime = this.regime();
+    const year = this.taxYear();
+    const pct = capitalGainsRatePct(regime, year);
+    const ratePct = formatPercent(pct, { decimals: Number.isInteger(pct) ? 0 : 1 });
+    const rate =
+      regime === 'government_bond'
+        ? `${ratePct} · titoli di Stato`
+        : regime === 'crypto'
+          ? `${ratePct} · regime dichiarativo`
+          : `${ratePct} · regime amministrato`;
+    const where = regime === 'crypto' ? 'in dichiarazione' : 'dal broker';
+    const held = this.existing();
+    if (this.operation() !== 'sell' || !held?.avgPrice || !(this.gross() > 0)) return { rate, value: where };
+    // Estimate on this sell only: offsets against the year's other gains and losses are left to 5.4 Tasse.
+    const gain = realizedGain(this.qty(), this.unitPrice(), this.fee(), held.avgPrice);
+    if (gain <= 0) {
+      return { rate: `${rate} · minusvalenza recuperabile in ${LOSS_CARRY_FORWARD_YEARS} anni`, value: formatEuro(0, { decimals: 2 }) };
+    }
+    const tax = taxOnGain(gain, regime, year);
+    return { rate: `${rate} · su ${formatEuro(gain, { decimals: 2 })} di plusvalenza`, value: formatEuro(tax, { decimals: 2 }) };
   });
 
   protected readonly tobin = computed(() => {
@@ -329,7 +371,7 @@ export class NewPositionPage {
   });
 
   protected readonly totalText = computed(() => formatEuro(this.total(), { decimals: 2 }));
-  protected readonly stampText = computed(() => formatEuro(this.stampDuty(), { decimals: 2 }));
+  protected readonly stampText = computed(() => formatEuro(this.stamp().amount, { decimals: 2 }));
   protected readonly tobinText = computed(() => formatEuro(this.tobin().amount, { decimals: 2 }));
 
   protected readonly valid = computed(() => {
