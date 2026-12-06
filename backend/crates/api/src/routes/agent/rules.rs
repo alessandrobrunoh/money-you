@@ -24,7 +24,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::error::{ApiError, ApiResult};
+use crate::{
+    domain::format as fmt,
+    error::{ApiError, ApiResult},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -214,12 +217,14 @@ impl Rule {
                 format!("{} alle {time}", days.iter().map(|d| d.label()).collect::<Vec<_>>().join(", "))
             }
             TriggerSpec::Price { condition: PriceCondition::Move, value, window_hours, .. } => {
-                format!("Il prezzo si muove oltre il {value}% in {} ore", window_hours.unwrap_or(24))
+                format!("Il prezzo si muove oltre il {} in {} ore", fmt::pct(*value), window_hours.unwrap_or(24))
             }
-            TriggerSpec::Price { condition, value, .. } => format!("Il prezzo va {} {value} €", condition.label()),
+            TriggerSpec::Price { condition, value, .. } => {
+                format!("Il prezzo va {} {}", condition.label(), fmt::eur(*value))
+            }
             TriggerSpec::WeightDrift { threshold_pts, category_key } => match category_key {
-                Some(k) => format!("{k} si scosta dal target di almeno {threshold_pts} pt"),
-                None => format!("Una categoria si scosta dal target di almeno {threshold_pts} pt"),
+                Some(k) => format!("{k} si scosta dal target di almeno {} pt", fmt::short(*threshold_pts)),
+                None => format!("Una categoria si scosta dal target di almeno {} pt", fmt::short(*threshold_pts)),
             },
             TriggerSpec::News { min_impact, instrument_ids } if instrument_ids.is_empty() => {
                 format!("Notizia di impatto {} o superiore sui tuoi strumenti", min_impact.label())
@@ -393,6 +398,23 @@ mod tests {
         ok(json!({"type": "weight_drift", "thresholdPts": 2.5}), json!({"type": "suggest_rebalance"}));
         ok(json!({"type": "news", "minImpact": "high"}), json!({"type": "notify"}));
         assert_eq!(r.describe()["when"], "Il prezzo si muove oltre il 5% in 4 ore");
+    }
+
+    #[test]
+    fn descriptions_use_italian_numbers() {
+        let id = Uuid::now_v7();
+        let r = ok(
+            json!({"type": "price", "instrumentId": id, "condition": "below", "value": 88000.50}),
+            json!({"type": "notify"}),
+        );
+        assert_eq!(r.describe()["when"], "Il prezzo va sotto 88.000,50 €");
+        let r = ok(
+            json!({"type": "price", "instrumentId": id, "condition": "move", "value": 2.5}),
+            json!({"type": "notify"}),
+        );
+        assert_eq!(r.describe()["when"], "Il prezzo si muove oltre il 2,5% in 24 ore");
+        let r = ok(json!({"type": "weight_drift", "thresholdPts": 2.50}), json!({"type": "suggest_rebalance"}));
+        assert_eq!(r.describe()["when"], "Una categoria si scosta dal target di almeno 2,5 pt");
     }
 
     #[test]

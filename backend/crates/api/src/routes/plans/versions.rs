@@ -28,7 +28,7 @@ use crate::{
     auth::AuthUser,
     authz::{self, AccountCtx, Permission},
     domain::{
-        month,
+        format as fmt, month,
         valuation::{self, Allocation, money},
     },
     error::ApiResult,
@@ -377,7 +377,7 @@ async fn update(
         let items = load_items(&state.db, plan.id).await?;
         let total: Decimal = items.iter().map(|i| resolved_amount(i.pct, i.amount, monthly)).sum();
         if total > monthly {
-            return Err(invalid("monthlyAmount", format!("items total {total} exceeds the monthly amount")));
+            return Err(invalid("monthlyAmount", items_exceed(total, monthly)));
         }
         am.monthly_amount = Set(monthly);
     }
@@ -450,7 +450,7 @@ async fn put_targets(
     }
     let total: Decimal = req.targets.iter().map(|t| t.target_pct).sum();
     if total != Decimal::ONE_HUNDRED {
-        return Err(invalid("targets", format!("targets sum to {total}, expected 100")));
+        return Err(invalid("targets", format!("I target sommano {} invece di 100%", fmt::pct(total))));
     }
 
     let txn = state.db.begin().await?;
@@ -520,10 +520,7 @@ async fn put_items(
         total += resolved_amount(item.pct, item.amount, plan.monthly_amount);
     }
     if total > plan.monthly_amount {
-        return Err(invalid(
-            "items",
-            format!("items total {total} exceeds the monthly amount {}", plan.monthly_amount),
-        ));
+        return Err(invalid("items", items_exceed(total, plan.monthly_amount)));
     }
     check_catalog(&state.db, &req.items).await?;
 
@@ -808,9 +805,14 @@ pub(super) async fn check_submittable(db: &impl ConnectionTrait, plan: &plan_ver
     }
     let total: Decimal = items.iter().map(|i| resolved_amount(i.pct, i.amount, plan.monthly_amount)).sum();
     if total > plan.monthly_amount {
-        return Err(invalid("items", "items total exceeds the monthly amount"));
+        return Err(invalid("items", items_exceed(total, plan.monthly_amount)));
     }
     Ok(())
+}
+
+/// "Le voci sommano 1.200 €/mese, più dei 1.000 €/mese del piano".
+fn items_exceed(total: Decimal, monthly: Decimal) -> String {
+    format!("Le voci sommano {}, più dei {} del piano", fmt::eur_month(total), fmt::eur_month(monthly))
 }
 
 #[cfg(test)]
