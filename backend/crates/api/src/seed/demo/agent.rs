@@ -10,7 +10,11 @@
 //! - AI spend: 0,42 € is December to date and 2,60 € is November (7.1 vs 7.3 showed both as "this month").
 //! - Quiet hours 23:00–07:00 and 8 wakes per day follow the alarms screen (7.10).
 //! - The crypto pause proposed in Home/2.2/briefing is recorded as an applied suggestion for Bitcoin (the December
-//!   run shows Bitcoin "paused"; the weekly report lists the pause as applied).
+//!   run shows Bitcoin "paused"; the weekly report lists the pause as applied). The December briefing's crypto card
+//!   points (`suggestionId`) at an open follow-up from the 10:14 Bitcoin run, extending the pause to February, so
+//!   the demo briefing has an actionable card.
+//! - Automations use the canonical rule shapes of `routes::agent::rules` (see [`automation_specs`]); run steps are
+//!   numbered from 1 like the executor's.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -25,7 +29,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::Ctx;
-use crate::seed::{TODAY, at, date};
+use crate::{
+    routes::agent::rules,
+    seed::{TODAY, at, date},
+};
 
 pub async fn insert(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()> {
     let numbers = Numbers::compute(ctx);
@@ -34,10 +41,10 @@ pub async fn insert(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<
     let wakes = wakes(db, ctx, &automations).await?;
     articles(db, ctx).await?;
     let runs = runs(db, ctx, &wakes, &numbers).await?;
-    let reports = reports(db, ctx, &runs, &numbers).await?;
+    let suggestions = suggestions(db, ctx, &runs, &numbers).await?;
+    let reports = reports(db, ctx, &runs, &numbers, &suggestions).await?;
     predictions(db, ctx, &reports).await?;
     memory(db, ctx).await?;
-    suggestions(db, ctx, &runs, &numbers).await?;
     chat(db, ctx, &numbers).await?;
     notifications(db, ctx).await?;
     usage(db, ctx).await?;
@@ -159,17 +166,23 @@ async fn settings(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()
     Ok(())
 }
 
-async fn automations(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<HashMap<&'static str, Uuid>> {
-    let personal = ctx.account("personale")?;
-    let papa = ctx.person("papa")?;
-    let list: [(&str, &str, &str, Value, Value, Value, bool, Option<DateTime<FixedOffset>>); 7] = [
+/// One seeded automation: key, name, prompt, trigger, action, notify, enabled, last run.
+type AutomationSpec =
+    (&'static str, &'static str, &'static str, Value, Value, Value, bool, Option<DateTime<FixedOffset>>);
+
+/// The demo automations in the canonical rule shapes (`routes::agent::rules`, the same `POST
+/// /agent/automations/parse` produces), so they have a summary and can be edited. Rules without a canonical
+/// equivalent keep their meaning in the prompt: the news scan is a news trigger on the portfolio, the "±5%" alarm
+/// watches Bitcoin (the asset it fired on), the stale-data reminder is a daily 07:00 check that notifies.
+fn automation_specs(btc: Uuid, etfs: [Uuid; 5]) -> [AutomationSpec; 7] {
+    [
         (
             "morning",
             "Report del mattino",
             "Ogni mattina riassumi in 5 righe cosa è successo ai miei asset.",
-            json!({"type": "schedule", "cron": "0 7 * * *", "label": "Ogni giorno 07:00"}),
-            json!({"type": "report", "kind": "morning", "sources": 12}),
-            json!({"push": true, "inbox": true}),
+            json!({"type": "schedule", "time": "07:00"}),
+            json!({"type": "report", "kind": "morning", "maxLines": 5}),
+            json!({"channel": "push", "quietHoursFallback": "morning_report"}),
             true,
             Some(ts(TODAY, 7, 0)),
         ),
@@ -177,9 +190,9 @@ async fn automations(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result
             "weekly",
             "Briefing settimanale",
             "La domenica scrivi il briefing della settimana con le previsioni verificate.",
-            json!({"type": "schedule", "cron": "0 9 * * 0", "label": "Domenica 09:00"}),
+            json!({"type": "schedule", "time": "09:00", "days": ["sun"]}),
             json!({"type": "report", "kind": "weekly"}),
-            json!({"push": true, "inbox": true}),
+            json!({"channel": "push", "quietHoursFallback": "morning_report"}),
             true,
             Some(ts(TODAY, 9, 0)),
         ),
@@ -187,9 +200,9 @@ async fn automations(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result
             "news",
             "Notizie sui miei asset",
             "Leggi le notizie sui miei asset e avvisami solo se sono rilevanti.",
-            json!({"type": "schedule", "every_hours": 2, "label": "Ogni 2 ore, solo se rilevanti"}),
-            json!({"type": "news_scan", "min_impact": "medium"}),
-            json!({"push": "only_if_relevant", "night": "morning_report"}),
+            json!({"type": "news", "minImpact": "medium"}),
+            json!({"type": "notify"}),
+            json!({"channel": "push", "quietHoursFallback": "morning_report"}),
             true,
             Some(ts(date(2026, 12, 5), 18, 30)),
         ),
@@ -197,9 +210,9 @@ async fn automations(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result
             "volatility",
             "Allarme volatilità",
             "Se un mio asset si muove oltre il 5%, capisci perché e dimmi se cambia qualcosa.",
-            json!({"type": "price_move", "threshold_pct": 5, "window_hours": 4, "label": "Movimenti oltre ±5%"}),
-            json!({"type": "investigate", "read_sources": 3}),
-            json!({"push": true}),
+            json!({"type": "price", "instrumentId": btc, "condition": "move", "value": 5.0, "windowHours": 4}),
+            json!({"type": "notify"}),
+            json!({"channel": "push", "quietHoursFallback": "morning_report"}),
             true,
             Some(ts(TODAY, 10, 14)),
         ),
@@ -207,9 +220,9 @@ async fn automations(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result
             "reminder",
             "Promemoria aggiornamento",
             "Ricordami di aggiornare i dati quando una piattaforma è ferma da 30 giorni.",
-            json!({"type": "stale_data", "days": 30, "label": "Dopo 30 giorni senza dati"}),
-            json!({"type": "remind"}),
-            json!({"push": true}),
+            json!({"type": "schedule", "time": "07:00"}),
+            json!({"type": "notify", "maxLines": 1}),
+            json!({"channel": "push", "maxLines": 1, "quietHoursFallback": "morning_report"}),
             true,
             Some(ts(TODAY, 7, 0)),
         ),
@@ -217,9 +230,9 @@ async fn automations(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result
             "opportunities",
             "Cerca opportunità",
             "Ogni lunedì cerca ETF più economici di quelli che ho.",
-            json!({"type": "schedule", "cron": "0 8 * * 1", "label": "Ogni lunedì"}),
-            json!({"type": "research", "topic": "cheaper_alternatives"}),
-            json!({"inbox": true}),
+            json!({"type": "schedule", "time": "08:00", "days": ["mon"]}),
+            json!({"type": "report", "kind": "special"}),
+            json!({"channel": "report_only", "quietHoursFallback": "morning_report"}),
             false,
             None,
         ),
@@ -227,16 +240,27 @@ async fn automations(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result
             "etf-news",
             "Notizie importanti sugli ETF",
             "Se esce una notizia importante su un ETF che ho, leggila e dimmi in 3 righe se cambia qualcosa per il mio piano.",
-            json!({"type": "news", "min_impact": "medium", "instruments": ["VWCE", "ISPY", "GRID", "SMH", "UFO"],
-                "label": "Notizia di impatto medio o alto su FTSE All-World e sui 4 ETF tematici"}),
-            json!({"type": "investigate", "read_sources": 3, "max_per_day": 2, "read_only": true}),
-            json!({"push": {"lines": 3}, "night": "morning_report"}),
+            json!({"type": "news", "minImpact": "medium", "instrumentIds": etfs}),
+            json!({"type": "notify", "maxLines": 3}),
+            json!({"channel": "push", "maxLines": 3, "quietHoursFallback": "morning_report"}),
             true,
             Some(ts(date(2026, 12, 4), 11, 20)),
         ),
-    ];
+    ]
+}
+
+async fn automations(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<HashMap<&'static str, Uuid>> {
+    let personal = ctx.account("personale")?;
+    let papa = ctx.person("papa")?;
+    let etf = |t: &str| ctx.catalog.instrument(t);
+    let etfs = [etf("VWCE")?, etf("ISPY")?, etf("GRID")?, etf("SMH")?, etf("UFO")?];
     let mut ids = HashMap::new();
-    for (key, name, prompt, trigger, action, notify, enabled, last_run) in list {
+    for (key, name, prompt, trigger, action, notify, enabled, last_run) in
+        automation_specs(ctx.catalog.instrument("BTC")?, etfs)
+    {
+        // Store the normalised form the API itself writes.
+        let rule = rules::parse_rule(&trigger, &action, Some(&notify), true)
+            .map_err(|e| anyhow::anyhow!("demo automation `{key}` is not a valid rule: {e:?}"))?;
         let row = automations::ActiveModel {
             id: Set(Uuid::now_v7()),
             household_id: Set(ctx.household),
@@ -244,9 +268,9 @@ async fn automations(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result
             owner_person_id: Set(papa),
             name: Set(name.into()),
             prompt: Set(prompt.into()),
-            trigger: Set(trigger),
-            action: Set(action),
-            notify: Set(notify),
+            trigger: Set(rule.trigger_json()),
+            action: Set(rule.action_json()),
+            notify: Set(rule.notify_json()),
             enabled: Set(enabled),
             last_run_at: Set(last_run),
             created_at: Set(ts(date(2026, 3, 2), 21, 0)),
@@ -426,11 +450,12 @@ async fn run(
     }
     .insert(db)
     .await?;
-    for (position, (title, detail, ms)) in steps.iter().enumerate() {
+    // Positions are 1-based, as the run executor writes them.
+    for (position, (title, detail, ms)) in (1..).zip(steps) {
         agent_run_steps::ActiveModel {
             id: Set(Uuid::now_v7()),
             run_id: Set(row.id),
-            position: Set(position as i32),
+            position: Set(position),
             title: Set((*title).into()),
             detail: Set(Some(detail.clone())),
             duration_ms: Set(*ms),
@@ -601,7 +626,13 @@ async fn report(
     .id)
 }
 
-async fn reports(db: &impl ConnectionTrait, ctx: &Ctx<'_>, runs: &RunIds, n: &Numbers) -> anyhow::Result<ReportIds> {
+async fn reports(
+    db: &impl ConnectionTrait,
+    ctx: &Ctx<'_>,
+    runs: &RunIds,
+    n: &Numbers,
+    suggestions: &SuggestionIds,
+) -> anyhow::Result<ReportIds> {
     let adherence = 94;
     let week_pct = pct2((n.week_gain() - n.week_contributions) / n.week_start * Decimal::ONE_HUNDRED);
     let morning_body = json!({
@@ -746,13 +777,15 @@ async fn reports(db: &impl ConnectionTrait, ctx: &Ctx<'_>, runs: &RunIds, n: &Nu
         ],
         "actions": [
             {"id": "crypto", "title": format!("Crypto al {}%, target 4%", pct(crypto_weight)),
-             "body": "Bitcoin in pausa per 2 mesi: con i nuovi versamenti la crypto torna nella tolleranza senza vendere.",
-             "visual": {"kind": "target", "value": crypto_weight, "max": 8, "target": 4}, "cta": "Applica pausa",
-             "appliedText": "Acquisti di Bitcoin in pausa fino a gennaio", "suggestionKind": "pause_plan_items"},
+             "body": "Bitcoin è già in pausa fino a gennaio: estendi la pausa a febbraio e con i nuovi versamenti la crypto torna nella tolleranza senza vendere.",
+             "visual": {"kind": "target", "value": crypto_weight, "max": 8, "target": 4}, "cta": "Estendi pausa",
+             "appliedText": "Acquisti di Bitcoin in pausa fino a febbraio", "suggestionKind": "pause_plan_items",
+             "suggestionId": suggestions.extend_pause},
             {"id": "macbook", "title": "MacBook in ritardo",
              "body": "Con 40 €/mese arrivi nel 2030. Sposta 20 €/mese dal Trading per avvicinarti a giugno.",
              "visual": {"kind": "wavy", "value": 37.5}, "cta": "Sposta 20 €",
-             "appliedText": "20 €/mese spostati dal Trading al MacBook", "suggestionKind": "goal_funding_change"},
+             "appliedText": "20 €/mese spostati dal Trading al MacBook", "suggestionKind": "goal_funding_change",
+             "suggestionId": suggestions.macbook},
             {"id": "cash", "title": "Liquidità oltre il fondo emergenza",
              "body": "Circa 1.000 € oltre il fondo emergenza sono sul conto corrente allo 0%. Il salvadanaio rende il 2,25%.",
              "visual": {"kind": "split", "segments": [{"value": 3600, "label": "Fondo emergenza"}, {"value": 1086, "label": "Oltre il fondo"}]},
@@ -879,7 +912,20 @@ async fn memory(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()> 
     Ok(())
 }
 
-async fn suggestions(db: &impl ConnectionTrait, ctx: &Ctx<'_>, runs: &RunIds, n: &Numbers) -> anyhow::Result<()> {
+/// Suggestions the December briefing's cards point at.
+struct SuggestionIds {
+    /// Open: extend the Bitcoin pause to February (the December–January pause is already applied).
+    extend_pause: Uuid,
+    /// Open: move 20 €/month from Trading to the MacBook.
+    macbook: Uuid,
+}
+
+async fn suggestions(
+    db: &impl ConnectionTrait,
+    ctx: &Ctx<'_>,
+    runs: &RunIds,
+    n: &Numbers,
+) -> anyhow::Result<SuggestionIds> {
     let personal = Some(ctx.account("personale")?);
     let papa = ctx.person("papa")?;
     let etf_gap = ((dec!(44)
@@ -892,9 +938,9 @@ async fn suggestions(db: &impl ConnectionTrait, ctx: &Ctx<'_>, runs: &RunIds, n:
         * n.total
         / Decimal::ONE_HUNDRED)
         .round_dp(0);
-    let list: [(Option<Uuid>, &str, String, &str, Value, &str, Option<NaiveDate>, NaiveDate); 7] = [
+    let list: [(Option<Uuid>, &str, String, &str, Value, &str, Option<NaiveDate>, NaiveDate); 8] = [
         (
-            Some(runs.btc),
+            None,
             "pause_plan_items",
             "Metti in pausa Bitcoin per 2 mesi".into(),
             "Crypto sopra il target: con i nuovi versamenti torna nella tolleranza senza vendere.",
@@ -902,6 +948,17 @@ async fn suggestions(db: &impl ConnectionTrait, ctx: &Ctx<'_>, runs: &RunIds, n:
             "applied",
             Some(date(2026, 12, 3)),
             date(2026, 12, 1),
+        ),
+        (
+            Some(runs.btc),
+            "pause_plan_items",
+            "Estendi a febbraio la pausa di Bitcoin".into(),
+            "Anche dopo il calo la crypto resta sopra il target: un mese di pausa in più la riporta nella tolleranza \
+             senza vendere.",
+            json!({"planItems": ["Bitcoin"], "months": ["2027-02"]}),
+            "open",
+            None,
+            TODAY,
         ),
         (
             Some(runs.weekly),
@@ -964,8 +1021,10 @@ async fn suggestions(db: &impl ConnectionTrait, ctx: &Ctx<'_>, runs: &RunIds, n:
             date(2026, 10, 30),
         ),
     ];
+    let mut extend_pause = None;
+    let mut macbook = None;
     for (run_id, kind, title, body, payload, status, resolved, created) in list {
-        suggestions::ActiveModel {
+        let row = suggestions::ActiveModel {
             id: Set(Uuid::now_v7()),
             household_id: Set(ctx.household),
             account_id: Set(personal),
@@ -977,13 +1036,20 @@ async fn suggestions(db: &impl ConnectionTrait, ctx: &Ctx<'_>, runs: &RunIds, n:
             status: Set(status.into()),
             resolved_by: Set(resolved.map(|_| papa)),
             resolved_at: Set(resolved.map(|d| ts(d, 20, 15))),
-            created_at: Set(ts(created, 7, 5)),
+            // Proposals of the 10:14 Bitcoin run come right after it; the others with the morning report.
+            created_at: Set(if run_id == Some(runs.btc) { ts(created, 10, 15) } else { ts(created, 7, 5) }),
             ..Default::default()
         }
         .insert(db)
         .await?;
+        match kind {
+            "pause_plan_items" if status == "open" => extend_pause = Some(row.id),
+            "goal_funding_change" => macbook = Some(row.id),
+            _ => {}
+        }
     }
-    Ok(())
+    let missing = || anyhow::anyhow!("demo seed: briefing suggestion missing");
+    Ok(SuggestionIds { extend_pause: extend_pause.ok_or_else(missing)?, macbook: macbook.ok_or_else(missing)? })
 }
 
 /// "Ho 1.000 € da investire": allocate new money to the categories under target, then recompute adherence.
@@ -1333,8 +1399,33 @@ async fn audit(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{it, pct};
+    use super::{automation_specs, it, pct, rules};
     use rust_decimal::dec;
+    use uuid::Uuid;
+
+    #[test]
+    fn demo_automations_are_canonical_rules() {
+        let btc = Uuid::now_v7();
+        let etfs = [(); 5].map(|_| Uuid::now_v7());
+        for (key, _, _, trigger, action, notify, _, _) in automation_specs(btc, etfs) {
+            let rule = rules::parse_rule(&trigger, &action, Some(&notify), true)
+                .unwrap_or_else(|e| panic!("automation `{key}` is not canonical: {e:?}"));
+            // Already in normalised form: storing it changes nothing, and it has a summary.
+            assert_eq!(rule.trigger_json(), trigger, "{key}");
+            assert_eq!(rule.action_json(), action, "{key}");
+            assert_eq!(rule.notify_json(), notify, "{key}");
+            assert!(rule.describe()["when"].is_string(), "{key}");
+        }
+        let specs = automation_specs(btc, etfs);
+        let when = |key: &str| {
+            let (_, _, _, t, a, n, _, _) = specs.iter().find(|s| s.0 == key).unwrap();
+            rules::parse_rule(t, a, Some(n), true).unwrap().describe()["when"].clone()
+        };
+        assert_eq!(when("morning"), "Ogni giorno alle 07:00");
+        assert_eq!(when("weekly"), "dom alle 09:00");
+        assert_eq!(when("volatility"), "Il prezzo si muove oltre il 5% in 4 ore");
+        assert_eq!(when("etf-news"), "Notizia di impatto medio o superiore su 5 strumenti");
+    }
 
     #[test]
     fn italian_numbers() {
