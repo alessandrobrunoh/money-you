@@ -1,6 +1,6 @@
 <!-- Dimmed Home behind the sheet (decorative: inert, hidden from assistive tech). -->
 <div class="backdrop" inert aria-hidden="true">
-  <mu-top-app-bar variant="large" titleSize="m" title="Ciao, Marco" [handleLeading]="false">
+  <mu-top-app-bar variant="large" titleSize="m" [title]="'Ciao, ' + household.me().name" [handleLeading]="false">
     <button mu-icon-button icon="notifications" label="Notifiche"></button>
   </mu-top-app-bar>
   <mu-page>
