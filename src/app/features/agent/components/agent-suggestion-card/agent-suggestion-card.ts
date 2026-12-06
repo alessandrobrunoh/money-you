@@ -1,13 +1,12 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
-import { ApiError, errorMessage } from '../../../../core/api/api-error';
+import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
-import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Card } from '../../../../shared/ui/card/card';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { Shape } from '../../../../shared/ui/shape/shape';
-import { TextField } from '../../../../shared/ui/text-field/text-field';
+import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 import { MU_TONES } from '../../../../shared/ui/tone/tone';
 import { AgentApi } from '../../data/agent-api';
 import type { ApplySuggestionDto, SuggestionDto } from '../../data/agent.dto';
@@ -26,14 +25,18 @@ const KIND_ICON: Record<string, string> = {
   cash_options: 'account_balance',
 };
 
+/** `ignoredUntil` from this year on means "never again" (the server stores it as 9999-12-31). */
+const FOREVER_YEAR = 9000;
+
 /**
- * A proposal of the agent (D9: it proposes, a person with `agent.approve` decides). "Ignora" dismisses it; "Applica"
- * records the decision through the API (asking for the password when the server wants a fresh strong
- * authentication) and points to the screen where the person makes the change: nothing is executed for them.
+ * A proposal of the agent (D9: it proposes, a person with `agent.approve` decides). "Ignora" dismisses it and
+ * snoozes the kind until next month; "Applica" records the decision through the API (confirming the person's
+ * identity when the server wants a fresh strong authentication) and points to the screen where the person makes the
+ * change: nothing is executed for them.
  */
 @Component({
   selector: 'mu-agent-suggestion-card',
-  imports: [Card, Shape, Icon, Button, BottomSheet, TextField],
+  imports: [Card, Shape, Icon, Button, StrongAuthSheet],
   template: `
     @let s = suggestion();
     <mu-card [gap]="10" [class.resolved]="state() !== 'open'">
@@ -58,7 +61,7 @@ const KIND_ICON: Record<string, string> = {
       } @else {
         <div class="status" role="status">
           <mu-icon [name]="state() === 'applied' ? 'check_circle' : 'do_not_disturb_on'" [size]="20" />
-          <span class="status-text">{{ next()?.description ?? statusLabel[state()] }}</span>
+          <span class="status-text">{{ next()?.description ?? statusText() }}</span>
           @if (next(); as n) {
             <button mu-button="text" size="xs" (click)="open(n.link)">{{ n.title }}</button>
           }
@@ -66,21 +69,7 @@ const KIND_ICON: Record<string, string> = {
       }
     </mu-card>
 
-    <mu-bottom-sheet [(open)]="authOpen" title="Conferma la tua identità">
-      <p class="mu-body-m sheet-text">Per approvare una proposta dell'agente inserisci la password.</p>
-      <mu-text-field
-        label="Password"
-        type="password"
-        autocomplete="current-password"
-        [(value)]="password"
-        [error]="authError()"
-        (enter)="confirm()"
-      />
-      <ng-container actions>
-        <button mu-button="outlined" size="m" (click)="authOpen.set(false)">Annulla</button>
-        <button mu-button size="m" [disabled]="!password() || busy()" (click)="confirm()">Conferma</button>
-      </ng-container>
-    </mu-bottom-sheet>
+    <mu-strong-auth-sheet message="Per approvare una proposta dell'agente inserisci la password." />
   `,
   styles: `
     :host {
@@ -100,8 +89,7 @@ const KIND_ICON: Record<string, string> = {
       letter-spacing: 0.1px;
       color: var(--mu-on-surface);
     }
-    .body,
-    .sheet-text {
+    .body {
       margin: 0;
       font-size: 14px;
       line-height: 20px;
@@ -157,49 +145,40 @@ export class AgentSuggestionCard {
     return s.accountId ? this.session.can('agent.approve', s.accountId) : this.agent.isAdmin();
   });
 
-  protected readonly local = signal<SuggestionDto['status'] | null>(null);
-  protected readonly state = computed(() => this.local() ?? this.suggestion().status);
+  /** The suggestion as last saved: the input, replaced by what "Applica" / "Ignora" returned. */
+  private readonly saved = signal<SuggestionDto | null>(null);
+  private readonly current = computed(() => this.saved() ?? this.suggestion());
+  protected readonly state = computed(() => this.current().status);
+  protected readonly statusText = computed(() => {
+    const s = this.current();
+    if (s.status !== 'ignored' || !s.ignoredUntil) return this.statusLabel[s.status];
+    return new Date(s.ignoredUntil).getFullYear() >= FOREVER_YEAR
+      ? 'Ignorata: non te la ripropongo più'
+      : 'Ignorata: non te la ripropongo questo mese';
+  });
   protected readonly next = signal<ApplySuggestionDto['nextStep'] | null>(null);
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
 
-  protected readonly authOpen = signal(false);
-  protected readonly password = signal('');
-  protected readonly authError = signal<string | null>(null);
+  /** Asks for the password (or authenticator code) when "Applica" needs a recent strong authentication. */
+  private readonly auth = viewChild.required(StrongAuthSheet);
 
   protected async ignore(): Promise<void> {
     await this.run(async () => {
-      const saved = await this.agent.ignoreSuggestion(this.suggestion().id);
-      this.local.set(saved.status);
+      const saved = await this.agent.ignoreSuggestion(this.suggestion().id, 'month');
+      this.saved.set(saved);
       this.resolved.emit(saved);
     });
   }
 
   protected async apply(): Promise<void> {
     await this.run(async () => {
-      const res = await this.agent.applySuggestion(this.suggestion().id);
+      const res = await this.auth().run(() => this.agent.applySuggestion(this.suggestion().id));
+      if (res === undefined) return; // identity check cancelled
       this.next.set(res.nextStep);
-      this.local.set(res.suggestion.status);
+      this.saved.set(res.suggestion);
       this.resolved.emit(res.suggestion);
     });
-  }
-
-  /** Strong authentication, then one retry of "Applica". */
-  protected async confirm(): Promise<void> {
-    if (!this.password() || this.busy()) return;
-    this.busy.set(true);
-    this.authError.set(null);
-    try {
-      await this.session.strongAuth({ password: this.password() });
-    } catch (err) {
-      this.authError.set(ApiError.from(err).message === 'invalid_credentials' ? 'Password non corretta.' : errorMessage(err));
-      this.busy.set(false);
-      return;
-    }
-    this.busy.set(false);
-    this.authOpen.set(false);
-    this.password.set('');
-    await this.apply();
   }
 
   protected open(link: string): void {
@@ -213,11 +192,7 @@ export class AgentSuggestionCard {
     try {
       await action();
     } catch (err) {
-      if (err instanceof ApiError && err.needsStrongAuth) {
-        this.authOpen.set(true);
-      } else {
-        this.error.set(errorMessage(err));
-      }
+      this.error.set(errorMessage(err));
     } finally {
       this.busy.set(false);
     }

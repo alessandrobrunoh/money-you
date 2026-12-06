@@ -108,8 +108,13 @@ export interface SuggestionDto {
   status: 'open' | 'ignored' | 'applied' | 'expired';
   resolvedBy: string | null;
   resolvedAt: string | null;
+  /** Until then the agent does not propose this kind again on this account (set by a snoozed "Ignora"). */
+  ignoredUntil: string | null;
   createdAt: string;
 }
+
+/** `POST /agent/suggestions/{id}/ignore { snooze }`: `month` until the 1st of next month, or `forever`. */
+export type SuggestionSnooze = 'month' | 'forever';
 
 export interface ApplySuggestionDto {
   suggestion: SuggestionDto;

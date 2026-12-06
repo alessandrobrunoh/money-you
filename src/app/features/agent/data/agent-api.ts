@@ -20,6 +20,7 @@ import {
   RunSummaryDto,
   SettingsDto,
   SuggestionDto,
+  SuggestionSnooze,
   ThreadDto,
   UpdateSettingsDto,
   WakeDto,
@@ -158,8 +159,9 @@ export class AgentApi {
     return this.client.post<ApplySuggestionDto>(`/agent/suggestions/${id}/apply`);
   }
 
-  ignoreSuggestion(id: string): Promise<SuggestionDto> {
-    return this.client.post<SuggestionDto>(`/agent/suggestions/${id}/ignore`);
+  /** "Ignora"; with `snooze` the agent also stops proposing this kind on the account for a month or for good. */
+  ignoreSuggestion(id: string, snooze?: SuggestionSnooze): Promise<SuggestionDto> {
+    return this.client.post<SuggestionDto>(`/agent/suggestions/${id}/ignore`, snooze ? { snooze } : {});
   }
 
   threads(): Promise<ThreadDto[]> {

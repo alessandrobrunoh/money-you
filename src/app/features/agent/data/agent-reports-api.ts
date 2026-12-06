@@ -12,6 +12,7 @@ import type {
   ReportKindDto,
   ReportSummaryDto,
   SuggestionDto,
+  SuggestionSnooze,
 } from './agent-reports.dto';
 
 /**
@@ -84,8 +85,9 @@ export class AgentReportsApi {
     return httpResource<SuggestionDto[]>(() => (this.me() ? api('/agent/suggestions') : undefined));
   }
 
-  ignoreSuggestion(id: string): Promise<SuggestionDto> {
-    return this.client.post<SuggestionDto>(`/agent/suggestions/${id}/ignore`);
+  /** "Ignora"; with `snooze` the agent also stops proposing this kind on the account for a month or for good. */
+  ignoreSuggestion(id: string, snooze?: SuggestionSnooze): Promise<SuggestionDto> {
+    return this.client.post<SuggestionDto>(`/agent/suggestions/${id}/ignore`, snooze ? { snooze } : {});
   }
 
   /** Needs `agent.approve` on the suggestion's account and a recent strong authentication. */
