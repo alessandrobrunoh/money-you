@@ -1,4 +1,83 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">6.2</p>
-  <h1 class="mu-headline-m">Nuovo obiettivo</h1>
-</section>
+<mu-top-app-bar title="Nuovo obiettivo" leading="close" backLink="/goals" leadingLabel="Chiudi" />
+
+<mu-page [gap]="16">
+  <span class="mu-label-m mu-text-variant" aria-hidden="true">Icona</span>
+  <mu-icon-picker label="Icona" [options]="icons" [(value)]="icon" />
+
+  <mu-text-field label="Nome" placeholder="Es. Giappone 2027" [(value)]="name" />
+
+  <div class="field-row">
+    <mu-text-field
+      label="Importo"
+      inputmode="decimal"
+      placeholder="0 €"
+      [error]="amountError()"
+      [(value)]="amountText"
+    />
+    <div #deadlineAnchor class="deadline">
+      <mu-text-field
+        label="Entro"
+        readonly
+        trailingIcon="calendar_month"
+        trailingAction
+        trailingLabel="Scegli la scadenza"
+        [value]="deadlineLabel()"
+        (trailingClick)="deadlineMenu.toggle()"
+      />
+    </div>
+    <mu-menu
+      #deadlineMenu
+      label="Scadenza"
+      align="end"
+      [anchor]="deadlineAnchor"
+      [items]="deadlines"
+      [selected]="deadlineKey()"
+      (itemSelect)="deadlineKey.set($event.value)"
+    />
+  </div>
+
+  <h2 class="mu-title-m">Da dove arrivano i soldi</h2>
+  <mu-chip-set label="Da dove arrivano i soldi" multiple bleed [options]="sourceOptions" [(values)]="sources" />
+
+  <mu-card [gap]="8">
+    <div class="monthly-head">
+      <span class="mu-title-m" id="monthly-label">Accantonamento mensile</span>
+      <span class="monthly-value">{{ monthly() }} €</span>
+    </div>
+    <mu-slider
+      labelledby="monthly-label"
+      [max]="500"
+      [step]="10"
+      [format]="euro"
+      [labels]="['0 €', '250 €', '500 €']"
+      [(value)]="monthly"
+    />
+  </mu-card>
+
+  <mu-card [tone]="planTone()" [radius]="32" [gap]="10" aria-live="polite">
+    <div class="plan-head">
+      <mu-list-icon
+        [icon]="plan().onTime ? 'event_available' : 'event_busy'"
+        shape="cookie"
+        [tone]="planTone()"
+        filled
+        [size]="44"
+        [iconSize]="22"
+      />
+      <span class="plan-title">{{ plan().title }}</span>
+    </div>
+    <p class="mu-body-m plan-text">{{ plan().text }}</p>
+    <mu-progress-bar
+      [value]="plan().progress"
+      [thickness]="10"
+      [color]="planColor()"
+      trackColor="rgb(255 255 255 / 67%)"
+      [target]="100"
+      ariaLabel="Tempo per arrivarci rispetto alla scadenza"
+    />
+  </mu-card>
+</mu-page>
+
+<mu-bottom-actions>
+  <button mu-button size="l" full [disabled]="!canCreate()" (click)="create()">Crea obiettivo</button>
+</mu-bottom-actions>

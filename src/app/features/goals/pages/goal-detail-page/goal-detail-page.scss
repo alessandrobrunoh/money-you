@@ -1,9 +1,45 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+h2 {
+  margin: 0;
+}
+
+.hero-pct {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: normal;
+}
+
+/* 6.3 metric values are 16px semibold (mu-stat-tile only has 22/24px sizes). */
+.metric {
+  display: block;
+  font-size: 16px;
+  line-height: normal;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+
+.projection-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scenarios {
+  --mu-list-item-padding: 12px 16px;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.sheet-text {
+  margin: 0;
 }

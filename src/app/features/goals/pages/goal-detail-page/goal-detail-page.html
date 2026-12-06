@@ -1,4 +1,85 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">6.3</p>
-  <h1 class="mu-headline-m">Dettaglio obiettivo</h1>
-</section>
+@if (goal(); as g) {
+  <mu-top-app-bar [title]="g.name" backLink="/goals">
+    <a mu-icon-button icon="edit" label="Modifica obiettivo" routerLink="/goals/new"></a>
+    <button mu-icon-button icon="more_vert" label="Altre opzioni" (click)="moreMenu.toggle()"></button>
+    <mu-menu #moreMenu label="Altre opzioni" align="end" [items]="menuItems" (itemSelect)="onMenu($event.value)" />
+  </mu-top-app-bar>
+
+  <mu-page>
+    <mu-card [tone]="g.tone" [radius]="40" [padding]="24" [gap]="12" align="center">
+      <mu-progress-ring
+        [value]="progress()"
+        [size]="180"
+        [thickness]="12.6"
+        [color]="color()"
+        trackColor="var(--mu-surface-container-lowest)"
+        [ariaLabel]="'Avanzamento ' + g.name"
+        [valueText]="pct()"
+      >
+        <mu-list-icon [icon]="g.icon" [shape]="g.shape" [tone]="g.tone" filled [size]="104" [iconSize]="48" />
+      </mu-progress-ring>
+      <span class="hero-pct">{{ pct() }} raggiunto</span>
+      <mu-badge tone="glass">{{ g.account }}</mu-badge>
+    </mu-card>
+
+    <mu-stat-grid [columns]="3">
+      <mu-stat-tile label="Accantonato">
+        <span value class="metric">{{ g.saved | euro }}</span>
+      </mu-stat-tile>
+      <mu-stat-tile label="Mancano">
+        <span value class="metric">{{ missing() | euro }}</span>
+      </mu-stat-tile>
+      <mu-stat-tile label="Scadenza" [sub]="g.deadlineNote">
+        <span value class="metric">{{ g.deadline }}</span>
+      </mu-stat-tile>
+    </mu-stat-grid>
+
+    <mu-card [gap]="10">
+      <div class="projection-head">
+        <h2 class="mu-title-m">Proiezione</h2>
+        <span class="mu-body-s mu-text-variant">{{ projectionSub() }}</span>
+      </div>
+      <mu-line-chart
+        [height]="130"
+        [min]="0"
+        [max]="chartMax()"
+        [series]="series()"
+        [references]="references()"
+        [ariaLabel]="'Proiezione di ' + g.name"
+      />
+      <mu-list surface="lowest" [radius]="16" class="scenarios">
+        @for (s of g.scenarios; track s.label) {
+          <mu-list-item [headline]="s.label" headlineStyle="dense" [value]="s.reachedBy" valueSize="s" [valueTone]="s.tone">
+            <span leading class="dot" [style.background]="s.color"></span>
+          </mu-list-item>
+        }
+      </mu-list>
+    </mu-card>
+
+    <mu-callout [tone]="g.advice.tone" [icon]="g.advice.icon" [title]="g.advice.title">{{ g.advice.text }}</mu-callout>
+  </mu-page>
+
+  <mu-bottom-actions row>
+    <a mu-button="outlined" size="m" routerLink="/goals/new">Modifica</a>
+    <button mu-button size="m" icon="add" (click)="addOpen.set(true)">Aggiungi soldi</button>
+  </mu-bottom-actions>
+
+  <mu-bottom-sheet [(open)]="addOpen" title="Aggiungi soldi">
+    <p class="mu-body-m mu-text-variant sheet-text">
+      Versamento una tantum su {{ g.name }}. Mancano {{ missing() | euro }}.
+    </p>
+    <mu-chip-set label="Importo" wrap [options]="addOptions" [(value)]="addAmount" />
+    <ng-container actions>
+      <button mu-button="outlined" size="m" (click)="addOpen.set(false)">Annulla</button>
+      <button mu-button size="m" (click)="confirmAdd()">Aggiungi {{ addAmount() | euro }}</button>
+    </ng-container>
+  </mu-bottom-sheet>
+} @else {
+  <mu-top-app-bar title="Obiettivo" backLink="/goals" />
+  <mu-page>
+    <mu-callout tone="secondary" icon="info" title="Obiettivo non trovato">
+      Potrebbe essere stato eliminato.
+      <ng-container actions><a mu-button="text" routerLink="/goals">Torna agli obiettivi</a></ng-container>
+    </mu-callout>
+  </mu-page>
+}

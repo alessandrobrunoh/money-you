@@ -1,4 +1,30 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">6.1</p>
-  <h1 class="mu-headline-m">Obiettivi</h1>
-</section>
+<mu-top-app-bar variant="large" leading="none" title="Obiettivi" subtitle="Famiglia · 4 conti">
+  <button mu-icon-button icon="sort" label="Ordina obiettivi" (click)="sortMenu.toggle()"></button>
+  <mu-menu
+    #sortMenu
+    label="Ordina obiettivi"
+    align="end"
+    [items]="sortItems"
+    [selected]="sort()"
+    (itemSelect)="sort.set($event.value)"
+  />
+</mu-top-app-bar>
+
+<mu-page fab>
+  <mu-stat-grid [columns]="3">
+    <mu-stat-tile tone="primary" size="m" label="Accantonati" [value]="store.totalSaved() | euro" />
+    <mu-stat-tile size="m" label="Al mese" [value]="store.totalMonthly() | euro" />
+    <mu-stat-tile
+      tone="success"
+      size="m"
+      label="In linea"
+      [value]="store.onTrackCount() + ' su ' + store.goals().length"
+    />
+  </mu-stat-grid>
+
+  @for (goal of goals(); track goal.id) {
+    <mu-goal-card [goal]="goal" />
+  }
+</mu-page>
+
+<a mu-fab icon="add" label="Nuovo obiettivo" float="above-nav" routerLink="/goals/new"></a>

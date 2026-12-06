@@ -1,9 +1,4 @@
 :host {
-  display: block;
-}
-
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
 }

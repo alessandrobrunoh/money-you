@@ -1,9 +1,52 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
+h2 {
+  margin: 0;
+}
+
+.field-row {
+  display: flex;
   gap: 8px;
+
+  > mu-text-field,
+  > .deadline {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+.monthly-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.monthly-value {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: normal;
+  color: var(--mu-primary);
+}
+
+.plan-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.plan-title {
+  flex: 1 1 0;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: normal;
+}
+
+.plan-text {
+  margin: 0;
+  line-height: 20px;
 }
