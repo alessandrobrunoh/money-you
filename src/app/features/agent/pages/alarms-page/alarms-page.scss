@@ -37,6 +37,31 @@
   gap: 12px;
 }
 
+button.quiet-text {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 3px solid var(--mu-primary);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+.inline-error {
+  margin: 0;
+}
+
 .quiet-text {
   flex: 1 1 0;
   display: flex;

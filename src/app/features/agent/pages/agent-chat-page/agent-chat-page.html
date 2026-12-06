@@ -43,5 +43,8 @@
 
 <footer class="composer">
   <mu-prompt-field layout="bar" placeholder="Chiedi all'agente…" label="Chiedi all'agente" [(value)]="draft" (send)="send($event)" />
+  @if (error(); as e) {
+    <p class="disclaimer error" role="alert">{{ e }}</p>
+  }
   <p class="disclaimer">Informazioni generali, non consulenza personalizzata.</p>
 </footer>

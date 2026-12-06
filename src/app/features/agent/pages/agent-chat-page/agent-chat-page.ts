@@ -1,14 +1,6 @@
-import {
-  afterNextRender,
-  ChangeDetectionStrategy,
-  Component,
-  DestroyRef,
-  DOCUMENT,
-  inject,
-  Injector,
-  signal,
-} from '@angular/core';
+import { afterNextRender, ChangeDetectionStrategy, Component, DOCUMENT, inject, Injector, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
 import { Chip } from '../../../../shared/ui/chip/chip';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
@@ -18,17 +10,17 @@ import { PromptField } from '../../../../shared/ui/prompt-field/prompt-field';
 import { ScrollRow } from '../../../../shared/ui/scroll-row/scroll-row';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AgentAChatAnswer } from '../../components/agent-a-chat-answer/agent-a-chat-answer';
-import {
-  AGENT_A_CHAT_REPLIES,
-  AGENT_A_CHAT_SUGGESTIONS,
-  AGENT_A_CHAT_THREAD,
-  ChatMessage,
-} from '../../data/agent-a-chat.mock';
+import { AgentApi } from '../../data/agent-api';
+import type { ChatMessage } from '../../data/agent.models';
+import { toChatMessage } from '../../data/agent-view';
 
-/** Delay of the mocked agent reply ("typing…"). */
-const TYPING_MS = 1400;
+/** Suggested questions under the thread (UI copy, not data). */
+const SUGGESTIONS: readonly string[] = ['Sono troppo esposto?', 'Riassunto del mese', 'MacBook?'];
 
-/** 7.2 Agente · Chat — conversation with rich answers, suggestions and composer. */
+/**
+ * 7.2 Agente · Chat — the latest conversation with rich answers, suggestions and composer. Questions go to
+ * `/agent/threads/{id}/messages` with the active account; the agent only answers and proposes (D9).
+ */
 @Component({
   selector: 'mu-agent-chat-page',
   imports: [RouterLink, TopAppBar, Page, Icon, IconButton, ListIcon, Chip, ScrollRow, PromptField, AgentAChatAnswer],
@@ -39,40 +31,66 @@ const TYPING_MS = 1400;
 export class AgentChatPage {
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly agent = inject(AgentApi);
 
-  protected readonly messages = signal<readonly ChatMessage[]>(AGENT_A_CHAT_THREAD);
+  private threadId: string | null = null;
+
+  protected readonly messages = signal<readonly ChatMessage[]>([]);
   protected readonly typing = signal(false);
   protected readonly draft = signal('');
-  protected readonly suggestions = AGENT_A_CHAT_SUGGESTIONS;
+  protected readonly error = signal<string | null>(null);
+  protected readonly suggestions = SUGGESTIONS;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
+    void this.load();
   }
 
-  protected send(text: string): void {
+  /** Reopen the most recent conversation. */
+  private async load(): Promise<void> {
+    try {
+      const [latest] = await this.agent.threads();
+      if (!latest) return;
+      this.threadId = latest.id;
+      const rows = await this.agent.messages(latest.id);
+      this.messages.set(rows.map(toChatMessage));
+      this.scrollToEnd('instant');
+    } catch (err) {
+      this.error.set(errorMessage(err));
+    }
+  }
+
+  protected async send(text: string): Promise<void> {
     const question = text.trim();
     if (!question || this.typing()) return;
-    this.append({ id: this.nextId(), from: 'user', text: question });
+    const pendingId = `pending-${Date.now()}`;
+    this.error.set(null);
+    this.append({ id: pendingId, from: 'user', text: question });
     this.draft.set('');
     this.typing.set(true);
-    this.timer = setTimeout(() => {
-      const reply = AGENT_A_CHAT_REPLIES.find((r) => r.match.test(question)) ?? AGENT_A_CHAT_REPLIES.at(-1)!;
+    try {
+      this.threadId ??= (await this.agent.createThread()).id;
+      const exchange = await this.agent.sendMessage(this.threadId, question);
+      this.messages.update((list) => list.filter((m) => m.id !== pendingId));
+      this.append(toChatMessage(exchange.message), toChatMessage(exchange.reply));
+    } catch (err) {
+      this.messages.update((list) => list.filter((m) => m.id !== pendingId));
+      this.draft.set(question);
+      this.error.set(errorMessage(err));
+    } finally {
       this.typing.set(false);
-      this.append({ id: this.nextId(), from: 'agent', answer: reply.answer });
-    }, TYPING_MS);
+    }
   }
 
-  private nextId(): number {
-    return (this.messages().at(-1)?.id ?? 0) + 1;
+  private append(...items: ChatMessage[]): void {
+    this.messages.update((list) => [...list, ...items]);
+    this.scrollToEnd('smooth');
   }
 
-  private append(message: ChatMessage): void {
-    this.messages.update((list) => [...list, message]);
+  private scrollToEnd(behavior: ScrollBehavior): void {
     afterNextRender(
       () => {
         const root = this.document.scrollingElement;
-        root?.scrollTo({ top: root.scrollHeight, behavior: 'smooth' });
+        root?.scrollTo({ top: root.scrollHeight, behavior });
       },
       { injector: this.injector },
     );
