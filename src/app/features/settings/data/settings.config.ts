@@ -28,8 +28,12 @@ export interface AiModeOption {
   shape: ShapeName;
 }
 
+/**
+ * `on_device` keeps its API name, but the answers come from a simple deterministic engine on Money You's server:
+ * no external AI provider, no data sent to third parties.
+ */
 export const AI_MODES: AiModeOption[] = [
-  { value: 'on_device', headline: 'Sul dispositivo', description: 'Più lento, nessun dato esce dal telefono', icon: 'memory', shape: 'square' },
+  { value: 'on_device', headline: 'Senza AI esterna', description: 'Risposte più semplici, calcolate sul nostro server: nessun dato a terzi', icon: 'dns', shape: 'square' },
   { value: 'cloud_anonymized', headline: 'Cloud anonimizzato', description: 'Invia solo % e nomi asset, mai importi o piattaforme', icon: 'cloud_sync', shape: 'cookie' },
   { value: 'cloud_full', headline: 'Cloud completo', description: 'Risposte più precise, invia anche gli importi', icon: 'cloud', shape: 'circle' },
 ];
