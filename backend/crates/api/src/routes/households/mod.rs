@@ -27,3 +27,8 @@ pub fn router() -> Router<AppState> {
         .merge(preferences::router())
         .merge(notifications::router())
 }
+
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    utoipa::openapi::OpenApi::default()
+}

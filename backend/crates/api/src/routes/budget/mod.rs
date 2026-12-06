@@ -75,3 +75,8 @@ where
 {
     Option::<T>::deserialize(de).map(Some)
 }
+
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    utoipa::openapi::OpenApi::default()
+}

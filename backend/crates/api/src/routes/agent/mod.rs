@@ -39,3 +39,8 @@ pub fn router() -> Router<AppState> {
         .merge(suggestions::router())
         .merge(chat::router())
 }
+
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    utoipa::openapi::OpenApi::default()
+}

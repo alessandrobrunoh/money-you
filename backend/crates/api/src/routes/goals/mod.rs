@@ -877,3 +877,8 @@ pub async fn coherence(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult
         warnings,
     })
 }
+
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    utoipa::openapi::OpenApi::default()
+}

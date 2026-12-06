@@ -219,3 +219,8 @@ async fn security_event_with(
     .await?;
     Ok(())
 }
+
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    utoipa::openapi::OpenApi::default()
+}

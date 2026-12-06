@@ -272,6 +272,11 @@ async fn list_prices(
     Ok(Json(PriceSeriesDto { instrument_id: id, from, to, bars }))
 }
 
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    utoipa::openapi::OpenApi::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::like_escape;

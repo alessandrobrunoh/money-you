@@ -18,6 +18,7 @@ pub mod domain;
 pub mod error;
 pub mod jobs;
 pub mod mail;
+pub mod openapi;
 pub mod prices;
 pub mod routes;
 pub mod seed;
