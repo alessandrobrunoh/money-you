@@ -1,9 +1,18 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.card-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: normal;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-surface);
+}
+
+.note {
+  margin: 0;
 }

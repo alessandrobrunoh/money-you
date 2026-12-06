@@ -1,4 +1,50 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">1.8</p>
-  <h1 class="mu-headline-m">Sicurezza</h1>
-</section>
+<mu-top-app-bar variant="large" title="Sicurezza e privacy" />
+
+<mu-page [gap]="12">
+  <mu-protection-status-card [level]="settings.protection()" />
+
+  <mu-section-header title="Accesso" />
+  <mu-list>
+    <mu-list-item headline="PIN a 6 cifre" supporting="Richiesto all'apertura">
+      <mu-list-icon leading icon="pin" />
+      <mu-switch trailing [(checked)]="settings.pin" label="PIN a 6 cifre" />
+    </mu-list-item>
+    <mu-list-item headline="Face ID" supporting="Sblocca senza PIN">
+      <mu-list-icon leading icon="face" shape="square" />
+      <mu-switch trailing [(checked)]="settings.faceId" label="Face ID" />
+    </mu-list-item>
+    <a mu-list-item routerLink="/settings/device" headline="Blocco automatico" [supporting]="settings.lockSummary()" chevron>
+      <mu-list-icon leading icon="timer" shape="flower" />
+    </a>
+    <a mu-list-item routerLink="/unlock" headline="Cambia PIN" chevron>
+      <mu-list-icon leading icon="password" shape="gem" />
+    </a>
+  </mu-list>
+
+  <mu-section-header title="Privacy" />
+  <mu-list>
+    <mu-list-item headline="Nascondi importi" supporting="Mostra solo le % finché non tocchi">
+      <mu-list-icon leading icon="visibility_off" />
+      <mu-switch trailing [(checked)]="household.hideAmounts" label="Nascondi importi" />
+    </mu-list-item>
+    <mu-list-item headline="Sfoca nel multitasking">
+      <mu-list-icon leading icon="blur_on" shape="square" />
+      <mu-switch trailing [(checked)]="settings.blurInMultitasking" label="Sfoca nel multitasking" />
+    </mu-list-item>
+  </mu-list>
+
+  <mu-section-header title="Protezione dati" />
+  <mu-list>
+    <button mu-list-item type="button" headline="Backup crittografato" [supporting]="settings.backupLabel()" chevron (click)="settings.backupNow()">
+      <mu-list-icon leading icon="cloud" />
+    </button>
+    <mu-list-item headline="Cancella dopo 10 tentativi" supporting="Elimina tutti i dati locali">
+      <mu-list-icon leading icon="delete" shape="cookie" tone="error" />
+      <mu-switch trailing [(checked)]="settings.eraseAfterFailures" label="Cancella dopo 10 tentativi" />
+    </mu-list-item>
+  </mu-list>
+
+  <mu-callout tone="secondary" icon="encrypted">
+    I dati restano sul dispositivo e sono cifrati con AES-256. Nessun accesso ai tuoi conti: solo inserimenti manuali.
+  </mu-callout>
+</mu-page>

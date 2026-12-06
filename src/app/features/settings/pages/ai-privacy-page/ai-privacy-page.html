@@ -1,4 +1,41 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">1.10</p>
-  <h1 class="mu-headline-m">Privacy AI</h1>
-</section>
+<mu-top-app-bar variant="large" title="AI e privacy" />
+
+<mu-page [gap]="12">
+  <mu-section-header title="Dove gira il modello" />
+  <mu-radio-group class="modes" label="Dove gira il modello" appearance="cards" [(value)]="settings.aiMode">
+    @for (m of modes; track m.value) {
+      <mu-radio-card [option]="m.value" [headline]="m.headline" [description]="m.description">
+        <mu-list-icon
+          leading
+          [icon]="m.icon"
+          [shape]="m.shape"
+          [size]="44"
+          [tone]="settings.aiMode() === m.value ? 'primary' : 'secondary'"
+          [filled]="settings.aiMode() === m.value"
+        />
+      </mu-radio-card>
+    }
+  </mu-radio-group>
+
+  <mu-section-header title="Cosa può fare" />
+  <mu-list>
+    @for (p of permissions; track p.label) {
+      <mu-list-item [supporting]="p.answer" [supportingTone]="p.answerTone">
+        <mu-list-icon leading [icon]="p.icon" [tone]="p.tone" [size]="32" [iconSize]="20" />
+        <span headline class="permission">{{ p.label }}</span>
+      </mu-list-item>
+    }
+  </mu-list>
+
+  <mu-list>
+    <a mu-list-item routerLink="/agent/activity" headline="Registro attività AI" [supporting]="activitySummary()" chevron>
+      <mu-list-icon leading icon="history" />
+    </a>
+  </mu-list>
+</mu-page>
+
+<mu-bottom-actions>
+  <button mu-button="outlined" size="m" full icon="delete" [disabled]="historyCleared()" (click)="settings.clearAiHistory()">
+    {{ historyCleared() ? 'Cronologia cancellata' : 'Cancella cronologia chat' }}
+  </button>
+</mu-bottom-actions>

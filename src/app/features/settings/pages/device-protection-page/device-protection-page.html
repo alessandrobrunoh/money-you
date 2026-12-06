@@ -1,4 +1,49 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">1.9</p>
-  <h1 class="mu-headline-m">Protezione dispositivo</h1>
-</section>
+<mu-top-app-bar variant="large" titleSize="m" title="Protezione dispositivo" subtitle="Se perdi il telefono" />
+
+<mu-page [gap]="12">
+  <mu-card>
+    <h2 class="card-title">Blocca l'app dopo</h2>
+    <mu-button-group label="Blocca l'app dopo" [options]="lockOptions" [(value)]="settings.lockAfter" />
+    <p class="mu-body-s mu-text-variant note">PIN a 6 cifre richiesto a ogni apertura. Niente sblocco biometrico.</p>
+  </mu-card>
+
+  <mu-section-header title="Difese" />
+  <mu-list>
+    <mu-list-item headline="Cancella dati locali" supporting="Dopo 10 PIN errati. I dati restano cifrati sul cloud.">
+      <mu-list-icon leading icon="delete_forever" tone="error" />
+      <mu-switch trailing [(checked)]="settings.eraseAfterFailures" label="Cancella dati locali" />
+    </mu-list-item>
+    <mu-list-item headline="Nascondi importi" supporting="Nel multitasking e negli screenshot">
+      <mu-list-icon leading icon="visibility_off" shape="square" />
+      <mu-switch trailing [(checked)]="settings.hideInScreenshots" label="Nascondi importi" />
+    </mu-list-item>
+    <mu-list-item headline="Rallenta i tentativi" supporting="Attesa crescente dopo 3 errori">
+      <mu-list-icon leading icon="hourglass_top" shape="flower" />
+      <mu-switch trailing [(checked)]="settings.slowDownAttempts" label="Rallenta i tentativi" />
+    </mu-list-item>
+    <mu-list-item headline="Disconnetti dopo 14 giorni" supporting="Serve di nuovo la password principale">
+      <mu-list-icon leading icon="logout" shape="gem" />
+      <mu-switch trailing [(checked)]="settings.logoutAfter14Days" label="Disconnetti dopo 14 giorni" />
+    </mu-list-item>
+  </mu-list>
+
+  <mu-section-header title="Dispositivi connessi" [count]="settings.devices().length" />
+  <mu-list>
+    @for (d of settings.devices(); track d.id) {
+      <mu-list-item [headline]="d.name" [supporting]="d.where">
+        <mu-list-icon leading [icon]="d.icon" [shape]="d.shape" [tone]="d.current ? 'primary' : 'secondary'" />
+        @if (d.current) {
+          <mu-badge trailing tone="success">Attivo</mu-badge>
+        } @else {
+          <button trailing mu-button="outlined" type="button" [attr.aria-label]="'Rimuovi ' + d.name" (click)="settings.removeDevice(d.id)">
+            Rimuovi
+          </button>
+        }
+      </mu-list-item>
+    }
+  </mu-list>
+</mu-page>
+
+<mu-bottom-actions>
+  <button mu-button="danger" size="m" full icon="crisis_alert" (click)="disconnectAll()">Telefono rubato? Disconnetti tutto</button>
+</mu-bottom-actions>

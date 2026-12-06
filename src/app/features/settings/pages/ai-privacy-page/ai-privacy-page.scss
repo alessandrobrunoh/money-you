@@ -1,9 +1,13 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+/* "Cosa può fare" rows use a 14px headline (mockup) instead of the default 16px. */
+.permission {
+  font-size: 14px;
+  line-height: 1.2;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface);
 }
