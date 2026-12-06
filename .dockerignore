@@ -1,0 +1,22 @@
+# Build context of Dockerfile.web (repository root). The API image uses backend/ as its context (backend/.dockerignore).
+.git/
+.github/
+.claude/
+.playwright-mcp/
+.angular/
+.vscode/
+.idea/
+node_modules/
+dist/
+out-tsc/
+coverage/
+tmp/
+backend/
+docs/
+material-you.*
+/*.md
+.env
+.env.*
+docker-compose*.yml
+Dockerfile*
+.DS_Store

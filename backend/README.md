@@ -10,7 +10,8 @@ backend/
 │   ├── api/         # HTTP API (binary `money-you-api`)
 │   ├── entity/      # SeaORM entities, generated from the schema
 │   └── migration/   # schema: plain SQL per bounded context in sql/, wrapped as SeaORM migrations
-├── docker-compose.yml
+├── Dockerfile          # production image (see Deploy)
+├── docker-compose.yml  # dev database only
 └── .env.example
 ```
 
@@ -48,3 +49,20 @@ cargo test -p api                      # unit + integration tests
 Integration tests run the real router against PostgreSQL (`TEST_DATABASE_URL`, default
 `postgres://postgres@127.0.0.1:54329/money_you`). Each test registers fresh users, so tests do not interfere and
 the database does not need resetting.
+
+CI (`.github/workflows/ci.yml`) runs `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings` and
+`cargo test -p api` against a `postgres:17` service.
+
+## Deploy
+
+`Dockerfile` builds a slim image with `money-you-api` and the `migration` CLI (non-root, port 8080, healthcheck on
+`/api/v1/health`, migrations at startup). The full stack (PostgreSQL + API + nginx serving the Angular app and
+proxying `/api/`) is the `docker-compose.yml` at the repository root:
+
+```sh
+docker compose up --build              # from the repo root; http://localhost:8081
+docker compose run --rm --no-deps --entrypoint migration api status
+```
+
+Environment variables, migrations, logs and the production checklist (secrets, TLS, backups, jobs, SMTP, price and
+AI providers): [`docs/07-deploy.md`](../docs/07-deploy.md).

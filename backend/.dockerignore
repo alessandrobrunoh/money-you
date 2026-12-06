@@ -1,0 +1,11 @@
+# Only Cargo.toml, Cargo.lock and crates/ are needed to build the API image.
+target/
+.env
+.env.*
+docker-compose.yml
+Dockerfile
+.dockerignore
+README.md
+crates/*/tests/
+**/*.rs.bk
+.DS_Store
