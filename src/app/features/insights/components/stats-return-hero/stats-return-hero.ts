@@ -4,7 +4,7 @@ import { EuroPipe, PercentPipe } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { Card } from '../../../../shared/ui/card/card';
-import { StatsPeriodData } from '../../data/stats.mock';
+import { StatsPeriodData } from '../../data/stats.models';
 
 /**
  * 2.3 "Return Hero": period return, % chip, paid-in subtitle and the
@@ -70,7 +70,7 @@ export class StatsReturnHero {
 
   protected readonly ariaLabel = computed(() => {
     const d = this.data();
-    const fmt = (v: number) => v.toLocaleString('it-IT');
+    const fmt = (v: number | undefined) => Math.round(v ?? 0).toLocaleString('it-IT');
     return `${d.title}: valore da ${fmt(d.value[0])} a ${fmt(d.value[d.value.length - 1])} euro, versato da ${fmt(d.paid[0])} a ${fmt(d.paid[d.paid.length - 1])} euro`;
   });
 

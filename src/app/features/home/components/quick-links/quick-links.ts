@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { Shape } from '../../../../shared/ui/shape/shape';
-import { QuickLink } from '../../data/home.mock';
+import { QuickLink } from '../../data/home.models';
 
 /** 2.1 "Quick Links": 56px expressive shapes with a label (Statistiche, Rischio, Mercati, Tasse). */
 @Component({

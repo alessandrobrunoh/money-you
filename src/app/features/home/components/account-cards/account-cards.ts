@@ -5,7 +5,7 @@ import { formatEuro } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
 import { MuTone } from '../../../../shared/ui/tone/tone';
-import { HomeAccountCard } from '../../data/home.mock';
+import { HomeAccountCard } from '../../data/home.models';
 import { maskAmount } from '../mask';
 
 interface AccountCardView {

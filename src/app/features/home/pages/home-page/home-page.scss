@@ -33,6 +33,23 @@
   white-space: nowrap;
 }
 
+.bell {
+  position: relative;
+  display: inline-flex;
+}
+
+/* Unread notifications (GET /notifications?unread=true). */
+.bell-dot {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mu-error);
+  pointer-events: none;
+}
+
 .arrow {
   display: inline-flex;
   align-items: center;

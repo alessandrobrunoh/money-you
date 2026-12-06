@@ -52,10 +52,15 @@ interface DriftRow {
         <mu-callout icon="stars">
           {{ suggestion() }}
           <ng-container actions>
-            <button mu-button="text" type="button" (click)="dismiss.emit('ignore')">Ignora</button>
-            <button mu-button type="button" (click)="dismiss.emit('apply')">Applica pausa</button>
+            <button mu-button="text" type="button" [disabled]="busy()" (click)="dismiss.emit('ignore')">Ignora</button>
+            @if (canApply()) {
+              <button mu-button type="button" [disabled]="busy()" (click)="dismiss.emit('apply')">{{ applyLabel() }}</button>
+            }
           </ng-container>
         </mu-callout>
+      }
+      @if (error()) {
+        <p class="mu-body-s error" role="alert">{{ error() }}</p>
       }
     </mu-card>
   `,
@@ -74,6 +79,10 @@ interface DriftRow {
       /* mockup rows are 14px text with normal line height + 8px gap */
       line-height: normal;
     }
+    .error {
+      margin: 0;
+      color: var(--mu-error);
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -83,6 +92,14 @@ export class AllocationCard {
   readonly outOfTarget = input.required<AssetCategory[]>();
   /** Agent suggestion text; empty hides the banner. */
   readonly suggestion = input('');
+  /** Label of the suggestion's primary button ("Applica pausa", "Aggiungi al piano"…). */
+  readonly applyLabel = input('Applica pausa');
+  /** Hide "Applica" when the person may not approve agent proposals. */
+  readonly canApply = input(true);
+  /** Disables the suggestion buttons while a request runs. */
+  readonly busy = input(false);
+  /** Error from the last suggestion action. */
+  readonly error = input('');
   readonly dismiss = output<'ignore' | 'apply'>();
 
   protected readonly segments = computed<ChartSegment[]>(() =>

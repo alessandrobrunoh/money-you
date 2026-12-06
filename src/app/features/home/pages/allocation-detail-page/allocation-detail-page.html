@@ -44,26 +44,30 @@
       label="Rendimento"
       [value]="d.grossReturnPct | pct: { signed: true }"
       [valueTone]="d.grossReturnPct >= 0 ? 'success' : 'error'"
-      sub="lordo / anno"
+      [sub]="d.returnBasis"
     />
   </mu-stat-grid>
 
+  @let b = banner();
   <mu-callout icon="stars">
-    {{ d.suggestion.text }}
-    @if (d.suggestion.action) {
+    {{ b.text }}
+    @if (b.action) {
       <ng-container actions>
         @if (isApplied()) {
-          <button mu-button="tonal" type="button" icon="check" disabled>{{ d.suggestion.doneLabel }}</button>
+          <button mu-button="tonal" type="button" icon="check" disabled>{{ b.doneLabel }}</button>
         } @else {
-          <button mu-button type="button" (click)="applySuggestion()">{{ d.suggestion.action }}</button>
+          <button mu-button type="button" [disabled]="busy()" (click)="applySuggestion()">{{ b.action }}</button>
         }
       </ng-container>
     }
   </mu-callout>
+  @if (error()) {
+    <p class="mu-body-s action-error" role="alert">{{ error() }}</p>
+  }
 
   <mu-section-header [title]="'Posizioni in ' + d.name" [count]="d.positions.length" />
   <mu-list>
-    @for (p of d.positions; track p.name) {
+    @for (p of d.positions; track p.id) {
       <mu-list-item [headline]="p.name" [supporting]="p.detail" [value]="p.value | euro" [valueSub]="p.weightPct | pct">
         @if (p.icon) {
           <mu-list-icon leading [icon]="p.icon" [shape]="p.shape" [color]="p.color" />
@@ -108,3 +112,5 @@
     }
   </mu-list>
 </mu-page>
+
+<mu-strong-auth-sheet [(open)]="authOpen" (confirmed)="retryApply()" />

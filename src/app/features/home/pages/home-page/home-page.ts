@@ -1,5 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { ApiError, errorMessage } from '../../../../core/api/api-error';
+import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { formatEuro } from '../../../../shared/format';
@@ -18,15 +20,14 @@ import { AllocationCard } from '../../components/allocation-card/allocation-card
 import { maskAmount } from '../../components/mask';
 import { PlanCard } from '../../components/plan-card/plan-card';
 import { QuickLinks } from '../../components/quick-links/quick-links';
+import { StrongAuthSheet } from '../../components/strong-auth-sheet/strong-auth-sheet';
 import { WealthHero } from '../../components/wealth-hero/wealth-hero';
-import {
-  HOME_ACCOUNT_CARDS,
-  HOME_AGENT_SUGGESTION,
-  HOME_MORNING_REPORT,
-  HOME_PLAN,
-  HOME_QUICK_LINKS,
-  PlanAction,
-} from '../../data/home.mock';
+import { HomeApi } from '../../data/home-api';
+import { ACCOUNT_CARD_SHAPE, HOME_QUICK_LINKS, HomeAccountCard, PlanAction } from '../../data/home.models';
+import { SuggestionsApi, applyLabel } from '../../data/suggestions-api';
+
+/** How many accounts fit in the "I tuoi conti" row. */
+const ACCOUNT_CARDS = 3;
 
 /** 2.1 Home — net worth, monthly plan, morning report, allocation, accounts and shortcuts. */
 @Component({
@@ -46,9 +47,11 @@ import {
     QuickLinks,
     RouterLink,
     SectionHeader,
+    StrongAuthSheet,
     TopAppBar,
     WealthHero,
   ],
+  providers: [HomeApi, SuggestionsApi],
   templateUrl: './home-page.html',
   styleUrl: './home-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -56,16 +59,45 @@ import {
 export class HomePage {
   protected readonly household = inject(HouseholdStore);
   protected readonly portfolio = inject(PortfolioStore);
+  protected readonly session = inject(SessionService);
+  protected readonly home = inject(HomeApi);
+  private readonly suggestions = inject(SuggestionsApi);
   private readonly router = inject(Router);
 
-  protected readonly plan = HOME_PLAN;
-  protected readonly report = HOME_MORNING_REPORT;
   protected readonly quickLinks = HOME_QUICK_LINKS;
-  protected readonly accountCards = HOME_ACCOUNT_CARDS;
 
   protected readonly hidden = this.household.hideAmounts;
-  protected readonly suggestionVisible = signal(true);
-  protected readonly suggestion = computed(() => (this.suggestionVisible() ? HOME_AGENT_SUGGESTION : ''));
+
+  /** Accounts of the household in API order, at most three, always including the active one. */
+  protected readonly accountCards = computed<HomeAccountCard[]>(() => {
+    const householdId = this.session.me()?.household.id;
+    const rows = this.household.accountRows().filter((a) => a.householdId === householdId && !a.isSimulated);
+    const activeId = this.household.activeAccountId();
+    let shown = rows.slice(0, ACCOUNT_CARDS);
+    const active = rows.find((a) => a.id === activeId);
+    if (active && !shown.includes(active)) shown = [...shown.slice(0, ACCOUNT_CARDS - 1), active];
+    return shown.map((a) => ({
+      accountId: a.id,
+      shape: ACCOUNT_CARD_SHAPE[a.kind] ?? 'circle',
+      link: a.kind === 'child' ? `/accounts/child/${a.id}` : '/accounts/switch',
+    }));
+  });
+
+  protected readonly allocationLink = computed(
+    () => `/home/allocation/${this.portfolio.outOfTarget()[0]?.id ?? this.portfolio.categories()[0]?.id ?? 'liquidita'}`,
+  );
+
+  // ----- Agent suggestion under the out-of-target rows -----
+  protected readonly suggestion = this.suggestions.allocation;
+  protected readonly suggestionText = computed(() => this.suggestion()?.title ?? '');
+  protected readonly suggestionApplyLabel = computed(() => applyLabel(this.suggestion()?.kind ?? ''));
+  protected readonly canApplySuggestion = computed(() => {
+    const s = this.suggestion();
+    return s ? this.suggestions.canApply(s) : false;
+  });
+  protected readonly suggestionBusy = signal(false);
+  protected readonly suggestionError = signal('');
+  protected readonly authOpen = signal(false);
 
   protected readonly greeting = computed(() => {
     const h = new Date().getHours();
@@ -77,11 +109,55 @@ export class HomePage {
     maskAmount(`Famiglia ${formatEuro(this.household.familyTotal())}`, this.hidden()),
   );
 
+  protected readonly bellLabel = computed(() => {
+    const n = this.home.unread();
+    return n === 0 ? 'Notifiche' : `Notifiche, ${n} ${n === 1 ? 'non letta' : 'non lette'}`;
+  });
+
   protected onPlanAction(action: PlanAction): void {
     if (action === 'edit') {
       void this.router.navigateByUrl('/plans/targets');
     } else {
       void this.router.navigateByUrl('/plans/monthly');
     }
+  }
+
+  protected async onSuggestion(action: 'ignore' | 'apply'): Promise<void> {
+    const s = this.suggestion();
+    if (!s || this.suggestionBusy()) return;
+    this.suggestionError.set('');
+    this.suggestionBusy.set(true);
+    try {
+      if (action === 'ignore') {
+        await this.suggestions.ignore(s);
+      } else {
+        await this.applySuggestion();
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.needsStrongAuth) this.authOpen.set(true);
+      else this.suggestionError.set(errorMessage(err));
+    } finally {
+      this.suggestionBusy.set(false);
+    }
+  }
+
+  /** After the password sheet: retry "Applica" once. */
+  protected async retryApply(): Promise<void> {
+    this.suggestionBusy.set(true);
+    try {
+      await this.applySuggestion();
+    } catch (err) {
+      this.suggestionError.set(errorMessage(err));
+    } finally {
+      this.suggestionBusy.set(false);
+    }
+  }
+
+  private async applySuggestion(): Promise<void> {
+    const s = this.suggestion();
+    if (!s) return;
+    const res = await this.suggestions.apply(s);
+    // Nothing is executed by the server: open the screen where the change is completed, unless it's already done.
+    if (s.kind !== 'add_to_monthly_run') void this.router.navigateByUrl(res.nextStep.link);
   }
 }
