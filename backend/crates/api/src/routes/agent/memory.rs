@@ -1,0 +1,189 @@
+//! `/agent/memory` (7.12): what the agent remembers, visible and deletable.
+//!
+//! Personal entries (`person_id` = caller) belong to the caller. Household-wide entries have no person; the
+//! schema has no author column, so entries created through this API record their author in `source` as
+//! `user:<person id>`. The caller may delete their own entries and the household-wide ones they created;
+//! household admins may also delete any household-wide entry.
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{delete, get},
+};
+use chrono::{DateTime, FixedOffset, Utc};
+use entity::memory_entries;
+use rust_decimal::Decimal;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
+    sea_query::Condition,
+};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+use validator::Validate;
+
+use super::shared::{self, AgentScope, validation};
+use crate::{
+    auth::AuthUser,
+    error::{ApiError, ApiResult},
+    state::AppState,
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/agent/memory", get(list).post(create))
+        .route("/agent/memory/{id}", delete(remove))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDto {
+    pub id: Uuid,
+    /// `preference`, `pattern` or `fact`.
+    pub kind: String,
+    pub text: String,
+    /// `personal` or `household`.
+    pub scope: &'static str,
+    pub source: String,
+    pub confidence: Decimal,
+    pub deletable: bool,
+    pub created_at: DateTime<FixedOffset>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateMemory {
+    pub kind: String,
+    #[validate(length(min = 1, max = 500))]
+    pub text: String,
+    /// `personal` (default) or `household`.
+    pub scope: Option<String>,
+}
+
+fn author_tag(person_id: Uuid) -> String {
+    format!("user:{person_id}")
+}
+
+fn can_delete(scope: &AgentScope, m: &memory_entries::Model) -> bool {
+    match m.person_id {
+        Some(p) => p == scope.person_id(),
+        None => m.source == author_tag(scope.person_id()) || scope.hh.is_admin(),
+    }
+}
+
+fn to_dto(scope: &AgentScope, m: memory_entries::Model) -> MemoryDto {
+    let deletable = can_delete(scope, &m);
+    let source = if m.source.starts_with("user:") {
+        "user".to_owned()
+    } else {
+        m.source
+    };
+    MemoryDto {
+        id: m.id,
+        kind: m.kind,
+        text: m.text,
+        scope: if m.person_id.is_some() {
+            "personal"
+        } else {
+            "household"
+        },
+        source,
+        confidence: m.confidence,
+        deletable,
+        created_at: m.created_at,
+    }
+}
+
+async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<MemoryDto>>> {
+    let scope = shared::scope(&state.db, &user).await?;
+    let rows = memory_entries::Entity::find()
+        .filter(memory_entries::Column::HouseholdId.eq(scope.household_id()))
+        .filter(
+            Condition::any()
+                .add(memory_entries::Column::PersonId.is_null())
+                .add(memory_entries::Column::PersonId.eq(scope.person_id())),
+        )
+        .order_by_desc(memory_entries::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+    Ok(Json(rows.into_iter().map(|m| to_dto(&scope, m)).collect()))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<CreateMemory>,
+) -> ApiResult<(StatusCode, Json<MemoryDto>)> {
+    req.validate()?;
+    if !matches!(req.kind.as_str(), "preference" | "pattern" | "fact") {
+        return Err(validation("kind", "must be preference, pattern or fact"));
+    }
+    let household_wide = match req.scope.as_deref() {
+        None | Some("personal") => false,
+        Some("household") => true,
+        Some(_) => return Err(validation("scope", "must be personal or household")),
+    };
+    let scope = shared::scope(&state.db, &user).await?;
+    let txn = state.db.begin().await?;
+    let saved = memory_entries::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        household_id: Set(scope.household_id()),
+        person_id: Set((!household_wide).then(|| scope.person_id())),
+        kind: Set(req.kind),
+        text: Set(req.text.trim().to_owned()),
+        source: Set(if household_wide {
+            author_tag(scope.person_id())
+        } else {
+            "user".into()
+        }),
+        confidence: Set(Decimal::ONE),
+        created_at: Set(Utc::now().into()),
+    }
+    .insert(&txn)
+    .await?;
+    shared::audit_household(
+        &txn,
+        &scope,
+        None,
+        "agent.memory_created",
+        Some(saved.id),
+        None,
+    )
+    .await?;
+    txn.commit().await?;
+    Ok((StatusCode::CREATED, Json(to_dto(&scope, saved))))
+}
+
+async fn remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let scope = shared::scope(&state.db, &user).await?;
+    let entry = memory_entries::Entity::find_by_id(id)
+        .filter(memory_entries::Column::HouseholdId.eq(scope.household_id()))
+        .one(&state.db)
+        .await?
+        // Another person's personal memory is not even visible.
+        .filter(|m| m.person_id.is_none_or(|p| p == scope.person_id()))
+        .ok_or(ApiError::NotFound("memory entry"))?;
+    if !can_delete(&scope, &entry) {
+        return Err(ApiError::forbidden("memory.author"));
+    }
+    let txn = state.db.begin().await?;
+    memory_entries::Entity::delete_by_id(entry.id)
+        .exec(&txn)
+        .await?;
+    // The text is not copied into the audit trail: forgetting must really forget.
+    shared::audit_household(
+        &txn,
+        &scope,
+        None,
+        "agent.memory_deleted",
+        Some(entry.id),
+        None,
+    )
+    .await?;
+    txn.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}

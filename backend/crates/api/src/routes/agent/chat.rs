@@ -1,0 +1,283 @@
+//! `/agent/threads` (7.2): chat with the agent. Threads are private to the person who opened them: anyone else,
+//! household members included, gets 404.
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::get,
+};
+use chrono::{DateTime, FixedOffset, Utc};
+use entity::{chat_messages, chat_threads};
+use rust_decimal::Decimal;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+use validator::Validate;
+
+use super::{
+    engine::{ChatRequest, engine},
+    shared::{self, AgentScope},
+};
+use crate::{
+    auth::AuthUser,
+    error::{ApiError, ApiResult},
+    state::AppState,
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/agent/threads", get(list).post(create))
+        .route("/agent/threads/{id}", axum::routing::delete(remove))
+        .route("/agent/threads/{id}/messages", get(messages).post(send))
+}
+
+const DEFAULT_TITLE: &str = "Nuova conversazione";
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadDto {
+    pub id: Uuid,
+    pub title: String,
+    pub created_at: DateTime<FixedOffset>,
+    pub updated_at: DateTime<FixedOffset>,
+}
+
+impl From<chat_threads::Model> for ThreadDto {
+    fn from(t: chat_threads::Model) -> Self {
+        Self {
+            id: t.id,
+            title: t.title,
+            created_at: t.created_at,
+            updated_at: t.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageDto {
+    pub id: Uuid,
+    /// `user` or `agent`.
+    pub role: String,
+    pub content: String,
+    /// Rich answer for agent messages: `{ kind: text | allocation | impact, ... }`.
+    pub rich: Option<Value>,
+    pub created_at: DateTime<FixedOffset>,
+}
+
+impl From<chat_messages::Model> for MessageDto {
+    fn from(m: chat_messages::Model) -> Self {
+        Self {
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            rich: m.rich,
+            created_at: m.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExchangeDto {
+    pub thread: ThreadDto,
+    pub message: MessageDto,
+    pub reply: MessageDto,
+    pub cost_eur: Decimal,
+}
+
+#[derive(Debug, Default, Deserialize, Validate)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateThread {
+    #[validate(length(min = 1, max = 120))]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SendMessage {
+    #[validate(length(min = 1, max = 4000))]
+    pub content: String,
+    /// Account the question is about; defaults to the active account.
+    pub account_id: Option<Uuid>,
+}
+
+async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<ThreadDto>>> {
+    let scope = shared::scope(&state.db, &user).await?;
+    let rows = chat_threads::Entity::find()
+        .filter(chat_threads::Column::HouseholdId.eq(scope.household_id()))
+        .filter(chat_threads::Column::PersonId.eq(scope.person_id()))
+        .order_by_desc(chat_threads::Column::UpdatedAt)
+        .all(&state.db)
+        .await?;
+    Ok(Json(rows.into_iter().map(Into::into).collect()))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    user: AuthUser,
+    body: Option<Json<CreateThread>>,
+) -> ApiResult<(StatusCode, Json<ThreadDto>)> {
+    let req = body.map(|Json(r)| r).unwrap_or_default();
+    req.validate()?;
+    let scope = shared::scope(&state.db, &user).await?;
+    let now = Utc::now();
+    let thread = chat_threads::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        household_id: Set(scope.household_id()),
+        person_id: Set(scope.person_id()),
+        title: Set(req
+            .title
+            .map(|t| t.trim().to_owned())
+            .unwrap_or_else(|| DEFAULT_TITLE.into())),
+        created_at: Set(now.into()),
+        updated_at: Set(now.into()),
+    }
+    .insert(&state.db)
+    .await?;
+    Ok((StatusCode::CREATED, Json(thread.into())))
+}
+
+async fn find(
+    db: &impl ConnectionTrait,
+    scope: &AgentScope,
+    id: Uuid,
+) -> ApiResult<chat_threads::Model> {
+    chat_threads::Entity::find_by_id(id)
+        .filter(chat_threads::Column::HouseholdId.eq(scope.household_id()))
+        .filter(chat_threads::Column::PersonId.eq(scope.person_id()))
+        .one(db)
+        .await?
+        .ok_or(ApiError::NotFound("thread"))
+}
+
+async fn messages(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<MessageDto>>> {
+    let scope = shared::scope(&state.db, &user).await?;
+    let thread = find(&state.db, &scope, id).await?;
+    let rows = chat_messages::Entity::find()
+        .filter(chat_messages::Column::ThreadId.eq(thread.id))
+        .order_by_asc(chat_messages::Column::CreatedAt)
+        .order_by_asc(chat_messages::Column::Id)
+        .all(&state.db)
+        .await?;
+    Ok(Json(rows.into_iter().map(Into::into).collect()))
+}
+
+/// Store the question, ask the engine (with the caller's permissions), store the answer and bill the month.
+async fn send(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(req): Json<SendMessage>,
+) -> ApiResult<(StatusCode, Json<ExchangeDto>)> {
+    req.validate()?;
+    let content = req.content.trim().to_owned();
+    if content.is_empty() {
+        return Err(shared::validation("content", "must not be blank"));
+    }
+    let db = &state.db;
+    let scope = shared::scope(db, &user).await?;
+    let thread = find(db, &scope, id).await?;
+    let settings = shared::load_settings(db, scope.household_id()).await?;
+    shared::ensure_budget(db, &settings, engine().estimate_chat_cost()).await?;
+
+    let account = match req.account_id {
+        Some(account_id) => {
+            let ctx = shared::agent_account(db, &user, &scope, account_id).await?;
+            Some((ctx.account.clone(), ctx.permissions.clone()))
+        }
+        None => shared::default_account(db, &scope)
+            .await?
+            .map(|a| (a.account, a.permissions)),
+    };
+    let ctx = shared::engine_context(
+        db,
+        &scope,
+        &settings,
+        account.as_ref().map(|(a, p)| (a, p.as_slice())),
+    )
+    .await?;
+    let mut history: Vec<(String, String)> = chat_messages::Entity::find()
+        .filter(chat_messages::Column::ThreadId.eq(thread.id))
+        .order_by_desc(chat_messages::Column::CreatedAt)
+        .limit(20)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|m| (m.role, m.content))
+        .collect();
+    history.reverse();
+    let reply = engine()
+        .reply(&ChatRequest {
+            message: content.clone(),
+            history,
+            ctx,
+        })
+        .await
+        .map_err(ApiError::Internal)?;
+
+    let txn = db.begin().await?;
+    let asked_at = Utc::now();
+    let message = chat_messages::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        thread_id: Set(thread.id),
+        role: Set("user".into()),
+        content: Set(content.clone()),
+        rich: Set(None),
+        created_at: Set(asked_at.into()),
+    }
+    .insert(&txn)
+    .await?;
+    let answer = chat_messages::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        thread_id: Set(thread.id),
+        role: Set("agent".into()),
+        content: Set(reply.content),
+        rich: Set(reply.rich),
+        created_at: Set((asked_at + chrono::Duration::milliseconds(1)).into()),
+    }
+    .insert(&txn)
+    .await?;
+    let first_message = thread.title == DEFAULT_TITLE;
+    let mut am = thread.into_active_model();
+    if first_message {
+        am.title = Set(content.chars().take(60).collect());
+    }
+    am.updated_at = Set(Utc::now().into());
+    let thread = am.update(&txn).await?;
+    shared::bump_usage(&txn, scope.household_id(), reply.cost_eur, reply.calls).await?;
+    txn.commit().await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(ExchangeDto {
+            thread: thread.into(),
+            message: message.into(),
+            reply: answer.into(),
+            cost_eur: reply.cost_eur,
+        }),
+    ))
+}
+
+async fn remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let scope = shared::scope(&state.db, &user).await?;
+    let thread = find(&state.db, &scope, id).await?;
+    // Messages go with the thread (ON DELETE CASCADE): deleting a chat really deletes it.
+    chat_threads::Entity::delete_by_id(thread.id)
+        .exec(&state.db)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
