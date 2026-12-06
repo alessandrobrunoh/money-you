@@ -48,6 +48,9 @@
   @if (error(); as err) {
     <mu-callout tone="error" variant="plain" icon="error">{{ err }}</mu-callout>
   }
+  @if (note(); as text) {
+    <mu-callout tone="secondary" variant="plain" icon="info">{{ text }}</mu-callout>
+  }
 
   @for (section of sections(); track section.id) {
     <mu-section-header [title]="section.title" [count]="section.total" />

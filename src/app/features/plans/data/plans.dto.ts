@@ -135,7 +135,12 @@ export interface RunItemDto {
   dueDay: number | null;
   state: RunItemState;
   source: 'plan' | 'manual' | 'rebalance';
+  /** The transaction recorded when the item was marked done on a holding. */
   transactionId: string | null;
+  /** The holding the item was recorded on. */
+  holdingId: string | null;
+  /** The goal credited when the item was done, when it funds exactly one. */
+  goalId: string | null;
   doneAt: string | null;
   sort: number;
 }

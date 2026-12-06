@@ -150,14 +150,31 @@ export class PlansApi {
     return this.client.post<PlanDetailDto>(`/accounts/${accountId}/plans/${planId}/withdraw`);
   }
 
-  setRunItemState(accountId: string, runId: string, itemId: string, state: RunItemState): Promise<RunDto> {
-    return this.client.patch<RunDto>(`/accounts/${accountId}/monthly-runs/${runId}/items/${itemId}`, { state });
+  /**
+   * Changes a run item's state. Marking it `done` with `holdingId` also records the purchase on that holding (D2)
+   * and credits the goals it funds; moving it away from `done` reverses both. 409 when the instrument has no price.
+   */
+  setRunItemState(
+    accountId: string,
+    runId: string,
+    itemId: string,
+    state: RunItemState,
+    holdingId?: string | null,
+  ): Promise<RunDto> {
+    const body = holdingId ? { state, holdingId } : { state };
+    return this.client.patch<RunDto>(`/accounts/${accountId}/monthly-runs/${runId}/items/${itemId}`, body);
   }
 
   /** Adds the moves as `rebalance` items to this month's run (the app never trades). */
   applyRebalance(accountId: string, request: RebalanceRequest): Promise<RebalanceAppliedDto> {
     return this.client.post<RebalanceAppliedDto>(`/accounts/${accountId}/rebalance/apply`, request);
   }
+}
+
+/** The 409 a run item answers when it should record a purchase but the instrument has no price. */
+export function isNoPrice(err: unknown): boolean {
+  const e = err ? ApiError.from(err) : null;
+  return e?.status === 409 && /no price/i.test(e.message);
 }
 
 /** The 409 the monthly run and rebalance endpoints return when the account has no active plan. */
