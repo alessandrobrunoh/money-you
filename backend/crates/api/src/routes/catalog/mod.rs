@@ -20,6 +20,7 @@ use sea_orm::{
     sea_query::{Expr, ExprTrait, Func},
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 use crate::{
@@ -41,15 +42,26 @@ pub fn router() -> Router<AppState> {
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Clone, Serialize)]
+/// A bank, broker, exchange, wallet or pension fund holdings can live on.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Platform)]
 pub struct PlatformDto {
     pub id: Uuid,
+    #[schema(example = "directa")]
     pub slug: String,
+    #[schema(example = "Directa")]
     pub name: String,
+    /// `bank`, `broker`, `exchange`, `wallet`, `pension`, `other`.
+    #[schema(example = "broker")]
     pub kind: String,
+    /// How a connection can be made: `api_key`, `psd2`, `csv`, `screenshot_ai`, `manual`, `wallet`.
+    #[schema(example = json!(["csv", "manual"]))]
     pub integration_methods: Vec<String>,
+    #[schema(example = "DI")]
     pub initials: String,
+    /// Theme color token for the platform badge.
+    #[schema(example = "primary")]
     pub color: String,
 }
 
@@ -67,10 +79,16 @@ impl From<platforms::Model> for PlatformDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Latest price of an instrument.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = InstrumentQuote)]
 pub struct QuoteDto {
+    /// EUR.
+    #[schema(example = 112.34)]
     pub price: Decimal,
+    /// Change since the previous close, in percent.
+    #[schema(example = 0.42)]
     pub change_pct_day: Decimal,
     pub as_of: DateTime<FixedOffset>,
 }
@@ -81,18 +99,34 @@ impl From<quotes::Model> for QuoteDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A security of the catalog, with its latest quote when one is known.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Instrument)]
 pub struct InstrumentDto {
     pub id: Uuid,
+    #[schema(example = "Vanguard FTSE All-World UCITS ETF (Acc)")]
     pub name: String,
+    #[schema(example = "IE00BK5BQT80")]
     pub isin: Option<String>,
+    #[schema(example = "VWCE")]
     pub ticker: String,
+    /// `etf`, `etc`, `stock`, `crypto`, `bond`, `fund`, `cash`.
+    #[schema(example = "etf")]
     pub kind: String,
+    #[schema(example = "EUR")]
     pub currency: String,
+    /// Total expense ratio, in percent.
+    #[schema(example = 0.22)]
     pub ter_pct: Option<Decimal>,
+    /// `acc` (accumulating) or `dist` (distributing).
+    #[schema(example = "acc")]
     pub distribution: Option<String>,
+    /// Key of the asset category a new holding goes to by default.
+    #[schema(example = "etf-core")]
     pub default_category: Option<String>,
+    /// `standard`, `government_bond`, `crypto`.
+    #[schema(example = "standard")]
     pub tax_regime: String,
     pub quote: Option<QuoteDto>,
 }
@@ -115,15 +149,20 @@ impl InstrumentDto {
     }
 }
 
-#[derive(Debug, Serialize)]
+/// Daily close in EUR.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PriceBar)]
 pub struct PriceBarDto {
     pub day: NaiveDate,
+    #[schema(example = 112.34)]
     pub close: Decimal,
 }
 
-#[derive(Debug, Serialize)]
+/// Daily closes of an instrument between `from` and `to` (both included), oldest first.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PriceSeries)]
 pub struct PriceSeriesDto {
     pub instrument_id: Uuid,
     pub from: NaiveDate,
@@ -131,22 +170,35 @@ pub struct PriceSeriesDto {
     pub bars: Vec<PriceBarDto>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PlatformQuery {
+    /// `bank`, `broker`, `exchange`, `wallet`, `pension`, `other`.
+    #[param(example = "broker")]
     pub kind: Option<String>,
+    /// Part of the name, case-insensitive.
     pub q: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct InstrumentQuery {
+    /// Every word must appear in the name, ticker or ISIN (case-insensitive, at most 8 words).
+    #[param(example = "vanguard all world")]
     pub q: Option<String>,
+    /// `etf`, `etc`, `stock`, `crypto`, `bond`, `fund`, `cash`.
     pub kind: Option<String>,
+    /// 1–100, default 25.
+    #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PriceQuery {
+    /// Defaults to one year before `to`.
     pub from: Option<NaiveDate>,
+    /// Defaults to today.
     pub to: Option<NaiveDate>,
 }
 
@@ -180,6 +232,20 @@ pub async fn quotes_for(db: &impl ConnectionTrait, ids: Vec<Uuid>) -> ApiResult<
 
 // ---------- handlers ----------
 
+/// Catalog platforms by name, optionally filtered by kind and name.
+#[utoipa::path(
+    get,
+    path = "/platforms",
+    operation_id = "listPlatforms",
+    tag = "catalog",
+    security(("bearer" = [])),
+    params(PlatformQuery),
+    responses(
+        (status = 200, description = "Piattaforme", body = Vec<PlatformDto>),
+        (status = 400, description = "Tipo di piattaforma non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list_platforms(
     State(state): State<AppState>,
     _user: AuthUser,
@@ -200,6 +266,20 @@ async fn list_platforms(
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
+/// Search the instrument catalog by name, ticker or ISIN, with the latest quotes.
+#[utoipa::path(
+    get,
+    path = "/instruments",
+    operation_id = "searchInstruments",
+    tag = "catalog",
+    security(("bearer" = [])),
+    params(InstrumentQuery),
+    responses(
+        (status = 200, description = "Strumenti trovati, in ordine di nome", body = Vec<InstrumentDto>),
+        (status = 400, description = "Tipo di strumento non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn search_instruments(
     State(state): State<AppState>,
     _user: AuthUser,
@@ -237,6 +317,20 @@ async fn search_instruments(
     ))
 }
 
+/// One instrument with its latest quote.
+#[utoipa::path(
+    get,
+    path = "/instruments/{id}",
+    operation_id = "getInstrument",
+    tag = "catalog",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Strumento")),
+    responses(
+        (status = 200, description = "Strumento", body = InstrumentDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Strumento non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn get_instrument(
     State(state): State<AppState>,
     _user: AuthUser,
@@ -248,6 +342,21 @@ async fn get_instrument(
     Ok(Json(InstrumentDto::new(instrument, quote)))
 }
 
+/// Daily closes of an instrument (default: the last year).
+#[utoipa::path(
+    get,
+    path = "/instruments/{id}/prices",
+    operation_id = "listInstrumentPrices",
+    tag = "catalog",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Strumento"), PriceQuery),
+    responses(
+        (status = 200, description = "Prezzi di chiusura giornalieri", body = PriceSeriesDto),
+        (status = 400, description = "Intervallo di date non valido", body = crate::openapi::ErrorResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Strumento non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
 async fn list_prices(
     State(state): State<AppState>,
     _user: AuthUser,
@@ -272,9 +381,15 @@ async fn list_prices(
     Ok(Json(PriceSeriesDto { instrument_id: id, from, to, bars }))
 }
 
-/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]). Filled in module by module.
+/// This module's part of the OpenAPI document (merged in [`crate::openapi::spec`]).
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    utoipa::openapi::OpenApi::default()
+    #[derive(OpenApi)]
+    #[openapi(
+        paths(list_platforms, search_instruments, get_instrument, list_prices),
+        components(schemas(PlatformDto, QuoteDto, InstrumentDto, PriceBarDto, PriceSeriesDto))
+    )]
+    struct Doc;
+    Doc::openapi()
 }
 
 #[cfg(test)]

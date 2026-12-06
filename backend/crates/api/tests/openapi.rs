@@ -81,6 +81,24 @@ async fn openapi_doc() -> Value {
 }
 
 #[tokio::test]
+async fn catalog_routes_are_documented() {
+    let doc = openapi_doc().await;
+    assert_documented(
+        &doc,
+        &[
+            ("/platforms", "get"),
+            ("/instruments", "get"),
+            ("/instruments/{id}", "get"),
+            ("/instruments/{id}/prices", "get"),
+        ],
+    );
+    let schemas = &doc["components"]["schemas"];
+    for name in ["Platform", "Instrument", "InstrumentQuote", "PriceBar", "PriceSeries"] {
+        assert!(schemas[name].is_object(), "schema {name}");
+    }
+}
+
+#[tokio::test]
 async fn plans_routes_are_documented() {
     let doc = openapi_doc().await;
     assert_documented(
