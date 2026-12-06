@@ -25,7 +25,7 @@ import {
 /** A write that either took effect or became an approval request the other holders must sign (HTTP 202). */
 export type Outcome<T> = { applied: true; value: T } | { applied: false; approval: ApprovalDto };
 
-/** Per-account extras for the family view (8.2): ownership shares and the 1-year history. */
+/** Per-account extras for the family view (8.2): ownership shares and the history since 1 January. */
 export interface FamilyAccountExtras {
   accountId: string;
   shares: SharesResponse | null;
@@ -77,8 +77,9 @@ export class AccountsApi {
     return httpResource<PortfolioSummaryDto>(() => url(accountId(), '/portfolio'));
   }
 
+  /** History since 1 January (`range=ytd`): `gain` is the market gain of the year, contributions excluded. */
   historyResource(accountId: Id): HttpResourceRef<HistoryDto | undefined> {
-    return httpResource<HistoryDto>(() => url(accountId(), '/portfolio/history?range=1y'));
+    return httpResource<HistoryDto>(() => url(accountId(), '/portfolio/history?range=ytd'));
   }
 
   /** Transactions dated from `from` (`YYYY-MM-DD`) on; one page of up to 200 is plenty for a child account. */
@@ -113,7 +114,7 @@ export class AccountsApi {
           params.map(async (accountId) => {
             const [shares, history] = await Promise.all([
               this.client.get<SharesResponse>(`/accounts/${accountId}/shares`).catch(() => null),
-              this.client.get<HistoryDto>(`/accounts/${accountId}/portfolio/history`, { range: '1y' }).catch(() => null),
+              this.client.get<HistoryDto>(`/accounts/${accountId}/portfolio/history`, { range: 'ytd' }).catch(() => null),
             ]);
             return { accountId, shares, history };
           }),

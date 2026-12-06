@@ -33,7 +33,6 @@ import {
   formatMonthYear,
   formatMonthYearLong,
   toneOf,
-  yearToDate,
 } from '../../data/accounts.config';
 import { DEFAULT_RETURN_PCT, glidePath, projectChild } from '../../data/child-projection';
 
@@ -126,9 +125,7 @@ export class ChildAccountPage {
 
   /** Balance comes from the household store (shared with 8.1 / 8.2). */
   protected readonly balance = computed(() => this.account()?.totalValue ?? 0);
-  protected readonly yearDelta = computed(() =>
-    Math.round(yearToDate(this.historyRes.hasValue() ? this.historyRes.value().points : []).gain),
-  );
+  protected readonly yearDelta = computed(() => Math.round(this.historyRes.hasValue() ? this.historyRes.value().gain : 0));
 
   private readonly transferAge = computed(() => this.policy()?.transferAge ?? 18);
   /** When the account passes to the child (birth date + transfer age; the goal deadline as a fallback). */

@@ -3,7 +3,6 @@
  * labels). No data lives here: everything shown comes from the API.
  */
 import { AccountKindDto, Permission, Role } from '../../../core/api/models';
-import { HistoryPointDto } from '../../../core/data/portfolio.models';
 import { Account, Tone } from '../../../core/models/finance';
 import { MuTone } from '../../../shared/ui/tone/tone';
 import { ShapeName } from '../../../shared/ui/shape/shape-paths';
@@ -217,20 +216,6 @@ export function approvalTitle(action: string): string {
     default:
       return 'Richiesta';
   }
-}
-
-/* ───────────── history ───────────── */
-
-/**
- * Market gain since 1 January (contributions excluded) from a 1-year monthly history (`range=1y`; the API has no
- * year-to-date range). The base is the last point before 1 January, or the first point of the series.
- */
-export function yearToDate(points: HistoryPointDto[], year = new Date().getFullYear()): { gain: number; end: number } {
-  const last = points[points.length - 1];
-  if (!last || points.length < 2) return { gain: 0, end: last?.totalValue ?? 0 };
-  const base = [...points].reverse().find((p) => p.day < `${year}-01-01`) ?? points[0]!;
-  const gain = last.totalValue - last.netContributions - (base.totalValue - base.netContributions);
-  return { gain, end: last.totalValue };
 }
 
 /* ───────────── dates ───────────── */
