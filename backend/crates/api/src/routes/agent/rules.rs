@@ -87,12 +87,7 @@ impl Impact {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
+#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum TriggerSpec {
     Schedule {
         time: String,
@@ -148,12 +143,7 @@ impl ReportKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
+#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum ActionSpec {
     Report {
         kind: ReportKind,
@@ -221,67 +211,29 @@ impl Rule {
                 format!("Ogni giorno alle {time}")
             }
             TriggerSpec::Schedule { time, days } => {
-                format!(
-                    "{} alle {time}",
-                    days.iter()
-                        .map(|d| d.label())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
+                format!("{} alle {time}", days.iter().map(|d| d.label()).collect::<Vec<_>>().join(", "))
             }
-            TriggerSpec::Price {
-                condition: PriceCondition::Move,
-                value,
-                window_hours,
-                ..
-            } => {
-                format!(
-                    "Il prezzo si muove oltre il {value}% in {} ore",
-                    window_hours.unwrap_or(24)
-                )
+            TriggerSpec::Price { condition: PriceCondition::Move, value, window_hours, .. } => {
+                format!("Il prezzo si muove oltre il {value}% in {} ore", window_hours.unwrap_or(24))
             }
-            TriggerSpec::Price {
-                condition, value, ..
-            } => format!("Il prezzo va {} {value} €", condition.label()),
-            TriggerSpec::WeightDrift {
-                threshold_pts,
-                category_key,
-            } => match category_key {
+            TriggerSpec::Price { condition, value, .. } => format!("Il prezzo va {} {value} €", condition.label()),
+            TriggerSpec::WeightDrift { threshold_pts, category_key } => match category_key {
                 Some(k) => format!("{k} si scosta dal target di almeno {threshold_pts} pt"),
                 None => format!("Una categoria si scosta dal target di almeno {threshold_pts} pt"),
             },
-            TriggerSpec::News {
-                min_impact,
-                instrument_ids,
-            } if instrument_ids.is_empty() => {
-                format!(
-                    "Notizia di impatto {} o superiore sui tuoi strumenti",
-                    min_impact.label()
-                )
+            TriggerSpec::News { min_impact, instrument_ids } if instrument_ids.is_empty() => {
+                format!("Notizia di impatto {} o superiore sui tuoi strumenti", min_impact.label())
             }
-            TriggerSpec::News {
-                min_impact,
-                instrument_ids,
-            } => format!(
-                "Notizia di impatto {} o superiore su {} strumenti",
-                min_impact.label(),
-                instrument_ids.len()
-            ),
+            TriggerSpec::News { min_impact, instrument_ids } => {
+                format!("Notizia di impatto {} o superiore su {} strumenti", min_impact.label(), instrument_ids.len())
+            }
         };
         let act = match &self.action {
             ActionSpec::Report { kind, .. } => format!("Scrive il {} · sola lettura", kind.label()),
-            ActionSpec::SuggestRebalance {} => {
-                "Prepara una proposta di ribilanciamento da approvare".to_owned()
-            }
-            ActionSpec::Notify { .. } => {
-                "Legge le fonti e stima l'impatto · sola lettura".to_owned()
-            }
+            ActionSpec::SuggestRebalance {} => "Prepara una proposta di ribilanciamento da approvare".to_owned(),
+            ActionSpec::Notify { .. } => "Legge le fonti e stima l'impatto · sola lettura".to_owned(),
         };
-        let lines = self
-            .notify
-            .max_lines
-            .map(|n| format!(" di {n} righe"))
-            .unwrap_or_default();
+        let lines = self.notify.max_lines.map(|n| format!(" di {n} righe")).unwrap_or_default();
         let notify = match self.notify.channel {
             NotifyChannel::Push => format!("Push{lines}"),
             NotifyChannel::Email => format!("Email{lines}"),
@@ -330,12 +282,7 @@ fn parse_block<T: serde::de::DeserializeOwned>(field: &str, value: &Value) -> Ap
 }
 
 /// Validate and normalise the three blocks. `has_account` says whether the automation is tied to an account.
-pub fn parse_rule(
-    trigger: &Value,
-    action: &Value,
-    notify: Option<&Value>,
-    has_account: bool,
-) -> ApiResult<Rule> {
+pub fn parse_rule(trigger: &Value, action: &Value, notify: Option<&Value>, has_account: bool) -> ApiResult<Rule> {
     if let Some(kind) = action.get("type").and_then(Value::as_str) {
         if MONEY_MOVEMENT.contains(&kind) {
             return Err(errors(
@@ -360,12 +307,7 @@ pub fn parse_rule(
                 trigger_errors.push(format!("time `{time}` must be HH:MM"));
             }
         }
-        TriggerSpec::Price {
-            condition,
-            value,
-            window_hours,
-            ..
-        } => {
+        TriggerSpec::Price { condition, value, window_hours, .. } => {
             if *value <= Decimal::ZERO {
                 trigger_errors.push("value must be positive".into());
             }
@@ -404,15 +346,9 @@ pub fn parse_rule(
     }
 
     let action_error = match &action {
-        ActionSpec::Report {
-            max_lines: Some(n), ..
-        } if !(1..=20).contains(n) => Some("maxLines must be 1–20"),
-        ActionSpec::Notify { max_lines: Some(n) } if !(1..=10).contains(n) => {
-            Some("maxLines must be 1–10")
-        }
-        ActionSpec::SuggestRebalance {} if !has_account => {
-            Some("suggest_rebalance needs an accountId")
-        }
+        ActionSpec::Report { max_lines: Some(n), .. } if !(1..=20).contains(n) => Some("maxLines must be 1–20"),
+        ActionSpec::Notify { max_lines: Some(n) } if !(1..=10).contains(n) => Some("maxLines must be 1–10"),
+        ActionSpec::SuggestRebalance {} if !has_account => Some("suggest_rebalance needs an accountId"),
         _ => None,
     };
     if let Some(msg) = action_error {
@@ -421,11 +357,7 @@ pub fn parse_rule(
     if notify.max_lines.is_some_and(|n| !(1..=10).contains(&n)) {
         return Err(errors("notify", vec!["maxLines must be 1–10".into()]));
     }
-    Ok(Rule {
-        trigger,
-        action,
-        notify,
-    })
+    Ok(Rule { trigger, action, notify })
 }
 
 #[cfg(test)]
@@ -449,14 +381,8 @@ mod tests {
             json!({"type": "schedule", "time": "07:00", "days": ["mon", "fri"]}),
             json!({"type": "report", "kind": "morning"}),
         );
-        assert_eq!(
-            r.trigger_json(),
-            json!({"type": "schedule", "time": "07:00", "days": ["mon", "fri"]})
-        );
-        assert_eq!(
-            r.notify_json(),
-            json!({"channel": "push", "quietHoursFallback": "morning_report"})
-        );
+        assert_eq!(r.trigger_json(), json!({"type": "schedule", "time": "07:00", "days": ["mon", "fri"]}));
+        assert_eq!(r.notify_json(), json!({"channel": "push", "quietHoursFallback": "morning_report"}));
 
         let id = Uuid::now_v7();
         let r = ok(
@@ -464,50 +390,24 @@ mod tests {
             json!({"type": "notify", "maxLines": 3}),
         );
         assert_eq!(r.instrument_ids(), vec![id]);
-        ok(
-            json!({"type": "weight_drift", "thresholdPts": 2.5}),
-            json!({"type": "suggest_rebalance"}),
-        );
-        ok(
-            json!({"type": "news", "minImpact": "high"}),
-            json!({"type": "notify"}),
-        );
-        assert_eq!(
-            r.describe()["when"],
-            "Il prezzo si muove oltre il 5% in 4 ore"
-        );
+        ok(json!({"type": "weight_drift", "thresholdPts": 2.5}), json!({"type": "suggest_rebalance"}));
+        ok(json!({"type": "news", "minImpact": "high"}), json!({"type": "notify"}));
+        assert_eq!(r.describe()["when"], "Il prezzo si muove oltre il 5% in 4 ore");
     }
 
     #[test]
     fn refuses_money_movement_and_unknown_shapes() {
-        let v = err(
-            json!({"type": "schedule", "time": "07:00"}),
-            json!({"type": "buy", "amount": 100}),
-            true,
-        );
-        assert!(
-            v["action"][0]
-                .as_str()
-                .unwrap()
-                .contains("never moves money")
-        );
+        let v = err(json!({"type": "schedule", "time": "07:00"}), json!({"type": "buy", "amount": 100}), true);
+        assert!(v["action"][0].as_str().unwrap().contains("never moves money"));
         let v = err(
             json!({"type": "schedule", "time": "07:00"}),
             json!({"type": "report", "kind": "morning", "execute": true}),
             true,
         );
         assert!(v.get("action").is_some());
-        let v = err(
-            json!({"type": "cron", "expr": "* * *"}),
-            json!({"type": "notify"}),
-            true,
-        );
+        let v = err(json!({"type": "cron", "expr": "* * *"}), json!({"type": "notify"}), true);
         assert!(v.get("trigger").is_some());
-        let v = err(
-            json!({"type": "schedule", "time": "25:00"}),
-            json!({"type": "notify"}),
-            true,
-        );
+        let v = err(json!({"type": "schedule", "time": "25:00"}), json!({"type": "notify"}), true);
         assert!(v.get("trigger").is_some());
         let v = err(
             json!({"type": "price", "instrumentId": Uuid::now_v7(), "condition": "below", "value": 9800, "windowHours": 4}),
@@ -519,17 +419,9 @@ mod tests {
 
     #[test]
     fn account_bound_rules_need_an_account() {
-        let v = err(
-            json!({"type": "weight_drift", "thresholdPts": 2}),
-            json!({"type": "notify"}),
-            false,
-        );
+        let v = err(json!({"type": "weight_drift", "thresholdPts": 2}), json!({"type": "notify"}), false);
         assert!(v.get("trigger").is_some());
-        let v = err(
-            json!({"type": "schedule", "time": "07:00"}),
-            json!({"type": "suggest_rebalance"}),
-            false,
-        );
+        let v = err(json!({"type": "schedule", "time": "07:00"}), json!({"type": "suggest_rebalance"}), false);
         assert!(v.get("action").is_some());
     }
 }

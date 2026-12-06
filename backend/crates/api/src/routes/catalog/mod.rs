@@ -77,11 +77,7 @@ pub struct QuoteDto {
 
 impl From<quotes::Model> for QuoteDto {
     fn from(q: quotes::Model) -> Self {
-        Self {
-            price: q.price,
-            change_pct_day: q.change_pct_day,
-            as_of: q.as_of,
-        }
+        Self { price: q.price, change_pct_day: q.change_pct_day, as_of: q.as_of }
     }
 }
 
@@ -169,10 +165,7 @@ fn like_escape(s: &str) -> String {
 }
 
 /// Latest quotes for a set of instruments.
-pub async fn quotes_for(
-    db: &impl ConnectionTrait,
-    ids: Vec<Uuid>,
-) -> ApiResult<HashMap<Uuid, quotes::Model>> {
+pub async fn quotes_for(db: &impl ConnectionTrait, ids: Vec<Uuid>) -> ApiResult<HashMap<Uuid, quotes::Model>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -195,16 +188,13 @@ async fn list_platforms(
     let mut select = platforms::Entity::find().order_by_asc(platforms::Column::Name);
     if let Some(kind) = query.kind.as_deref().filter(|k| !k.is_empty()) {
         if !PLATFORM_KINDS.contains(&kind) {
-            return Err(ApiError::BadRequest(format!(
-                "unknown platform kind `{kind}`"
-            )));
+            return Err(ApiError::BadRequest(format!("unknown platform kind `{kind}`")));
         }
         select = select.filter(platforms::Column::Kind.eq(kind));
     }
     if let Some(q) = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
         let pattern = format!("%{}%", like_escape(&q.to_lowercase()));
-        select = select
-            .filter(Expr::expr(Func::lower(Expr::col(platforms::Column::Name))).like(pattern));
+        select = select.filter(Expr::expr(Func::lower(Expr::col(platforms::Column::Name))).like(pattern));
     }
     let rows = select.all(&state.db).await?;
     Ok(Json(rows.into_iter().map(Into::into).collect()))
@@ -216,14 +206,10 @@ async fn search_instruments(
     Query(query): Query<InstrumentQuery>,
 ) -> ApiResult<Json<Vec<InstrumentDto>>> {
     let limit = query.limit.unwrap_or(25).clamp(1, 100);
-    let mut select = instruments::Entity::find()
-        .order_by_asc(instruments::Column::Name)
-        .limit(limit);
+    let mut select = instruments::Entity::find().order_by_asc(instruments::Column::Name).limit(limit);
     if let Some(kind) = query.kind.as_deref().filter(|k| !k.is_empty()) {
         if !INSTRUMENT_KINDS.contains(&kind) {
-            return Err(ApiError::BadRequest(format!(
-                "unknown instrument kind `{kind}`"
-            )));
+            return Err(ApiError::BadRequest(format!("unknown instrument kind `{kind}`")));
         }
         select = select.filter(instruments::Column::Kind.eq(kind));
     }
@@ -256,10 +242,8 @@ async fn get_instrument(
     _user: AuthUser,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<InstrumentDto>> {
-    let instrument = instruments::Entity::find_by_id(id)
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound("instrument"))?;
+    let instrument =
+        instruments::Entity::find_by_id(id).one(&state.db).await?.ok_or(ApiError::NotFound("instrument"))?;
     let quote = quotes::Entity::find_by_id(id).one(&state.db).await?;
     Ok(Json(InstrumentDto::new(instrument, quote)))
 }
@@ -270,10 +254,7 @@ async fn list_prices(
     Path(id): Path<Uuid>,
     Query(query): Query<PriceQuery>,
 ) -> ApiResult<Json<PriceSeriesDto>> {
-    instruments::Entity::find_by_id(id)
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound("instrument"))?;
+    instruments::Entity::find_by_id(id).one(&state.db).await?.ok_or(ApiError::NotFound("instrument"))?;
     let to = query.to.unwrap_or_else(|| Utc::now().date_naive());
     let from = query.from.unwrap_or_else(|| to - Months::new(12));
     if from > to {
@@ -286,17 +267,9 @@ async fn list_prices(
         .all(&state.db)
         .await?
         .into_iter()
-        .map(|b| PriceBarDto {
-            day: b.day,
-            close: b.close,
-        })
+        .map(|b| PriceBarDto { day: b.day, close: b.close })
         .collect();
-    Ok(Json(PriceSeriesDto {
-        instrument_id: id,
-        from,
-        to,
-        bars,
-    }))
+    Ok(Json(PriceSeriesDto { instrument_id: id, from, to, bars }))
 }
 
 #[cfg(test)]

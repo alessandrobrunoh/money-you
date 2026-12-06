@@ -9,8 +9,8 @@ use axum::{
 use chrono::{DateTime, FixedOffset, Utc};
 use entity::{automations, instruments};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
-    QueryFilter, QueryOrder, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
+    QueryOrder, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,10 +31,7 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/agent/automations", get(list).post(create))
-        .route(
-            "/agent/automations/{id}",
-            get(detail).patch(update).delete(remove),
-        )
+        .route("/agent/automations/{id}", get(detail).patch(update).delete(remove))
         .route("/agent/automations/{id}/toggle", post(toggle))
         .route("/agent/automations/{id}/run", post(run_now))
 }
@@ -60,14 +57,9 @@ pub struct AutomationDto {
 }
 
 fn to_dto(a: automations::Model) -> AutomationDto {
-    let summary = rules::parse_rule(
-        &a.trigger,
-        &a.action,
-        Some(&a.notify),
-        a.account_id.is_some(),
-    )
-    .map(|r| r.describe())
-    .unwrap_or(Value::Null);
+    let summary = rules::parse_rule(&a.trigger, &a.action, Some(&a.notify), a.account_id.is_some())
+        .map(|r| r.describe())
+        .unwrap_or(Value::Null);
     AutomationDto {
         id: a.id,
         account_id: a.account_id,
@@ -114,10 +106,7 @@ pub struct UpdateAutomation {
 
 // ---------- handlers ----------
 
-async fn list(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<Json<Vec<AutomationDto>>> {
+async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<AutomationDto>>> {
     let scope = shared::scope(&state.db, &user).await?;
     let rows = automations::Entity::find()
         .filter(automations::Column::HouseholdId.eq(scope.household_id()))
@@ -139,12 +128,7 @@ async fn create(
         let ctx = shared::agent_account(&state.db, &user, &scope, id).await?;
         ctx.require_writable()?;
     }
-    let rule = rules::parse_rule(
-        &req.trigger,
-        &req.action,
-        req.notify.as_ref(),
-        req.account_id.is_some(),
-    )?;
+    let rule = rules::parse_rule(&req.trigger, &req.action, req.notify.as_ref(), req.account_id.is_some())?;
     check_instruments(&state.db, &rule).await?;
 
     let txn = state.db.begin().await?;
@@ -178,11 +162,7 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn detail(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<AutomationDto>> {
+async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<AutomationDto>> {
     let scope = shared::scope(&state.db, &user).await?;
     Ok(Json(to_dto(find(&state.db, &scope, id).await?)))
 }
@@ -221,41 +201,24 @@ async fn update(
 
     let txn = state.db.begin().await?;
     let dto = to_dto(am.update(&txn).await?);
-    record_change(
-        &txn,
-        &scope,
-        "agent.automation_updated",
-        &before,
-        Some(&dto),
-    )
-    .await?;
+    record_change(&txn, &scope, "agent.automation_updated", &before, Some(&dto)).await?;
     txn.commit().await?;
     Ok(Json(dto))
 }
 
-async fn remove(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<StatusCode> {
+async fn remove(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let scope = shared::scope(&state.db, &user).await?;
     let current = find(&state.db, &scope, id).await?;
     require_manager(&scope, &current)?;
     let before = to_dto(current.clone());
     let txn = state.db.begin().await?;
-    automations::Entity::delete_by_id(current.id)
-        .exec(&txn)
-        .await?;
+    automations::Entity::delete_by_id(current.id).exec(&txn).await?;
     record_change(&txn, &scope, "agent.automation_deleted", &before, None).await?;
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn toggle(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<AutomationDto>> {
+async fn toggle(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<AutomationDto>> {
     let scope = shared::scope(&state.db, &user).await?;
     let current = find(&state.db, &scope, id).await?;
     require_manager(&scope, &current)?;
@@ -265,14 +228,7 @@ async fn toggle(
     am.enabled = Set(enabled);
     let txn = state.db.begin().await?;
     let dto = to_dto(am.update(&txn).await?);
-    record_change(
-        &txn,
-        &scope,
-        "agent.automation_toggled",
-        &before,
-        Some(&dto),
-    )
-    .await?;
+    record_change(&txn, &scope, "agent.automation_toggled", &before, Some(&dto)).await?;
     txn.commit().await?;
     Ok(Json(dto))
 }
@@ -296,9 +252,7 @@ async fn run_now(
             let ctx = shared::agent_account(&state.db, &user, &scope, account_id).await?;
             Some((ctx.account.clone(), ctx.permissions.clone()))
         }
-        None => shared::default_account(&state.db, &scope)
-            .await?
-            .map(|a| (a.account, a.permissions)),
+        None => shared::default_account(&state.db, &scope).await?.map(|a| (a.account, a.permissions)),
     };
     let spec = RunSpec {
         trigger_label: format!("Automazione «{}»", automation.name),
@@ -311,11 +265,7 @@ async fn run_now(
 
 // ---------- helpers ----------
 
-async fn find(
-    db: &impl ConnectionTrait,
-    scope: &AgentScope,
-    id: Uuid,
-) -> ApiResult<automations::Model> {
+async fn find(db: &impl ConnectionTrait, scope: &AgentScope, id: Uuid) -> ApiResult<automations::Model> {
     automations::Entity::find_by_id(id)
         .filter(automations::Column::HouseholdId.eq(scope.household_id()))
         .one(db)
@@ -338,10 +288,8 @@ async fn check_instruments(db: &impl ConnectionTrait, rule: &Rule) -> ApiResult<
     if ids.is_empty() {
         return Ok(());
     }
-    let found = instruments::Entity::find()
-        .filter(instruments::Column::Id.is_in(ids.iter().copied()))
-        .count(db)
-        .await?;
+    let found =
+        instruments::Entity::find().filter(instruments::Column::Id.is_in(ids.iter().copied())).count(db).await?;
     if found as usize != ids.len() {
         return Err(validation("trigger", "unknown instrument"));
     }

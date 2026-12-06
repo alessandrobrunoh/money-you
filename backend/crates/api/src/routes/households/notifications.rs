@@ -9,8 +9,8 @@ use axum::{
 use chrono::{DateTime, FixedOffset, Utc};
 use entity::notifications;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -88,11 +88,7 @@ impl From<notifications::Model> for NotificationDto {
 }
 
 async fn person_ids(state: &AppState, user: &AuthUser) -> ApiResult<Vec<Uuid>> {
-    Ok(user_persons(&state.db, user.user_id)
-        .await?
-        .into_iter()
-        .map(|p| p.id)
-        .collect())
+    Ok(user_persons(&state.db, user.user_id).await?.into_iter().map(|p| p.id).collect())
 }
 
 /// Newest first; `?unread=true` keeps only unread ones; `?limit=` (default 50, max 200).
@@ -105,8 +101,7 @@ async fn list(
     if ids.is_empty() {
         return Ok(Json(vec![]));
     }
-    let mut query =
-        notifications::Entity::find().filter(notifications::Column::PersonId.is_in(ids));
+    let mut query = notifications::Entity::find().filter(notifications::Column::PersonId.is_in(ids));
     if q.unread {
         query = query.filter(notifications::Column::ReadAt.is_null());
     }
@@ -118,11 +113,7 @@ async fn list(
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
-async fn read_one(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<StatusCode> {
+async fn read_one(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let ids = person_ids(&state, &user).await?;
     let notification = notifications::Entity::find_by_id(id)
         .one(&state.db)
@@ -131,10 +122,7 @@ async fn read_one(
         .ok_or(ApiError::NotFound("notification"))?;
     if notification.read_at.is_none() {
         notifications::Entity::update_many()
-            .col_expr(
-                notifications::Column::ReadAt,
-                Expr::value(DateTime::<FixedOffset>::from(Utc::now())),
-            )
+            .col_expr(notifications::Column::ReadAt, Expr::value(DateTime::<FixedOffset>::from(Utc::now())))
             .filter(notifications::Column::Id.eq(id))
             .exec(&state.db)
             .await?;
@@ -146,10 +134,7 @@ async fn read_all(State(state): State<AppState>, user: AuthUser) -> ApiResult<St
     let ids = person_ids(&state, &user).await?;
     if !ids.is_empty() {
         notifications::Entity::update_many()
-            .col_expr(
-                notifications::Column::ReadAt,
-                Expr::value(DateTime::<FixedOffset>::from(Utc::now())),
-            )
+            .col_expr(notifications::Column::ReadAt, Expr::value(DateTime::<FixedOffset>::from(Utc::now())))
             .filter(notifications::Column::PersonId.is_in(ids))
             .filter(notifications::Column::ReadAt.is_null())
             .exec(&state.db)

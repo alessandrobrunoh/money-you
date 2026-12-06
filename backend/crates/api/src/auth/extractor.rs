@@ -42,16 +42,12 @@ impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let TypedHeader(Authorization(bearer)) =
-            TypedHeader::<Authorization<Bearer>>::from_request_parts(parts, state)
-                .await
-                .map_err(|_| ApiError::Unauthorized)?;
+        let TypedHeader(Authorization(bearer)) = TypedHeader::<Authorization<Bearer>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiError::Unauthorized)?;
         let claims = state.tokens.verify_access(bearer.token()).ok_or(ApiError::Unauthorized)?;
 
-        let session = sessions::Entity::find_by_id(claims.sid)
-            .one(&state.db)
-            .await?
-            .ok_or(ApiError::Unauthorized)?;
+        let session = sessions::Entity::find_by_id(claims.sid).one(&state.db).await?.ok_or(ApiError::Unauthorized)?;
         let now = Utc::now();
         if session.user_id != claims.sub || session.revoked_at.is_some() || session.expires_at < now {
             return Err(ApiError::Unauthorized);

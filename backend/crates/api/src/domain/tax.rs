@@ -82,10 +82,7 @@ mod tests {
     #[test]
     fn rates_by_regime_and_year() {
         assert_eq!(capital_gains_rate_pct(TaxRegime::Standard, 2026), dec!(26));
-        assert_eq!(
-            capital_gains_rate_pct(TaxRegime::GovernmentBond, 2026),
-            dec!(12.5)
-        );
+        assert_eq!(capital_gains_rate_pct(TaxRegime::GovernmentBond, 2026), dec!(12.5));
         assert_eq!(capital_gains_rate_pct(TaxRegime::Crypto, 2026), dec!(33));
         assert_eq!(capital_gains_rate_pct(TaxRegime::Crypto, 2027), dec!(33));
         assert_eq!(capital_gains_rate_pct(TaxRegime::Crypto, 2025), dec!(26));
@@ -95,10 +92,7 @@ mod tests {
     fn tax_matches_the_mockup_and_ignores_losses() {
         // 5.4: guadagno € 1.020 al 26% = 265,2; € 180 al 33% = 59,4.
         assert_eq!(tax_on_gain(dec!(1020), STANDARD_RATE_PCT), dec!(265.20));
-        assert_eq!(
-            tax_on_gain(dec!(180), CRYPTO_RATE_PCT_FROM_2026),
-            dec!(59.40)
-        );
+        assert_eq!(tax_on_gain(dec!(180), CRYPTO_RATE_PCT_FROM_2026), dec!(59.40));
         assert_eq!(tax_on_gain(dec!(-500), STANDARD_RATE_PCT), Decimal::ZERO);
     }
 
@@ -113,10 +107,7 @@ mod tests {
     #[test]
     fn regime_parse_falls_back_to_standard() {
         assert_eq!(TaxRegime::parse("crypto"), TaxRegime::Crypto);
-        assert_eq!(
-            TaxRegime::parse("government_bond"),
-            TaxRegime::GovernmentBond
-        );
+        assert_eq!(TaxRegime::parse("government_bond"), TaxRegime::GovernmentBond);
         assert_eq!(TaxRegime::parse("whatever"), TaxRegime::Standard);
     }
 }

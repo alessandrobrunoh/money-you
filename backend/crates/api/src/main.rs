@@ -29,9 +29,7 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState::new(db, config);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("Money You API listening on http://{addr}");
-    axum::serve(listener, app::router(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(listener, app::router(state)).with_graceful_shutdown(shutdown_signal()).await?;
     Ok(())
 }
 

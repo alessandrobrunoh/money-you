@@ -10,8 +10,8 @@ use axum::{
 use chrono::{DateTime, FixedOffset, Utc};
 use entity::suggestions;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
+    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -101,25 +101,15 @@ async fn list(
         .filter(scope.visible_condition(suggestions::Column::AccountId));
     if let Some(status) = &q.status {
         if !STATUSES.contains(&status.as_str()) {
-            return Err(validation(
-                "status",
-                "must be open, ignored, applied or expired",
-            ));
+            return Err(validation("status", "must be open, ignored, applied or expired"));
         }
         query = query.filter(suggestions::Column::Status.eq(status.as_str()));
     }
-    let rows = query
-        .order_by_desc(suggestions::Column::CreatedAt)
-        .all(&state.db)
-        .await?;
+    let rows = query.order_by_desc(suggestions::Column::CreatedAt).all(&state.db).await?;
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
-async fn find(
-    db: &impl ConnectionTrait,
-    scope: &AgentScope,
-    id: Uuid,
-) -> ApiResult<suggestions::Model> {
+async fn find(db: &impl ConnectionTrait, scope: &AgentScope, id: Uuid) -> ApiResult<suggestions::Model> {
     suggestions::Entity::find_by_id(id)
         .filter(suggestions::Column::HouseholdId.eq(scope.household_id()))
         .one(db)
@@ -129,19 +119,11 @@ async fn find(
 }
 
 fn ensure_open(s: &suggestions::Model) -> ApiResult<()> {
-    if s.status == "open" {
-        Ok(())
-    } else {
-        Err(ApiError::Conflict(format!("suggestion is {}", s.status)))
-    }
+    if s.status == "open" { Ok(()) } else { Err(ApiError::Conflict(format!("suggestion is {}", s.status))) }
 }
 
 /// "Ignora": anyone who may use the agent on the account can dismiss a proposal.
-async fn ignore(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<SuggestionDto>> {
+async fn ignore(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<SuggestionDto>> {
     let scope = shared::scope(&state.db, &user).await?;
     let s = find(&state.db, &scope, id).await?;
     ensure_open(&s)?;
@@ -152,26 +134,14 @@ async fn ignore(
     am.resolved_at = Set(Some(Utc::now().into()));
     let txn = state.db.begin().await?;
     let saved = am.update(&txn).await?;
-    shared::audit_household(
-        &txn,
-        &scope,
-        account_id,
-        "agent.suggestion_ignored",
-        Some(saved.id),
-        None,
-    )
-    .await?;
+    shared::audit_household(&txn, &scope, account_id, "agent.suggestion_ignored", Some(saved.id), None).await?;
     txn.commit().await?;
     Ok(Json(saved.into()))
 }
 
 /// "Applica": needs `agent.approve` on the suggestion's account (household admin for household-wide ones) and a
 /// recent strong authentication. Records the decision and returns where to make the change.
-async fn apply(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<ApplyResponse>> {
+async fn apply(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<ApplyResponse>> {
     let scope = shared::scope(&state.db, &user).await?;
     let s = find(&state.db, &scope, id).await?;
     let account_ctx = match s.account_id {
@@ -199,8 +169,7 @@ async fn apply(
     let txn = state.db.begin().await?;
     let saved = am.update(&txn).await?;
     let dto = SuggestionDto::from(saved);
-    let after =
-        serde_json::json!({ "status": dto.status, "strongAuth": true, "nextStep": next_step.link });
+    let after = serde_json::json!({ "status": dto.status, "strongAuth": true, "nextStep": next_step.link });
     match &account_ctx {
         Some(ctx) => {
             audit::Event::on(ctx, "agent.suggestion_applied", Some(dto.id))
@@ -210,22 +179,11 @@ async fn apply(
                 .await?
         }
         None => {
-            shared::audit_household(
-                &txn,
-                &scope,
-                None,
-                "agent.suggestion_applied",
-                Some(dto.id),
-                Some(after),
-            )
-            .await?
+            shared::audit_household(&txn, &scope, None, "agent.suggestion_applied", Some(dto.id), Some(after)).await?
         }
     }
     txn.commit().await?;
-    Ok(Json(ApplyResponse {
-        suggestion: dto,
-        next_step,
-    }))
+    Ok(Json(ApplyResponse { suggestion: dto, next_step }))
 }
 
 /// Where the person completes an applied proposal. Nothing is executed for them.
@@ -246,29 +204,13 @@ fn next_step(s: &suggestions::Model) -> NextStep {
             "Prepara i nuovi target in una bozza del piano: diventano attivi solo dopo l'approvazione.",
             "/plans/targets",
         ),
-        "sync_connection" => (
-            "Aggiorna i collegamenti",
-            "Riallinea i dati della piattaforma.",
-            "/connections",
-        ),
-        "cash_options" => (
-            "Valuta la liquidità",
-            "Confronta le opzioni e registra la scelta che fai.",
-            "/plans",
-        ),
-        _ => (
-            "Completa la modifica",
-            "Fai tu l'operazione e registrala nell'app.",
-            "/agent",
-        ),
+        "sync_connection" => ("Aggiorna i collegamenti", "Riallinea i dati della piattaforma.", "/connections"),
+        "cash_options" => ("Valuta la liquidità", "Confronta le opzioni e registra la scelta che fai.", "/plans"),
+        _ => ("Completa la modifica", "Fai tu l'operazione e registrala nell'app.", "/agent"),
     };
     let link = match (s.kind.as_str(), s.account_id) {
         ("rebalance", Some(id)) => format!("{link}?account={id}"),
         _ => link.to_owned(),
     };
-    NextStep {
-        title: title.into(),
-        description: description.into(),
-        link,
-    }
+    NextStep { title: title.into(), description: description.into(), link }
 }

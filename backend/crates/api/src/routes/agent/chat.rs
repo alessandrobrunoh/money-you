@@ -11,8 +11,8 @@ use chrono::{DateTime, FixedOffset, Utc};
 use entity::{chat_messages, chat_threads};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+    Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -49,12 +49,7 @@ pub struct ThreadDto {
 
 impl From<chat_threads::Model> for ThreadDto {
     fn from(t: chat_threads::Model) -> Self {
-        Self {
-            id: t.id,
-            title: t.title,
-            created_at: t.created_at,
-            updated_at: t.updated_at,
-        }
+        Self { id: t.id, title: t.title, created_at: t.created_at, updated_at: t.updated_at }
     }
 }
 
@@ -72,13 +67,7 @@ pub struct MessageDto {
 
 impl From<chat_messages::Model> for MessageDto {
     fn from(m: chat_messages::Model) -> Self {
-        Self {
-            id: m.id,
-            role: m.role,
-            content: m.content,
-            rich: m.rich,
-            created_at: m.created_at,
-        }
+        Self { id: m.id, role: m.role, content: m.content, rich: m.rich, created_at: m.created_at }
     }
 }
 
@@ -131,10 +120,7 @@ async fn create(
         id: Set(Uuid::now_v7()),
         household_id: Set(scope.household_id()),
         person_id: Set(scope.person_id()),
-        title: Set(req
-            .title
-            .map(|t| t.trim().to_owned())
-            .unwrap_or_else(|| DEFAULT_TITLE.into())),
+        title: Set(req.title.map(|t| t.trim().to_owned()).unwrap_or_else(|| DEFAULT_TITLE.into())),
         created_at: Set(now.into()),
         updated_at: Set(now.into()),
     }
@@ -143,11 +129,7 @@ async fn create(
     Ok((StatusCode::CREATED, Json(thread.into())))
 }
 
-async fn find(
-    db: &impl ConnectionTrait,
-    scope: &AgentScope,
-    id: Uuid,
-) -> ApiResult<chat_threads::Model> {
+async fn find(db: &impl ConnectionTrait, scope: &AgentScope, id: Uuid) -> ApiResult<chat_threads::Model> {
     chat_threads::Entity::find_by_id(id)
         .filter(chat_threads::Column::HouseholdId.eq(scope.household_id()))
         .filter(chat_threads::Column::PersonId.eq(scope.person_id()))
@@ -195,17 +177,9 @@ async fn send(
             let ctx = shared::agent_account(db, &user, &scope, account_id).await?;
             Some((ctx.account.clone(), ctx.permissions.clone()))
         }
-        None => shared::default_account(db, &scope)
-            .await?
-            .map(|a| (a.account, a.permissions)),
+        None => shared::default_account(db, &scope).await?.map(|a| (a.account, a.permissions)),
     };
-    let ctx = shared::engine_context(
-        db,
-        &scope,
-        &settings,
-        account.as_ref().map(|(a, p)| (a, p.as_slice())),
-    )
-    .await?;
+    let ctx = shared::engine_context(db, &scope, &settings, account.as_ref().map(|(a, p)| (a, p.as_slice()))).await?;
     let mut history: Vec<(String, String)> = chat_messages::Entity::find()
         .filter(chat_messages::Column::ThreadId.eq(thread.id))
         .order_by_desc(chat_messages::Column::CreatedAt)
@@ -216,14 +190,8 @@ async fn send(
         .map(|m| (m.role, m.content))
         .collect();
     history.reverse();
-    let reply = engine()
-        .reply(&ChatRequest {
-            message: content.clone(),
-            history,
-            ctx,
-        })
-        .await
-        .map_err(ApiError::Internal)?;
+    let reply =
+        engine().reply(&ChatRequest { message: content.clone(), history, ctx }).await.map_err(ApiError::Internal)?;
 
     let txn = db.begin().await?;
     let asked_at = Utc::now();
@@ -268,16 +236,10 @@ async fn send(
     ))
 }
 
-async fn remove(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<StatusCode> {
+async fn remove(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let scope = shared::scope(&state.db, &user).await?;
     let thread = find(&state.db, &scope, id).await?;
     // Messages go with the thread (ON DELETE CASCADE): deleting a chat really deletes it.
-    chat_threads::Entity::delete_by_id(thread.id)
-        .exec(&state.db)
-        .await?;
+    chat_threads::Entity::delete_by_id(thread.id).exec(&state.db).await?;
     Ok(StatusCode::NO_CONTENT)
 }

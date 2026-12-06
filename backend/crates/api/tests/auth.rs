@@ -34,7 +34,9 @@ async fn duplicate_email_is_rejected_case_insensitively() {
             Method::POST,
             "/auth/register",
             None,
-            Some(json!({ "email": user.email.to_uppercase(), "password": "another long password", "displayName": "X" })),
+            Some(
+                json!({ "email": user.email.to_uppercase(), "password": "another long password", "displayName": "X" }),
+            ),
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -62,7 +64,8 @@ async fn login_refresh_logout() {
     let refresh = tokens["refreshToken"].as_str().unwrap();
 
     // Refresh rotates: the old refresh token stops working.
-    let (status, rotated) = app.send(Method::POST, "/auth/refresh", None, Some(json!({ "refreshToken": refresh }))).await;
+    let (status, rotated) =
+        app.send(Method::POST, "/auth/refresh", None, Some(json!({ "refreshToken": refresh }))).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = app.send(Method::POST, "/auth/refresh", None, Some(json!({ "refreshToken": refresh }))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

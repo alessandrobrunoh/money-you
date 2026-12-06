@@ -8,14 +8,13 @@ use axum::{
 };
 use chrono::{DateTime, FixedOffset, Utc};
 use entity::{
-    accounts, agent_run_sources, agent_run_steps, agent_runs, automations, instruments,
-    notifications, predictions, quotes, reports, suggestions, wakes,
+    accounts, agent_run_sources, agent_run_steps, agent_runs, automations, instruments, notifications, predictions,
+    quotes, reports, suggestions, wakes,
 };
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
-    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
-    sea_query::Condition,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::Condition,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -35,9 +34,7 @@ use crate::{
 };
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/agent/runs", get(list).post(create))
-        .route("/agent/runs/{id}", get(detail))
+    Router::new().route("/agent/runs", get(list).post(create)).route("/agent/runs/{id}", get(detail))
 }
 
 // ---------- DTOs ----------
@@ -131,22 +128,13 @@ async fn list(
         .filter(agent_runs::Column::HouseholdId.eq(scope.household_id()))
         .filter(visible(&scope));
     if let Some(before) = &q.before {
-        query = query
-            .filter(agent_runs::Column::StartedAt.lt(shared::parse_instant("before", before)?));
+        query = query.filter(agent_runs::Column::StartedAt.lt(shared::parse_instant("before", before)?));
     }
-    let runs = query
-        .order_by_desc(agent_runs::Column::StartedAt)
-        .limit(limit)
-        .all(&state.db)
-        .await?;
+    let runs = query.order_by_desc(agent_runs::Column::StartedAt).limit(limit).all(&state.db).await?;
     Ok(Json(runs.into_iter().map(Into::into).collect()))
 }
 
-async fn detail(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<RunDetail>> {
+async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<RunDetail>> {
     let scope = shared::scope(&state.db, &user).await?;
     let run = agent_runs::Entity::find_by_id(id)
         .filter(agent_runs::Column::HouseholdId.eq(scope.household_id()))
@@ -171,21 +159,10 @@ async fn create(
             let ctx = shared::agent_account(&state.db, &user, &scope, id).await?;
             Some((ctx.account.clone(), ctx.permissions.clone()))
         }
-        None => shared::default_account(&state.db, &scope)
-            .await?
-            .map(|a| (a.account, a.permissions)),
+        None => shared::default_account(&state.db, &scope).await?.map(|a| (a.account, a.permissions)),
     };
     let label = req.label.unwrap_or_else(|| "Sveglia manuale".into());
-    let detail = execute(
-        &state.db,
-        &scope,
-        RunSpec {
-            trigger_label: label,
-            account,
-            automation: None,
-        },
-    )
-    .await?;
+    let detail = execute(&state.db, &scope, RunSpec { trigger_label: label, account, automation: None }).await?;
     Ok((StatusCode::CREATED, Json(detail)))
 }
 
@@ -205,11 +182,7 @@ pub struct RunSpec<'a> {
 }
 
 /// Guardrails, engine, then one transaction that records the run with its wake, steps, sources, outputs and cost.
-pub async fn execute(
-    db: &DatabaseConnection,
-    scope: &AgentScope,
-    spec: RunSpec<'_>,
-) -> ApiResult<RunDetail> {
+pub async fn execute(db: &DatabaseConnection, scope: &AgentScope, spec: RunSpec<'_>) -> ApiResult<RunDetail> {
     let settings = shared::load_settings(db, scope.household_id()).await?;
     shared::ensure_not_paused(&settings)?;
     shared::ensure_budget(db, &settings, engine().estimate_run_cost()).await?;
@@ -227,11 +200,7 @@ pub async fn execute(
         }),
         None => None,
     };
-    let request = RunRequest {
-        trigger_label: spec.trigger_label.clone(),
-        automation,
-        ctx,
-    };
+    let request = RunRequest { trigger_label: spec.trigger_label.clone(), automation, ctx };
     let started = Utc::now();
     let outcome = engine().run(&request).await;
     let account_id = spec.account.as_ref().map(|(a, _)| a.id);
@@ -252,17 +221,8 @@ pub async fn execute(
     .await?;
     let run = match outcome {
         Ok(outcome) => {
-            record_outcome(
-                &txn,
-                scope,
-                &spec.trigger_label,
-                wake.id,
-                account_id,
-                automation_model,
-                started,
-                outcome,
-            )
-            .await?
+            record_outcome(&txn, scope, &spec.trigger_label, wake.id, account_id, automation_model, started, outcome)
+                .await?
         }
         Err(e) => {
             tracing::warn!(error = ?e, "agent engine failed");
@@ -286,17 +246,11 @@ pub async fn execute(
     load_detail(db, run).await
 }
 
-async fn watched_quote(
-    db: &DatabaseConnection,
-    trigger: &TriggerSpec,
-) -> ApiResult<Option<WatchedQuote>> {
+async fn watched_quote(db: &DatabaseConnection, trigger: &TriggerSpec) -> ApiResult<Option<WatchedQuote>> {
     let TriggerSpec::Price { instrument_id, .. } = trigger else {
         return Ok(None);
     };
-    let Some(instrument) = instruments::Entity::find_by_id(*instrument_id)
-        .one(db)
-        .await?
-    else {
+    let Some(instrument) = instruments::Entity::find_by_id(*instrument_id).one(db).await? else {
         return Ok(None);
     };
     let quote = quotes::Entity::find_by_id(*instrument_id).one(db).await?;
@@ -445,10 +399,7 @@ async fn record_outcome(
             person_id: Set(scope.person_id()),
             title: Set(n.title.clone()),
             body: Set(n.body.clone()),
-            link: Set(n
-                .link
-                .clone()
-                .or_else(|| Some(format!("/agent/runs/{}", run.id)))),
+            link: Set(n.link.clone().or_else(|| Some(format!("/agent/runs/{}", run.id)))),
             read_at: Set(None),
             created_at: Set(Utc::now().into()),
         }
@@ -483,33 +434,21 @@ async fn record_outcome(
     Ok(run)
 }
 
-pub async fn load_detail(
-    db: &impl ConnectionTrait,
-    run: agent_runs::Model,
-) -> ApiResult<RunDetail> {
+pub async fn load_detail(db: &impl ConnectionTrait, run: agent_runs::Model) -> ApiResult<RunDetail> {
     let steps = agent_run_steps::Entity::find()
         .filter(agent_run_steps::Column::RunId.eq(run.id))
         .order_by_asc(agent_run_steps::Column::Position)
         .all(db)
         .await?
         .into_iter()
-        .map(|s| StepDto {
-            position: s.position,
-            title: s.title,
-            detail: s.detail,
-            duration_ms: s.duration_ms,
-        })
+        .map(|s| StepDto { position: s.position, title: s.title, detail: s.detail, duration_ms: s.duration_ms })
         .collect();
     let sources = agent_run_sources::Entity::find()
         .filter(agent_run_sources::Column::RunId.eq(run.id))
         .all(db)
         .await?
         .into_iter()
-        .map(|s| SourceDto {
-            title: s.title,
-            url: s.url,
-            publisher: s.publisher,
-        })
+        .map(|s| SourceDto { title: s.title, url: s.url, publisher: s.publisher })
         .collect();
     let report_ids = reports::Entity::find()
         .filter(reports::Column::RunId.eq(run.id))
@@ -525,9 +464,7 @@ pub async fn load_detail(
         .into_iter()
         .map(|s| s.id)
         .collect();
-    let duration_ms = run
-        .finished_at
-        .map(|f| (f - run.started_at).num_milliseconds());
+    let duration_ms = run.finished_at.map(|f| (f - run.started_at).num_milliseconds());
     Ok(RunDetail {
         run: run.into(),
         duration_ms,

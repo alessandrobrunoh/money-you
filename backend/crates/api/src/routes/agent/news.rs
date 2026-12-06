@@ -68,11 +68,8 @@ async fn list(
     }
     let db = &state.db;
     let scope = shared::scope(db, &user).await?;
-    let account_names: HashMap<Uuid, String> = scope
-        .accounts
-        .iter()
-        .map(|a| (a.account.id, a.account.name.clone()))
-        .collect();
+    let account_names: HashMap<Uuid, String> =
+        scope.accounts.iter().map(|a| (a.account.id, a.account.name.clone())).collect();
 
     // instrument → accounts holding it
     let mut held: HashMap<Uuid, Vec<String>> = HashMap::new();
@@ -92,11 +89,8 @@ async fn list(
         .filter(article_impacts::Column::InstrumentId.is_in(held.keys().copied()))
         .all(db)
         .await?;
-    let article_ids: HashSet<Uuid> = impacts
-        .iter()
-        .filter(|i| q.impact.as_ref().is_none_or(|l| *l == i.level))
-        .map(|i| i.article_id)
-        .collect();
+    let article_ids: HashSet<Uuid> =
+        impacts.iter().filter(|i| q.impact.as_ref().is_none_or(|l| *l == i.level)).map(|i| i.article_id).collect();
     if article_ids.is_empty() {
         return Ok(Json(vec![]));
     }
@@ -155,10 +149,6 @@ fn why(impacts: &[ImpactDto]) -> String {
     match impacts {
         [] => String::new(),
         [one] => format!("Hai {} in {}", one.instrument_name, one.accounts.join(", ")),
-        [first, rest @ ..] => format!(
-            "Hai {} e altri {} strumenti coinvolti",
-            first.instrument_name,
-            rest.len()
-        ),
+        [first, rest @ ..] => format!("Hai {} e altri {} strumenti coinvolti", first.instrument_name, rest.len()),
     }
 }

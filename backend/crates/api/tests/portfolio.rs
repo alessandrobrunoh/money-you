@@ -3,8 +3,7 @@ mod common;
 use axum::http::StatusCode;
 use chrono::{Datelike, Duration, Utc};
 use entity::{
-    account_grants, allocation_targets, asset_categories, instruments, persons, plan_versions,
-    platforms, quotes,
+    account_grants, allocation_targets, asset_categories, instruments, persons, plan_versions, platforms, quotes,
 };
 use rust_decimal::{Decimal, dec};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
@@ -139,20 +138,17 @@ fn close(a: &Value, b: f64) {
 }
 
 async fn security(user: &Client<'_>, instrument: Uuid, qty: f64, avg: f64) -> Value {
-    let (status, body) =
-        user.post(&user.acct("/holdings"), json!({ "kind": "security", "instrumentId": instrument, "quantity": qty, "avgPrice": avg })).await;
+    let (status, body) = user
+        .post(
+            &user.acct("/holdings"),
+            json!({ "kind": "security", "instrumentId": instrument, "quantity": qty, "avgPrice": avg }),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     body
 }
 
-async fn trade(
-    user: &Client<'_>,
-    holding: &Value,
-    kind: &str,
-    qty: f64,
-    price: f64,
-    fees: f64,
-) -> (StatusCode, Value) {
+async fn trade(user: &Client<'_>, holding: &Value, kind: &str, qty: f64, price: f64, fees: f64) -> (StatusCode, Value) {
     user.post(
         &user.acct("/transactions"),
         json!({ "holdingId": holding["id"], "kind": kind, "quantity": qty, "unitPrice": price, "fees": fees }),
@@ -166,14 +162,7 @@ async fn trade(
 async fn buying_recomputes_the_average_price_and_overselling_is_refused() {
     let app = TestApp::new().await;
     let user = app.register("Avg Price").await;
-    let etf = instrument(
-        &app,
-        Seed {
-            price: dec!(120),
-            ..Default::default()
-        },
-    )
-    .await;
+    let etf = instrument(&app, Seed { price: dec!(120), ..Default::default() }).await;
 
     // Category comes from the instrument's default; the starting quantity becomes an opening buy.
     let h = security(&user, etf.id, 10.0, 100.0).await;
@@ -197,30 +186,20 @@ async fn buying_recomputes_the_average_price_and_overselling_is_refused() {
     close(&body["holding"]["quantity"], 15.0);
     close(&body["holding"]["avgPrice"], 105.05);
 
-    let (status, detail) = user
-        .get(&user.acct(&format!("/holdings/{}", h["id"].as_str().unwrap())))
-        .await;
+    let (status, detail) = user.get(&user.acct(&format!("/holdings/{}", h["id"].as_str().unwrap()))).await;
     assert_eq!(status, StatusCode::OK);
     close(&detail["value"], 1800.0);
     close(&detail["weightPct"], 100.0);
     assert_eq!(detail["recentTransactions"].as_array().unwrap().len(), 3);
 
     // A deposit makes no sense on a security; quantities must be positive.
-    let (status, _) = user
-        .post(
-            &user.acct("/transactions"),
-            json!({ "holdingId": h["id"], "kind": "deposit", "amount": 10 }),
-        )
-        .await;
+    let (status, _) =
+        user.post(&user.acct("/transactions"), json!({ "holdingId": h["id"], "kind": "deposit", "amount": 10 })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _) = trade(&user, &h, "buy", -1.0, 10.0, 0.0).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, _) = user
-        .post(
-            &user.acct("/transactions"),
-            json!({ "holdingId": h["id"], "kind": "teleport", "amount": 1 }),
-        )
-        .await;
+    let (status, _) =
+        user.post(&user.acct("/transactions"), json!({ "holdingId": h["id"], "kind": "teleport", "amount": 1 })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
@@ -235,47 +214,21 @@ async fn reversal_cancels_an_entry_once() {
     close(&bought["holding"]["avgPrice"], 60.0);
     let tx_id = bought["transaction"]["id"].as_str().unwrap().to_owned();
 
-    let (status, rev) = user
-        .post(
-            &user.acct(&format!("/transactions/{tx_id}/reverse")),
-            json!({}),
-        )
-        .await;
+    let (status, rev) = user.post(&user.acct(&format!("/transactions/{tx_id}/reverse")), json!({})).await;
     assert_eq!(status, StatusCode::CREATED, "{rev}");
     assert_eq!(rev["transaction"]["kind"], "sell");
     assert_eq!(rev["transaction"]["reversalOf"], tx_id);
     close(&rev["holding"]["quantity"], 2.0);
     close(&rev["holding"]["avgPrice"], 50.0);
 
-    let (status, _) = user
-        .post(
-            &user.acct(&format!("/transactions/{tx_id}/reverse")),
-            json!({}),
-        )
-        .await;
+    let (status, _) = user.post(&user.acct(&format!("/transactions/{tx_id}/reverse")), json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let rev_id = rev["transaction"]["id"].as_str().unwrap();
-    let (status, _) = user
-        .post(
-            &user.acct(&format!("/transactions/{rev_id}/reverse")),
-            json!({}),
-        )
-        .await;
+    let (status, _) = user.post(&user.acct(&format!("/transactions/{rev_id}/reverse")), json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    let (_, page) = user
-        .get(&user.acct(&format!(
-            "/transactions?holding={}",
-            h["id"].as_str().unwrap()
-        )))
-        .await;
-    let original = page["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["id"] == tx_id)
-        .unwrap()
-        .clone();
+    let (_, page) = user.get(&user.acct(&format!("/transactions?holding={}", h["id"].as_str().unwrap()))).await;
+    let original = page["items"].as_array().unwrap().iter().find(|t| t["id"] == tx_id).unwrap().clone();
     assert_eq!(original["reversedBy"], rev_id);
 }
 
@@ -290,11 +243,7 @@ async fn cash_and_manual_holdings_follow_their_flows() {
         .await;
     assert_eq!(status, StatusCode::CREATED, "{h}");
     close(&h["balance"], 1000.0);
-    for (kind, amount, taxes) in [
-        ("deposit", 500.0, 0.0),
-        ("withdrawal", 200.0, 0.0),
-        ("interest", 10.0, 2.6),
-    ] {
+    for (kind, amount, taxes) in [("deposit", 500.0, 0.0), ("withdrawal", 200.0, 0.0), ("interest", 10.0, 2.6)] {
         let (status, body) = user
             .post(
                 &user.acct("/transactions"),
@@ -312,31 +261,23 @@ async fn cash_and_manual_holdings_follow_their_flows() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // PATCH of the balance is recorded as a value update.
-    let (status, patched) = user
-        .patch(
-            &user.acct(&format!("/holdings/{id}")),
-            json!({ "balance": 2000, "location": "Salvadanaio" }),
-        )
-        .await;
+    let (status, patched) =
+        user.patch(&user.acct(&format!("/holdings/{id}")), json!({ "balance": 2000, "location": "Salvadanaio" })).await;
     assert_eq!(status, StatusCode::OK, "{patched}");
     close(&patched["balance"], 2000.0);
     assert_eq!(patched["location"], "Salvadanaio");
-    let (_, page) = user
-        .get(&user.acct(&format!("/transactions?holding={id}&kind=value_update")))
-        .await;
+    let (_, page) = user.get(&user.acct(&format!("/transactions?holding={id}&kind=value_update"))).await;
     assert_eq!(page["items"].as_array().unwrap().len(), 2);
 
     // Manual assets take a manual value; a security cannot.
     let (status, house) = user
-        .post(&user.acct("/holdings"), json!({ "kind": "manual", "name": "Fondo pensione", "categoryId": cash, "manualValue": 15000 }))
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{house}");
-    let (status, _) = user
-        .patch(
-            &user.acct(&format!("/holdings/{id}")),
-            json!({ "manualValue": 1 }),
+        .post(
+            &user.acct("/holdings"),
+            json!({ "kind": "manual", "name": "Fondo pensione", "categoryId": cash, "manualValue": 15000 }),
         )
         .await;
+    assert_eq!(status, StatusCode::CREATED, "{house}");
+    let (status, _) = user.patch(&user.acct(&format!("/holdings/{id}")), json!({ "manualValue": 1 })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Closing keeps the row, drops it from the list, and blocks new entries.
@@ -349,12 +290,8 @@ async fn cash_and_manual_holdings_follow_their_flows() {
     let (status, closed) = user.get(&user.acct(&format!("/holdings/{id}"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(closed["closedAt"].is_string());
-    let (status, _) = user
-        .post(
-            &user.acct("/transactions"),
-            json!({ "holdingId": id, "kind": "deposit", "amount": 1 }),
-        )
-        .await;
+    let (status, _) =
+        user.post(&user.acct("/transactions"), json!({ "holdingId": id, "kind": "deposit", "amount": 1 })).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = user.delete(&user.acct(&format!("/holdings/{id}"))).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -365,15 +302,7 @@ async fn summary_totals_allocation_and_adherence() {
     let app = TestApp::new().await;
     let user = app.register("Summary User").await;
     let broker = platform(&app).await;
-    let etf = instrument(
-        &app,
-        Seed {
-            price: dec!(600),
-            change: dec!(2),
-            ..Default::default()
-        },
-    )
-    .await;
+    let etf = instrument(&app, Seed { price: dec!(600), change: dec!(2), ..Default::default() }).await;
     let cash = category_id(&app, &user, "liquidita").await;
 
     // 10 × 600 = 6000 (cost 5000) on the broker; 4000 cash without platform.
@@ -382,10 +311,7 @@ async fn summary_totals_allocation_and_adherence() {
         .await;
     assert_eq!(status, StatusCode::CREATED);
     let (status, _) = user
-        .post(
-            &user.acct("/holdings"),
-            json!({ "kind": "cash", "name": "Conto", "categoryId": cash, "balance": 4000 }),
-        )
+        .post(&user.acct("/holdings"), json!({ "kind": "cash", "name": "Conto", "categoryId": cash, "balance": 4000 }))
         .await;
     assert_eq!(status, StatusCode::CREATED);
 
@@ -394,12 +320,7 @@ async fn summary_totals_allocation_and_adherence() {
     assert_eq!(status, StatusCode::OK, "{s}");
     assert!(s["adherencePct"].is_null());
 
-    active_plan(
-        &app,
-        &user,
-        &[("etf-core", dec!(50)), ("liquidita", dec!(50))],
-    )
-    .await;
+    active_plan(&app, &user, &[("etf-core", dec!(50)), ("liquidita", dec!(50))]).await;
     let (_, s) = user.get(&user.acct("/portfolio")).await;
     close(&s["total"], 10000.0);
     close(&s["costBasis"], 5000.0);
@@ -433,16 +354,12 @@ async fn summary_totals_allocation_and_adherence() {
     close(&list[0]["changePctDay"], 2.0);
 
     // Snapshot then history: today's point is live, the snapshot of today is not duplicated.
-    let (status, snap) = user
-        .post(&user.acct("/portfolio/snapshots"), json!({}))
-        .await;
+    let (status, snap) = user.post(&user.acct("/portfolio/snapshots"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "{snap}");
     close(&snap["totalValue"], 10000.0);
     close(&snap["netContributions"], 9000.0);
     close(&snap["byCategory"]["etf-core"], 6000.0);
-    let (status, _) = user
-        .post(&user.acct("/portfolio/snapshots"), json!({}))
-        .await;
+    let (status, _) = user.post(&user.acct("/portfolio/snapshots"), json!({})).await;
     assert_eq!(status, StatusCode::OK);
     let (status, history) = user.get(&user.acct("/portfolio/history?range=1m")).await;
     assert_eq!(status, StatusCode::OK, "{history}");
@@ -458,12 +375,8 @@ async fn transactions_paginate_with_a_keyset_cursor() {
     let app = TestApp::new().await;
     let user = app.register("Pager").await;
     let cash = category_id(&app, &user, "liquidita").await;
-    let (_, h) = user
-        .post(
-            &user.acct("/holdings"),
-            json!({ "kind": "cash", "name": "Conto", "categoryId": cash }),
-        )
-        .await;
+    let (_, h) =
+        user.post(&user.acct("/holdings"), json!({ "kind": "cash", "name": "Conto", "categoryId": cash })).await;
     let today = Utc::now().date_naive();
     // Two entries share a date, so the id breaks the tie.
     for days in [10, 3, 3, 1, 0] {
@@ -487,10 +400,7 @@ async fn transactions_paginate_with_a_keyset_cursor() {
         assert_eq!(status, StatusCode::OK, "{page}");
         pages += 1;
         for t in page["items"].as_array().unwrap() {
-            seen.push((
-                t["tradeDate"].as_str().unwrap().to_owned(),
-                t["id"].as_str().unwrap().to_owned(),
-            ));
+            seen.push((t["tradeDate"].as_str().unwrap().to_owned(), t["id"].as_str().unwrap().to_owned()));
         }
         match page["nextCursor"].as_str() {
             Some(c) => cursor = Some(c.to_owned()),
@@ -503,12 +413,7 @@ async fn transactions_paginate_with_a_keyset_cursor() {
     sorted.sort_by(|a, b| b.cmp(a));
     assert_eq!(seen, sorted, "newest first, ids descending within a day");
 
-    let (_, filtered) = user
-        .get(&user.acct(&format!(
-            "/transactions?from={}",
-            (today - Duration::days(3))
-        )))
-        .await;
+    let (_, filtered) = user.get(&user.acct(&format!("/transactions?from={}", (today - Duration::days(3))))).await;
     assert_eq!(filtered["items"].as_array().unwrap().len(), 4);
     let (status, _) = user.get(&user.acct("/transactions?before=garbage")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -531,14 +436,7 @@ async fn another_household_gets_404() {
     let h = security(&owner, etf.id, 1.0, 10.0).await;
     let hid = h["id"].as_str().unwrap();
 
-    for path in [
-        "/portfolio",
-        "/holdings",
-        "/transactions",
-        "/categories",
-        "/taxes",
-        "/connections",
-    ] {
+    for path in ["/portfolio", "/holdings", "/transactions", "/categories", "/taxes", "/connections"] {
         let (status, _) = other.get(&owner.acct(path)).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
@@ -548,18 +446,10 @@ async fn another_household_gets_404() {
     let (status, _) = other.get(&other.acct(&format!("/holdings/{hid}"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = other
-        .post(
-            &other.acct("/transactions"),
-            json!({ "holdingId": hid, "kind": "buy", "quantity": 1, "unitPrice": 1 }),
-        )
+        .post(&other.acct("/transactions"), json!({ "holdingId": hid, "kind": "buy", "quantity": 1, "unitPrice": 1 }))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = other
-        .patch(
-            &other.acct(&format!("/holdings/{hid}")),
-            json!({ "name": "mine" }),
-        )
-        .await;
+    let (status, _) = other.patch(&other.acct(&format!("/holdings/{hid}")), json!({ "name": "mine" })).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -572,9 +462,7 @@ async fn a_viewer_reads_but_cannot_record() {
     let person = persons::ActiveModel {
         id: Set(Uuid::now_v7()),
         household_id: Set(owner.household_id),
-        user_id: Set(Some(
-            viewer.me["user"]["id"].as_str().unwrap().parse().unwrap(),
-        )),
+        user_id: Set(Some(viewer.me["user"]["id"].as_str().unwrap().parse().unwrap())),
         display_name: Set("Viewer Four".into()),
         initials: Set("VF".into()),
         color: Set("primary".into()),
@@ -628,40 +516,27 @@ async fn categories_crud_and_delete_conflicts() {
     assert_eq!(list.as_array().unwrap().len(), 5);
 
     let (status, cat) = user
-        .post(
-            &user.acct("/categories"),
-            json!({ "key": "immobili", "label": "Immobili", "color": "tertiary" }),
-        )
+        .post(&user.acct("/categories"), json!({ "key": "immobili", "label": "Immobili", "color": "tertiary" }))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{cat}");
     assert_eq!(cat["sort"], 5);
-    let (status, _) = user
-        .post(
-            &user.acct("/categories"),
-            json!({ "key": "immobili", "label": "Doppia", "color": "x" }),
-        )
-        .await;
+    let (status, _) =
+        user.post(&user.acct("/categories"), json!({ "key": "immobili", "label": "Doppia", "color": "x" })).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    let (status, _) = user
-        .post(
-            &user.acct("/categories"),
-            json!({ "key": "Not A Slug", "label": "x", "color": "x" }),
-        )
-        .await;
+    let (status, _) =
+        user.post(&user.acct("/categories"), json!({ "key": "Not A Slug", "label": "x", "color": "x" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     let id = cat["id"].as_str().unwrap();
-    let (status, patched) = user
-        .patch(
-            &user.acct(&format!("/categories/{id}")),
-            json!({ "label": "Casa" }),
-        )
-        .await;
+    let (status, patched) = user.patch(&user.acct(&format!("/categories/{id}")), json!({ "label": "Casa" })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(patched["label"], "Casa");
 
     let (status, h) = user
-        .post(&user.acct("/holdings"), json!({ "kind": "manual", "name": "Casa al mare", "categoryId": id, "manualValue": 1000 }))
+        .post(
+            &user.acct("/holdings"),
+            json!({ "kind": "manual", "name": "Casa al mare", "categoryId": id, "manualValue": 1000 }),
+        )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{h}");
     let (status, _) = user.delete(&user.acct(&format!("/categories/{id}"))).await;
@@ -669,26 +544,17 @@ async fn categories_crud_and_delete_conflicts() {
     // Moving the holding away is not enough while a plan targets the category.
     let trading = category_id(&app, &user, "trading").await;
     let (status, _) = user
-        .patch(
-            &user.acct(&format!("/holdings/{}", h["id"].as_str().unwrap())),
-            json!({ "categoryId": trading }),
-        )
+        .patch(&user.acct(&format!("/holdings/{}", h["id"].as_str().unwrap())), json!({ "categoryId": trading }))
         .await;
     assert_eq!(status, StatusCode::OK);
     active_plan(&app, &user, &[("immobili", dec!(10))]).await;
     let (status, _) = user.delete(&user.acct(&format!("/categories/{id}"))).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    let (status, spare) = user
-        .post(
-            &user.acct("/categories"),
-            json!({ "key": "spare", "label": "Spare", "color": "x" }),
-        )
-        .await;
+    let (status, spare) =
+        user.post(&user.acct("/categories"), json!({ "key": "spare", "label": "Spare", "color": "x" })).await;
     assert_eq!(status, StatusCode::CREATED);
-    let (status, _) = user
-        .delete(&user.acct(&format!("/categories/{}", spare["id"].as_str().unwrap())))
-        .await;
+    let (status, _) = user.delete(&user.acct(&format!("/categories/{}", spare["id"].as_str().unwrap()))).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
@@ -696,24 +562,10 @@ async fn categories_crud_and_delete_conflicts() {
 async fn taxes_are_computed_from_sells_and_values() {
     let app = TestApp::new().await;
     let user = app.register("Tax Payer").await;
-    let etf = instrument(
-        &app,
-        Seed {
-            price: dec!(150),
-            ter: Some(dec!(0.2)),
-            ..Default::default()
-        },
-    )
-    .await;
+    let etf = instrument(&app, Seed { price: dec!(150), ter: Some(dec!(0.2)), ..Default::default() }).await;
     let btc = instrument(
         &app,
-        Seed {
-            kind: "crypto",
-            regime: "crypto",
-            category: Some("crypto"),
-            price: dec!(1600),
-            ..Default::default()
-        },
+        Seed { kind: "crypto", regime: "crypto", category: Some("crypto"), price: dec!(1600), ..Default::default() },
     )
     .await;
 
@@ -748,22 +600,12 @@ async fn taxes_are_computed_from_sells_and_values() {
     close(&t["totals"]["annualCosts"], 5.2);
     // Unrealized: ETF 6 × 50 = 300 → 78; crypto 0.5 × 600 = 300.
     let unrealized = t["unrealized"]["lines"].as_array().unwrap();
-    close(
-        &unrealized
-            .iter()
-            .find(|l| l["regime"] == "standard")
-            .unwrap()["tax"],
-        78.0,
-    );
+    close(&unrealized.iter().find(|l| l["regime"] == "standard").unwrap()["tax"], 78.0);
 
-    let (status, empty) = user
-        .get(&user.acct(&format!("/taxes?year={}", year - 1)))
-        .await;
+    let (status, empty) = user.get(&user.acct(&format!("/taxes?year={}", year - 1))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(empty["realized"]["lines"].as_array().unwrap().is_empty());
-    let (status, _) = user
-        .get(&user.acct(&format!("/taxes?year={}", year + 1)))
-        .await;
+    let (status, _) = user.get(&user.acct(&format!("/taxes?year={}", year + 1))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -774,60 +616,36 @@ async fn connections_never_take_credentials() {
     let p = platform(&app).await;
 
     let (status, _) = user
-        .post(&user.acct("/connections"), json!({ "platformId": p.id, "method": "api_key", "apiKey": "secret", "apiSecret": "s" }))
-        .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, _) = user
         .post(
             &user.acct("/connections"),
-            json!({ "platformId": p.id, "method": "carrier_pigeon" }),
+            json!({ "platformId": p.id, "method": "api_key", "apiKey": "secret", "apiSecret": "s" }),
         )
         .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) =
+        user.post(&user.acct("/connections"), json!({ "platformId": p.id, "method": "carrier_pigeon" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    let (status, c) = user
-        .post(
-            &user.acct("/connections"),
-            json!({ "platformId": p.id, "method": "api_key" }),
-        )
-        .await;
+    let (status, c) = user.post(&user.acct("/connections"), json!({ "platformId": p.id, "method": "api_key" })).await;
     assert_eq!(status, StatusCode::CREATED, "{c}");
     assert_eq!(c["hasCredentials"], false);
     assert!(c.get("secretRef").is_none());
     assert_eq!(c["platform"]["slug"], p.slug);
-    let (status, _) = user
-        .post(
-            &user.acct("/connections"),
-            json!({ "platformId": p.id, "method": "api_key" }),
-        )
-        .await;
+    let (status, _) = user.post(&user.acct("/connections"), json!({ "platformId": p.id, "method": "api_key" })).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     let id = c["id"].as_str().unwrap();
-    let (status, synced) = user
-        .post(&user.acct(&format!("/connections/{id}/sync")), json!({}))
-        .await;
+    let (status, synced) = user.post(&user.acct(&format!("/connections/{id}/sync")), json!({})).await;
     assert_eq!(status, StatusCode::OK, "{synced}");
     assert!(synced["lastSyncAt"].is_string());
 
-    let (status, off) = user
-        .patch(
-            &user.acct(&format!("/connections/{id}")),
-            json!({ "status": "disconnected" }),
-        )
-        .await;
+    let (status, off) =
+        user.patch(&user.acct(&format!("/connections/{id}")), json!({ "status": "disconnected" })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(off["status"], "disconnected");
-    let (status, _) = user
-        .post(&user.acct(&format!("/connections/{id}/sync")), json!({}))
-        .await;
+    let (status, _) = user.post(&user.acct(&format!("/connections/{id}/sync")), json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    let (status, _) = user
-        .patch(
-            &user.acct(&format!("/connections/{id}")),
-            json!({ "status": "syncing" }),
-        )
-        .await;
+    let (status, _) = user.patch(&user.acct(&format!("/connections/{id}")), json!({ "status": "syncing" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     let (status, _) = user.delete(&user.acct(&format!("/connections/{id}"))).await;
@@ -843,24 +661,12 @@ async fn imports_review_then_confirm_into_transactions() {
     let p = platform(&app).await;
     let btc = instrument(
         &app,
-        Seed {
-            kind: "crypto",
-            regime: "crypto",
-            category: Some("crypto"),
-            price: dec!(60000),
-            ..Default::default()
-        },
+        Seed { kind: "crypto", regime: "crypto", category: Some("crypto"), price: dec!(60000), ..Default::default() },
     )
     .await;
     let link = instrument(
         &app,
-        Seed {
-            kind: "crypto",
-            regime: "crypto",
-            category: Some("crypto"),
-            price: dec!(13),
-            ..Default::default()
-        },
+        Seed { kind: "crypto", regime: "crypto", category: Some("crypto"), price: dec!(13), ..Default::default() },
     )
     .await;
 
@@ -885,38 +691,22 @@ async fn imports_review_then_confirm_into_transactions() {
     let (r0, r1) = (rows[0]["id"].clone(), rows[1]["id"].clone());
     let path = user.acct(&format!("/imports/{}", batch["id"].as_str().unwrap()));
 
-    let (status, _) = user
-        .post(
-            &format!("{path}/confirm"),
-            json!({ "rows": [{ "id": r0 }, { "id": r1 }] }),
-        )
-        .await;
+    let (status, _) = user.post(&format!("{path}/confirm"), json!({ "rows": [{ "id": r0 }, { "id": r1 }] })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    let (status, done) = user
-        .post(
-            &format!("{path}/confirm"),
-            json!({ "rows": [{ "id": r0 }, { "id": r1, "quantity": 3 }] }),
-        )
-        .await;
+    let (status, done) =
+        user.post(&format!("{path}/confirm"), json!({ "rows": [{ "id": r0 }, { "id": r1, "quantity": 3 }] })).await;
     assert_eq!(status, StatusCode::OK, "{done}");
     assert_eq!(done["status"], "confirmed");
     assert_eq!(done["transactionIds"].as_array().unwrap().len(), 2);
-    let statuses: Vec<_> = done["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["status"].as_str().unwrap().to_owned())
-        .collect();
+    let statuses: Vec<_> =
+        done["rows"].as_array().unwrap().iter().map(|r| r["status"].as_str().unwrap().to_owned()).collect();
     assert_eq!(statuses, ["confirmed", "confirmed", "rejected"]);
 
     let (_, holdings) = user.get(&user.acct("/holdings?category=crypto")).await;
     let holdings = holdings.as_array().unwrap();
     assert_eq!(holdings.len(), 2);
-    let link_h = holdings
-        .iter()
-        .find(|h| h["instrument"]["id"] == link.id.to_string())
-        .unwrap();
+    let link_h = holdings.iter().find(|h| h["instrument"]["id"] == link.id.to_string()).unwrap();
     close(&link_h["quantity"], 3.0);
     assert_eq!(link_h["platform"]["id"], p.id.to_string());
 
@@ -931,37 +721,19 @@ async fn imports_review_then_confirm_into_transactions() {
 async fn pac_and_alerts() {
     let app = TestApp::new().await;
     let user = app.register("Pac Alert").await;
-    let etf = instrument(
-        &app,
-        Seed {
-            price: dec!(95),
-            ..Default::default()
-        },
-    )
-    .await;
+    let etf = instrument(&app, Seed { price: dec!(95), ..Default::default() }).await;
 
     let (status, pac) = user
-        .post(
-            &user.acct("/recurring-investments"),
-            json!({ "instrumentId": etf.id, "amount": 200, "dayOfMonth": 5 }),
-        )
+        .post(&user.acct("/recurring-investments"), json!({ "instrumentId": etf.id, "amount": 200, "dayOfMonth": 5 }))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{pac}");
     assert_eq!(pac["ticker"], etf.ticker);
     let (status, _) = user
-        .post(
-            &user.acct("/recurring-investments"),
-            json!({ "instrumentId": etf.id, "amount": 200, "dayOfMonth": 31 }),
-        )
+        .post(&user.acct("/recurring-investments"), json!({ "instrumentId": etf.id, "amount": 200, "dayOfMonth": 31 }))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let pac_path = user.acct(&format!(
-        "/recurring-investments/{}",
-        pac["id"].as_str().unwrap()
-    ));
-    let (status, paused) = user
-        .patch(&pac_path, json!({ "active": false, "amount": 150 }))
-        .await;
+    let pac_path = user.acct(&format!("/recurring-investments/{}", pac["id"].as_str().unwrap()));
+    let (status, paused) = user.patch(&pac_path, json!({ "active": false, "amount": 150 })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(paused["active"], false);
     close(&paused["amount"], 150.0);
@@ -969,36 +741,20 @@ async fn pac_and_alerts() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     security(&user, etf.id, 1.0, 90.0).await;
-    let (status, below) = user
-        .post(
-            &user.acct("/alerts"),
-            json!({ "instrumentId": etf.id, "kind": "below", "threshold": 100 }),
-        )
-        .await;
+    let (status, below) =
+        user.post(&user.acct("/alerts"), json!({ "instrumentId": etf.id, "kind": "below", "threshold": 100 })).await;
     assert_eq!(status, StatusCode::CREATED, "{below}");
     assert_eq!(below["triggered"], true);
-    let (status, weight) = user
-        .post(
-            &user.acct("/alerts"),
-            json!({ "instrumentId": etf.id, "kind": "weight", "threshold": 50 }),
-        )
-        .await;
+    let (status, weight) =
+        user.post(&user.acct("/alerts"), json!({ "instrumentId": etf.id, "kind": "weight", "threshold": 50 })).await;
     assert_eq!(status, StatusCode::CREATED);
     close(&weight["current"], 100.0);
     assert_eq!(weight["triggered"], true);
-    let (status, _) = user
-        .post(
-            &user.acct("/alerts"),
-            json!({ "instrumentId": etf.id, "kind": "weight", "threshold": 150 }),
-        )
-        .await;
+    let (status, _) =
+        user.post(&user.acct("/alerts"), json!({ "instrumentId": etf.id, "kind": "weight", "threshold": 150 })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, off) = user
-        .patch(
-            &user.acct(&format!("/alerts/{}", below["id"].as_str().unwrap())),
-            json!({ "active": false }),
-        )
-        .await;
+    let (status, off) =
+        user.patch(&user.acct(&format!("/alerts/{}", below["id"].as_str().unwrap())), json!({ "active": false })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(off["triggered"], false);
     let (_, list) = user.get(&user.acct("/alerts")).await;

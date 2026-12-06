@@ -56,12 +56,7 @@ pub struct PersonRef {
 
 impl From<&persons::Model> for PersonRef {
     fn from(p: &persons::Model) -> Self {
-        Self {
-            id: p.id,
-            display_name: p.display_name.clone(),
-            initials: p.initials.clone(),
-            color: p.color.clone(),
-        }
+        Self { id: p.id, display_name: p.display_name.clone(), initials: p.initials.clone(), color: p.color.clone() }
     }
 }
 
@@ -92,8 +87,7 @@ pub async fn account_dto(
     grant: &account_grants::Model,
     household_name: String,
 ) -> ApiResult<AccountDto> {
-    let role =
-        Role::parse(&grant.role).ok_or_else(|| anyhow::anyhow!("unknown role {}", grant.role))?;
+    let role = Role::parse(&grant.role).ok_or_else(|| anyhow::anyhow!("unknown role {}", grant.role))?;
     let permissions = authz::effective_permissions(role, &grant.permission_overrides);
     let total_value = if permissions.contains(&Permission::BalanceView) {
         Some(valuation::load(db, account.id).await?.total())
@@ -119,20 +113,13 @@ pub async fn account_dto(
 }
 
 pub async fn household_name(db: &impl ConnectionTrait, household_id: Uuid) -> ApiResult<String> {
-    households::Entity::find_by_id(household_id)
-        .one(db)
-        .await?
-        .map(|h| h.name)
-        .ok_or(ApiError::NotFound("household"))
+    households::Entity::find_by_id(household_id).one(db).await?.map(|h| h.name).ok_or(ApiError::NotFound("household"))
 }
 
 // ---------- lookups ----------
 
 /// Every person the user is, one per household they belong to.
-pub async fn user_persons(
-    db: &impl ConnectionTrait,
-    user_id: Uuid,
-) -> ApiResult<Vec<persons::Model>> {
+pub async fn user_persons(db: &impl ConnectionTrait, user_id: Uuid) -> ApiResult<Vec<persons::Model>> {
     Ok(persons::Entity::find()
         .filter(persons::Column::UserId.eq(user_id))
         .order_by_asc(persons::Column::CreatedAt)
@@ -159,10 +146,7 @@ pub async fn live_grants(
         .filter(grant_is_live)
         .collect();
     let people = persons_by_id(db, grants.iter().map(|g| g.person_id)).await?;
-    Ok(grants
-        .into_iter()
-        .filter_map(|g| people.get(&g.person_id).cloned().map(|p| (g, p)))
-        .collect())
+    Ok(grants.into_iter().filter_map(|g| people.get(&g.person_id).cloned().map(|p| (g, p))).collect())
 }
 
 /// Holders (owner, co-owner, guardian) decide together on shares, closing and restricting each other.
@@ -197,10 +181,7 @@ pub async fn persons_by_id(
 }
 
 /// The ownership shares in force today (open-ended rows).
-pub async fn current_shares(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-) -> ApiResult<Vec<ownership_shares::Model>> {
+pub async fn current_shares(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<Vec<ownership_shares::Model>> {
     Ok(ownership_shares::Entity::find()
         .filter(ownership_shares::Column::AccountId.eq(account_id))
         .filter(ownership_shares::Column::ValidTo.is_null())
@@ -226,11 +207,7 @@ pub fn validate_overrides(overrides: &Value) -> ApiResult<()> {
             return Err(invalid("permissionOverrides", "unknown_permission", key));
         }
         if !value.is_boolean() {
-            return Err(invalid(
-                "permissionOverrides",
-                "type",
-                "values must be booleans",
-            ));
+            return Err(invalid("permissionOverrides", "type", "values must be booleans"));
         }
     }
     Ok(())
@@ -266,14 +243,8 @@ pub fn age_on(birth: NaiveDate, today: NaiveDate) -> i32 {
 pub fn validate_color(color: &str) -> ApiResult<()> {
     let ok = !color.is_empty()
         && color.len() <= 32
-        && color
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok {
-        Ok(())
-    } else {
-        Err(invalid("color", "format", "must be a colour token"))
-    }
+        && color.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok { Ok(()) } else { Err(invalid("color", "format", "must be a colour token")) }
 }
 
 #[cfg(test)]

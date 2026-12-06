@@ -14,8 +14,8 @@ use axum::{
 use chrono::{DateTime, Datelike, Duration, FixedOffset, TimeZone, Utc};
 use entity::{account_grants, accounts, households, invitations, persons, users};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, Set, TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
+    TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,8 +26,8 @@ use super::{
     members::{ShareInput, apply_shares, rescale, sync_guardianship},
     notifications::notify,
     shared::{
-        AccountDto, PersonRef, account_dto, current_shares, holders, household_name, invalid,
-        persons_by_id, user_persons, validate_future, validate_overrides,
+        AccountDto, PersonRef, account_dto, current_shares, holders, household_name, invalid, persons_by_id,
+        user_persons, validate_future, validate_overrides,
     },
 };
 use crate::{
@@ -42,10 +42,7 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/accounts/{account_id}/invitations", get(list).post(create))
-        .route(
-            "/accounts/{account_id}/invitations/{invitation_id}",
-            delete(revoke),
-        )
+        .route("/accounts/{account_id}/invitations/{invitation_id}", delete(revoke))
         .route("/invitations/{token}", get(preview))
         .route("/invitations/{token}/accept", post(accept))
         .route("/invitations/{token}/decline", post(decline))
@@ -115,11 +112,7 @@ pub struct InvitationPreview {
 }
 
 fn status_of(inv: &invitations::Model) -> String {
-    if inv.status == "pending" && inv.invite_expires_at <= Utc::now() {
-        "expired".into()
-    } else {
-        inv.status.clone()
-    }
+    if inv.status == "pending" && inv.invite_expires_at <= Utc::now() { "expired".into() } else { inv.status.clone() }
 }
 
 fn to_dto(inv: invitations::Model, inviter: Option<PersonRef>) -> InvitationDto {
@@ -164,11 +157,7 @@ fn access_expiry(req: &NewInvitation) -> ApiResult<Option<DateTime<FixedOffset>>
                 .ok_or_else(|| anyhow::anyhow!("invalid end of year"))?;
             Ok(Some(end.into()))
         }
-        Some(_) => Err(invalid(
-            "accessExpiry",
-            "one_of",
-            "must be never, 30d or fiscal",
-        )),
+        Some(_) => Err(invalid("accessExpiry", "one_of", "must be never, 30d or fiscal")),
     }
 }
 
@@ -193,10 +182,7 @@ async fn list(
     Ok(Json(
         rows.into_iter()
             .map(|i| {
-                let inviter = i
-                    .invited_by
-                    .and_then(|id| people.get(&id))
-                    .map(PersonRef::from);
+                let inviter = i.invited_by.and_then(|id| people.get(&id)).map(PersonRef::from);
                 to_dto(i, inviter)
             })
             .collect(),
@@ -210,10 +196,7 @@ async fn create(
     Json(req): Json<NewInvitation>,
 ) -> ApiResult<(StatusCode, Json<CreatedInvitation>)> {
     req.validate()?;
-    let overrides = req
-        .permission_overrides
-        .clone()
-        .unwrap_or_else(|| serde_json::json!({}));
+    let overrides = req.permission_overrides.clone().unwrap_or_else(|| serde_json::json!({}));
     validate_overrides(&overrides)?;
     let access_expires_at = access_expiry(&req)?;
     let email = req.email.trim().to_lowercase();
@@ -223,28 +206,18 @@ async fn create(
     ctx.require(Permission::MembersManage)?;
     ctx.require_writable()?;
     if !invitable_roles(&ctx.account.kind).contains(&req.role.as_str()) {
-        return Err(invalid(
-            "role",
-            "not_assignable",
-            "role not allowed on this account",
-        ));
+        return Err(invalid("role", "not_assignable", "role not allowed on this account"));
     }
     if !matches!(ctx.role, Role::Owner | Role::CoOwner) && req.role != "viewer" {
         return Err(ApiError::forbidden(Permission::MembersManage.key()));
     }
     if req.share_bp.is_some_and(|bp| bp > 0) {
         if req.role != "co_owner" {
-            return Err(invalid(
-                "shareBp",
-                "not_allowed",
-                "only co-owners receive a share",
-            ));
+            return Err(invalid("shareBp", "not_allowed", "only co-owners receive a share"));
         }
         // Offering a share changes the current owners' shares: only a sole holder can decide it alone.
         if holders(&txn, account_id).await?.len() > 1 {
-            return Err(ApiError::Conflict(
-                "several holders: change the shares after the invitation".into(),
-            ));
+            return Err(ApiError::Conflict("several holders: change the shares after the invitation".into()));
         }
     }
 
@@ -256,9 +229,7 @@ async fn create(
         .one(&txn)
         .await?;
     if pending.is_some() {
-        return Err(ApiError::Conflict(
-            "an invitation for this email is already pending".into(),
-        ));
+        return Err(ApiError::Conflict("an invitation for this email is already pending".into()));
     }
     let invitee = find_user_by_email(&txn, &email).await?;
     if let Some(u) = &invitee
@@ -289,7 +260,9 @@ async fn create(
     .insert(&txn)
     .await?;
     Event::on(&ctx, "invitation.created", Some(invitation.id))
-        .after(serde_json::json!({ "email": invitation.email, "role": invitation.role, "shareBp": invitation.share_bp }))
+        .after(
+            serde_json::json!({ "email": invitation.email, "role": invitation.role, "shareBp": invitation.share_bp }),
+        )
         .record(&txn)
         .await?;
 
@@ -304,34 +277,17 @@ async fn create(
     }
     txn.commit().await?;
     let dto = to_dto(invitation, Some(PersonRef::from(&ctx.person)));
-    Ok((
-        StatusCode::CREATED,
-        Json(CreatedInvitation {
-            invitation: dto,
-            token,
-            link,
-        }),
-    ))
+    Ok((StatusCode::CREATED, Json(CreatedInvitation { invitation: dto, token, link })))
 }
 
-async fn find_user_by_email(
-    db: &impl ConnectionTrait,
-    email: &str,
-) -> ApiResult<Option<users::Model>> {
+async fn find_user_by_email(db: &impl ConnectionTrait, email: &str) -> ApiResult<Option<users::Model>> {
     Ok(users::Entity::find()
-        .filter(Expr::cust_with_values(
-            "lower(email) = $1",
-            [email.to_lowercase()],
-        ))
+        .filter(Expr::cust_with_values("lower(email) = $1", [email.to_lowercase()]))
         .one(db)
         .await?)
 }
 
-async fn already_member(
-    db: &impl ConnectionTrait,
-    ctx: &AccountCtx,
-    user_id: Uuid,
-) -> ApiResult<bool> {
+async fn already_member(db: &impl ConnectionTrait, ctx: &AccountCtx, user_id: Uuid) -> ApiResult<bool> {
     let Some(person) = persons::Entity::find()
         .filter(persons::Column::HouseholdId.eq(ctx.household_id()))
         .filter(persons::Column::UserId.eq(user_id))
@@ -366,17 +322,12 @@ async fn revoke(
         return Err(ApiError::forbidden(Permission::MembersManage.key()));
     }
     if invitation.status != "pending" {
-        return Err(ApiError::Conflict(format!(
-            "invitation is {}",
-            invitation.status
-        )));
+        return Err(ApiError::Conflict(format!("invitation is {}", invitation.status)));
     }
     let mut active = invitation.into_active_model();
     active.status = Set("revoked".into());
     active.update(&txn).await?;
-    Event::on(&ctx, "invitation.revoked", Some(invitation_id))
-        .record(&txn)
-        .await?;
+    Event::on(&ctx, "invitation.revoked", Some(invitation_id)).record(&txn).await?;
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -392,26 +343,15 @@ async fn by_token(db: &impl ConnectionTrait, token: &str) -> ApiResult<invitatio
 }
 
 /// Public: enough to decide whether to accept, nothing more.
-async fn preview(
-    State(state): State<AppState>,
-    Path(token): Path<String>,
-) -> ApiResult<Json<InvitationPreview>> {
+async fn preview(State(state): State<AppState>, Path(token): Path<String>) -> ApiResult<Json<InvitationPreview>> {
     let db = &state.db;
     let inv = by_token(db, &token).await?;
-    let account = accounts::Entity::find_by_id(inv.account_id)
-        .one(db)
-        .await?
-        .ok_or(ApiError::NotFound("invitation"))?;
-    let household = households::Entity::find_by_id(inv.household_id)
-        .one(db)
-        .await?
-        .ok_or(ApiError::NotFound("invitation"))?;
+    let account =
+        accounts::Entity::find_by_id(inv.account_id).one(db).await?.ok_or(ApiError::NotFound("invitation"))?;
+    let household =
+        households::Entity::find_by_id(inv.household_id).one(db).await?.ok_or(ApiError::NotFound("invitation"))?;
     let inviter = match inv.invited_by {
-        Some(id) => persons::Entity::find_by_id(id)
-            .one(db)
-            .await?
-            .as_ref()
-            .map(PersonRef::from),
+        Some(id) => persons::Entity::find_by_id(id).one(db).await?.as_ref().map(PersonRef::from),
         None => None,
     };
     Ok(Json(InvitationPreview {
@@ -433,10 +373,7 @@ async fn for_caller(
     token: &str,
 ) -> ApiResult<(invitations::Model, users::Model)> {
     let inv = by_token(db, token).await?;
-    let account = users::Entity::find_by_id(user.user_id)
-        .one(db)
-        .await?
-        .ok_or(ApiError::Unauthorized)?;
+    let account = users::Entity::find_by_id(user.user_id).one(db).await?.ok_or(ApiError::Unauthorized)?;
     if account.email.to_lowercase() != inv.email.to_lowercase() {
         return Err(ApiError::forbidden("invitation_email_mismatch"));
     }
@@ -453,10 +390,8 @@ async fn accept(
 ) -> ApiResult<Json<AccountDto>> {
     let txn = state.db.begin().await?;
     let (inv, account_user) = for_caller(&txn, &user, &token).await?;
-    let account = accounts::Entity::find_by_id(inv.account_id)
-        .one(&txn)
-        .await?
-        .ok_or(ApiError::NotFound("invitation"))?;
+    let account =
+        accounts::Entity::find_by_id(inv.account_id).one(&txn).await?.ok_or(ApiError::NotFound("invitation"))?;
     if !matches!(account.status.as_str(), "active" | "closing") {
         return Err(ApiError::Conflict("account is read-only".into()));
     }
@@ -474,14 +409,7 @@ async fn accept(
             let display_name = elsewhere
                 .as_ref()
                 .map(|p| p.display_name.clone())
-                .unwrap_or_else(|| {
-                    account_user
-                        .email
-                        .split('@')
-                        .next()
-                        .unwrap_or("Invitato")
-                        .to_owned()
-                });
+                .unwrap_or_else(|| account_user.email.split('@').next().unwrap_or("Invitato").to_owned());
             persons::ActiveModel {
                 id: Set(Uuid::now_v7()),
                 household_id: Set(inv.household_id),
@@ -491,12 +419,7 @@ async fn accept(
                 color: Set(elsewhere.map_or_else(|| "tertiary".into(), |p| p.color)),
                 kind: Set("adult".into()),
                 // Read-only guests (an accountant) stay outside the family view.
-                household_role: Set(if inv.role == "viewer" {
-                    "external"
-                } else {
-                    "member"
-                }
-                .into()),
+                household_role: Set(if inv.role == "viewer" { "external" } else { "member" }.into()),
                 birth_date: Set(None),
                 created_at: Set(Utc::now().into()),
             }
@@ -511,9 +434,7 @@ async fn accept(
         .one(&txn)
         .await?;
     if already.is_some() {
-        return Err(ApiError::Conflict(
-            "you already have access to this account".into(),
-        ));
+        return Err(ApiError::Conflict("you already have access to this account".into()));
     }
 
     let grant = account_grants::ActiveModel {
@@ -531,28 +452,15 @@ async fn accept(
     }
     .insert(&txn)
     .await?;
-    sync_guardianship(
-        &txn,
-        inv.account_id,
-        person.id,
-        false,
-        inv.role == "guardian",
-    )
-    .await?;
+    sync_guardianship(&txn, inv.account_id, person.id, false, inv.role == "guardian").await?;
 
     let ctx = authz::account(&txn, &user, inv.account_id).await?;
     if let Some(bp) = inv.share_bp.filter(|bp| *bp > 0) {
-        let existing: Vec<(Uuid, i32)> = current_shares(&txn, inv.account_id)
-            .await?
-            .into_iter()
-            .map(|s| (s.person_id, s.share_bp))
-            .collect();
+        let existing: Vec<(Uuid, i32)> =
+            current_shares(&txn, inv.account_id).await?.into_iter().map(|s| (s.person_id, s.share_bp)).collect();
         let shares: Vec<ShareInput> = rescale(&existing, person.id, bp)
             .into_iter()
-            .map(|(person_id, share_bp)| ShareInput {
-                person_id,
-                share_bp,
-            })
+            .map(|(person_id, share_bp)| ShareInput { person_id, share_bp })
             .collect();
         apply_shares(&txn, &ctx, &shares).await?;
     }
@@ -568,14 +476,7 @@ async fn accept(
         .await?;
     if let Some(inviter) = invited_by {
         let title = format!("{} ha accettato l'invito", person.display_name);
-        notify(
-            &txn,
-            inviter,
-            &title,
-            &account.name,
-            Some(&format!("/accounts/{}/members", account.id)),
-        )
-        .await?;
+        notify(&txn, inviter, &title, &account.name, Some(&format!("/accounts/{}/members", account.id))).await?;
     }
     let name = household_name(&txn, account.household_id).await?;
     let dto = account_dto(&txn, account, &grant, name).await?;
@@ -583,15 +484,10 @@ async fn accept(
     Ok(Json(dto))
 }
 
-async fn decline(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(token): Path<String>,
-) -> ApiResult<StatusCode> {
+async fn decline(State(state): State<AppState>, user: AuthUser, Path(token): Path<String>) -> ApiResult<StatusCode> {
     let txn = state.db.begin().await?;
     let (inv, account_user) = for_caller(&txn, &user, &token).await?;
-    let (id, invited_by, account_id, household_id) =
-        (inv.id, inv.invited_by, inv.account_id, inv.household_id);
+    let (id, invited_by, account_id, household_id) = (inv.id, inv.invited_by, inv.account_id, inv.household_id);
     let mut active = inv.into_active_model();
     active.status = Set("declined".into());
     active.accepted_by_user = Set(Some(user.user_id));
@@ -610,14 +506,7 @@ async fn decline(
     .await?;
     if let Some(inviter) = invited_by {
         let body = format!("{} non ha accettato l'invito", account_user.email);
-        notify(
-            &txn,
-            inviter,
-            "Invito rifiutato",
-            &body,
-            Some(&format!("/accounts/{account_id}/members")),
-        )
-        .await?;
+        notify(&txn, inviter, "Invito rifiutato", &body, Some(&format!("/accounts/{account_id}/members"))).await?;
     }
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)

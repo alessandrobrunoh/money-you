@@ -5,19 +5,17 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset, NaiveTime, Utc};
 use entity::{
-    accounts, agent_settings, ai_usage, article_impacts, articles, holdings, instruments,
-    memory_entries, user_preferences,
+    accounts, agent_settings, ai_usage, article_impacts, articles, holdings, instruments, memory_entries,
+    user_preferences,
 };
 use rust_decimal::{Decimal, dec};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    Set, Statement, sea_query::Condition,
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
+    sea_query::Condition,
 };
 use uuid::Uuid;
 
-use super::engine::{
-    Autonomy, CategorySnapshot, EngineContext, HoldingSnapshot, NewsItem, PortfolioSnapshot, engine,
-};
+use super::engine::{Autonomy, CategorySnapshot, EngineContext, HoldingSnapshot, NewsItem, PortfolioSnapshot, engine};
 use crate::{
     audit::{self, Actor},
     auth::AuthUser,
@@ -42,20 +40,11 @@ pub fn default_settings(household_id: Uuid) -> agent_settings::ActiveModel {
 }
 
 /// The household's settings, created with the defaults on first read.
-pub async fn load_settings(
-    db: &impl ConnectionTrait,
-    household_id: Uuid,
-) -> ApiResult<agent_settings::Model> {
-    if let Some(s) = agent_settings::Entity::find_by_id(household_id)
-        .one(db)
-        .await?
-    {
+pub async fn load_settings(db: &impl ConnectionTrait, household_id: Uuid) -> ApiResult<agent_settings::Model> {
+    if let Some(s) = agent_settings::Entity::find_by_id(household_id).one(db).await? {
         return Ok(s);
     }
-    agent_settings::Entity::insert(default_settings(household_id))
-        .on_conflict_do_nothing()
-        .exec(db)
-        .await?;
+    agent_settings::Entity::insert(default_settings(household_id)).on_conflict_do_nothing().exec(db).await?;
     agent_settings::Entity::find_by_id(household_id)
         .one(db)
         .await?
@@ -82,34 +71,20 @@ pub fn fmt_time(t: NaiveTime) -> String {
 }
 
 pub fn autonomy(s: &agent_settings::Model) -> Autonomy {
-    if s.autonomy == "observe" {
-        Autonomy::Observe
-    } else {
-        Autonomy::Propose
-    }
+    if s.autonomy == "observe" { Autonomy::Observe } else { Autonomy::Propose }
 }
 
 // ---------- AI usage and guardrails ----------
 
-pub async fn month_usage(
-    db: &impl ConnectionTrait,
-    household_id: Uuid,
-) -> ApiResult<(Decimal, i32)> {
-    Ok(
-        ai_usage::Entity::find_by_id((household_id, month::current()))
-            .one(db)
-            .await?
-            .map_or((Decimal::ZERO, 0), |u| (u.cost_eur, u.calls)),
-    )
+pub async fn month_usage(db: &impl ConnectionTrait, household_id: Uuid) -> ApiResult<(Decimal, i32)> {
+    Ok(ai_usage::Entity::find_by_id((household_id, month::current()))
+        .one(db)
+        .await?
+        .map_or((Decimal::ZERO, 0), |u| (u.cost_eur, u.calls)))
 }
 
 /// Add cost and calls to the current month's ledger.
-pub async fn bump_usage(
-    db: &impl ConnectionTrait,
-    household_id: Uuid,
-    cost: Decimal,
-    calls: i32,
-) -> ApiResult<()> {
+pub async fn bump_usage(db: &impl ConnectionTrait, household_id: Uuid, cost: Decimal, calls: i32) -> ApiResult<()> {
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "INSERT INTO ai_usage (household_id, month, cost_eur, calls) VALUES ($1, $2, $3, $4) \
@@ -135,11 +110,7 @@ pub async fn ensure_budget(
 }
 
 pub fn ensure_not_paused(settings: &agent_settings::Model) -> ApiResult<()> {
-    if is_paused(settings) {
-        Err(ApiError::Conflict("the agent is paused".into()))
-    } else {
-        Ok(())
-    }
+    if is_paused(settings) { Err(ApiError::Conflict("the agent is paused".into())) } else { Ok(()) }
 }
 
 // ---------- scope ----------
@@ -182,17 +153,11 @@ impl AgentScope {
 
     /// `account_id IS NULL OR account_id IN (scope)` for a nullable account column.
     pub fn visible_condition<C: ColumnTrait>(&self, column: C) -> Condition {
-        Condition::any()
-            .add(column.is_null())
-            .add(column.is_in(self.account_ids()))
+        Condition::any().add(column.is_null()).add(column.is_in(self.account_ids()))
     }
 
     pub fn require_admin(&self) -> ApiResult<()> {
-        if self.hh.is_admin() {
-            Ok(())
-        } else {
-            Err(ApiError::forbidden("household.admin"))
-        }
+        if self.hh.is_admin() { Ok(()) } else { Err(ApiError::forbidden("household.admin")) }
     }
 }
 
@@ -205,12 +170,7 @@ pub async fn scope(db: &impl ConnectionTrait, user: &AuthUser) -> ApiResult<Agen
         .filter_map(|(account, grant)| {
             let role = Role::parse(&grant.role)?;
             let permissions = authz::effective_permissions(role, &grant.permission_overrides);
-            permissions
-                .contains(&Permission::AgentUse)
-                .then_some(ScopedAccount {
-                    account,
-                    permissions,
-                })
+            permissions.contains(&Permission::AgentUse).then_some(ScopedAccount { account, permissions })
         })
         .collect();
     Ok(AgentScope { hh, accounts })
@@ -232,17 +192,11 @@ pub async fn agent_account(
 }
 
 /// The account the agent works on when none is named: the active one if the agent may use it, else the first.
-pub async fn default_account(
-    db: &impl ConnectionTrait,
-    scope: &AgentScope,
-) -> ApiResult<Option<ScopedAccount>> {
-    let active = user_preferences::Entity::find_by_id(scope.hh.user_id)
-        .one(db)
-        .await?
-        .and_then(|p| p.active_account_id);
-    let chosen = active
-        .and_then(|id| scope.accounts.iter().find(|a| a.account.id == id))
-        .or_else(|| scope.accounts.first());
+pub async fn default_account(db: &impl ConnectionTrait, scope: &AgentScope) -> ApiResult<Option<ScopedAccount>> {
+    let active =
+        user_preferences::Entity::find_by_id(scope.hh.user_id).one(db).await?.and_then(|p| p.active_account_id);
+    let chosen =
+        active.and_then(|id| scope.accounts.iter().find(|a| a.account.id == id)).or_else(|| scope.accounts.first());
     Ok(chosen.cloned())
 }
 
@@ -254,16 +208,8 @@ pub async fn portfolio_snapshot(
     permissions: &[Permission],
 ) -> ApiResult<PortfolioSnapshot> {
     let v = valuation::load(db, account.id).await?;
-    let keys: HashMap<Uuid, &str> = v
-        .categories
-        .iter()
-        .map(|c| (c.id, c.key.as_str()))
-        .collect();
-    let instrument_ids: Vec<Uuid> = v
-        .holdings
-        .iter()
-        .filter_map(|(h, _)| h.instrument_id)
-        .collect();
+    let keys: HashMap<Uuid, &str> = v.categories.iter().map(|c| (c.id, c.key.as_str())).collect();
+    let instrument_ids: Vec<Uuid> = v.holdings.iter().filter_map(|(h, _)| h.instrument_id).collect();
     let tickers: HashMap<Uuid, String> = if instrument_ids.is_empty() {
         HashMap::new()
     } else {
@@ -281,15 +227,9 @@ pub async fn portfolio_snapshot(
         .map(|(h, value)| HoldingSnapshot {
             name: h.name.clone(),
             ticker: h.instrument_id.and_then(|i| tickers.get(&i).cloned()),
-            category_key: keys
-                .get(&h.category_id)
-                .map(|k| (*k).to_owned())
-                .unwrap_or_default(),
+            category_key: keys.get(&h.category_id).map(|k| (*k).to_owned()).unwrap_or_default(),
             value: *value,
-            change_pct_day: h
-                .instrument_id
-                .and_then(|i| v.prices.get(&i))
-                .map(|q| q.change_pct_day),
+            change_pct_day: h.instrument_id.and_then(|i| v.prices.get(&i)).map(|q| q.change_pct_day),
         })
         .collect();
     let categories = v
@@ -321,10 +261,7 @@ pub async fn portfolio_snapshot(
 }
 
 /// Instruments held (open holdings) in the given accounts.
-pub async fn held_instruments(
-    db: &impl ConnectionTrait,
-    account_ids: Vec<Uuid>,
-) -> ApiResult<Vec<holdings::Model>> {
+pub async fn held_instruments(db: &impl ConnectionTrait, account_ids: Vec<Uuid>) -> ApiResult<Vec<holdings::Model>> {
     if account_ids.is_empty() {
         return Ok(vec![]);
     }
@@ -337,16 +274,9 @@ pub async fn held_instruments(
 }
 
 /// Recent news on instruments held in the given accounts, newest first.
-pub async fn news_for(
-    db: &impl ConnectionTrait,
-    account_ids: Vec<Uuid>,
-    limit: u64,
-) -> ApiResult<Vec<NewsItem>> {
-    let held: HashSet<Uuid> = held_instruments(db, account_ids)
-        .await?
-        .into_iter()
-        .filter_map(|h| h.instrument_id)
-        .collect();
+pub async fn news_for(db: &impl ConnectionTrait, account_ids: Vec<Uuid>, limit: u64) -> ApiResult<Vec<NewsItem>> {
+    let held: HashSet<Uuid> =
+        held_instruments(db, account_ids).await?.into_iter().filter_map(|h| h.instrument_id).collect();
     if held.is_empty() {
         return Ok(vec![]);
     }
@@ -374,23 +304,16 @@ pub async fn news_for(
     Ok(arts
         .into_iter()
         .map(|a| {
-            let mine: Vec<&article_impacts::Model> =
-                impacts.iter().filter(|i| i.article_id == a.id).collect();
+            let mine: Vec<&article_impacts::Model> = impacts.iter().filter(|i| i.article_id == a.id).collect();
             let level = strongest_level(mine.iter().map(|i| i.level.as_str()));
-            let direction = mine
-                .first()
-                .map(|i| i.direction.clone())
-                .unwrap_or_else(|| "neutral".into());
+            let direction = mine.first().map(|i| i.direction.clone()).unwrap_or_else(|| "neutral".into());
             NewsItem {
                 title: a.title,
                 publisher: a.publisher,
                 url: a.url,
                 level: level.into(),
                 direction,
-                instruments: mine
-                    .iter()
-                    .filter_map(|i| names.get(&i.instrument_id).cloned())
-                    .collect(),
+                instruments: mine.iter().filter_map(|i| names.get(&i.instrument_id).cloned()).collect(),
             }
         })
         .collect())
@@ -419,10 +342,7 @@ pub async fn engine_context(
         Some((a, perms)) => Some(portfolio_snapshot(db, a, perms).await?),
         None => None,
     };
-    let news_accounts = portfolio
-        .as_ref()
-        .map(|p| vec![p.account_id])
-        .unwrap_or_default();
+    let news_accounts = portfolio.as_ref().map(|p| vec![p.account_id]).unwrap_or_default();
     let news = news_for(db, news_accounts, 10).await?;
     let memory = memory_entries::Entity::find()
         .filter(memory_entries::Column::HouseholdId.eq(scope.household_id()))
@@ -479,9 +399,8 @@ pub async fn audit_household(
 // ---------- parsing ----------
 
 pub fn parse_time(field: &str, s: &str) -> ApiResult<NaiveTime> {
-    NaiveTime::parse_from_str(s, "%H:%M").map_err(|_| {
-        ApiError::Validation(serde_json::json!({ field: [format!("`{s}` must be HH:MM")] }))
-    })
+    NaiveTime::parse_from_str(s, "%H:%M")
+        .map_err(|_| ApiError::Validation(serde_json::json!({ field: [format!("`{s}` must be HH:MM")] })))
 }
 
 pub fn validation(field: &str, msg: impl Into<String>) -> ApiError {
@@ -498,11 +417,7 @@ pub fn parse_instant(field: &str, s: &str) -> ApiResult<DateTime<FixedOffset>> {
                 .and_then(|d| d.and_hms_opt(0, 0, 0))
                 .map(|dt| dt.and_utc().fixed_offset())
         })
-        .ok_or_else(|| {
-            ApiError::BadRequest(format!(
-                "invalid `{field}`: expected RFC 3339 or YYYY-MM-DD"
-            ))
-        })
+        .ok_or_else(|| ApiError::BadRequest(format!("invalid `{field}`: expected RFC 3339 or YYYY-MM-DD")))
 }
 
 #[cfg(test)]
@@ -525,10 +440,7 @@ mod tests {
 
     #[test]
     fn strongest_level_wins() {
-        assert_eq!(
-            strongest_level(["low", "high", "medium"].into_iter()),
-            "high"
-        );
+        assert_eq!(strongest_level(["low", "high", "medium"].into_iter()), "high");
         assert_eq!(strongest_level(std::iter::empty()), "low");
     }
 }

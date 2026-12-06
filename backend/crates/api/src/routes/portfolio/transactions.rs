@@ -18,8 +18,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use entity::{holdings, transactions};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait,
-    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -41,14 +41,8 @@ const MAX_PAGE: u64 = 200;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route(
-            "/accounts/{account_id}/transactions",
-            get(list).post(create),
-        )
-        .route(
-            "/accounts/{account_id}/transactions/{id}/reverse",
-            post(reverse_handler),
-        )
+        .route("/accounts/{account_id}/transactions", get(list).post(create))
+        .route("/accounts/{account_id}/transactions/{id}/reverse", post(reverse_handler))
 }
 
 // ---------- DTOs ----------
@@ -78,11 +72,7 @@ pub struct TransactionDto {
 }
 
 impl TransactionDto {
-    pub fn new(
-        t: transactions::Model,
-        holding_name: Option<String>,
-        reversed_by: Option<Uuid>,
-    ) -> Self {
+    pub fn new(t: transactions::Model, holding_name: Option<String>, reversed_by: Option<Uuid>) -> Self {
         Self {
             reversal_of: reversal_target(&t),
             id: t.id,
@@ -217,40 +207,24 @@ impl NewTransaction {
 
 /// The entry a reversal cancels, from its `external_id`.
 pub fn reversal_target(t: &transactions::Model) -> Option<Uuid> {
-    t.external_id
-        .as_deref()?
-        .strip_prefix(REVERSAL_PREFIX)?
-        .parse()
-        .ok()
+    t.external_id.as_deref()?.strip_prefix(REVERSAL_PREFIX)?.parse().ok()
 }
 
 /// Transactions that count, in trade order: reversal entries and the entries they cancel are left out.
 pub fn effective(txs: &[transactions::Model]) -> Vec<&transactions::Model> {
     let reversed: HashSet<Uuid> = txs.iter().filter_map(reversal_target).collect();
-    let mut out: Vec<_> = txs
-        .iter()
-        .filter(|t| reversal_target(t).is_none() && !reversed.contains(&t.id))
-        .collect();
+    let mut out: Vec<_> = txs.iter().filter(|t| reversal_target(t).is_none() && !reversed.contains(&t.id)).collect();
     out.sort_by_key(|t| (t.trade_date, t.created_at, t.id));
     out
 }
 
 fn line(t: &transactions::Model) -> ApiResult<TxLine> {
-    let kind = TxKind::parse(&t.kind)
-        .ok_or_else(|| anyhow::anyhow!("unknown transaction kind {}", t.kind))?;
-    Ok(TxLine {
-        kind,
-        quantity: t.quantity,
-        unit_price: t.unit_price,
-        amount: t.amount,
-        fees: t.fees,
-        taxes: t.taxes,
-    })
+    let kind = TxKind::parse(&t.kind).ok_or_else(|| anyhow::anyhow!("unknown transaction kind {}", t.kind))?;
+    Ok(TxLine { kind, quantity: t.quantity, unit_price: t.unit_price, amount: t.amount, fees: t.fees, taxes: t.taxes })
 }
 
 fn holding_kind(h: &holdings::Model) -> ApiResult<HoldingKind> {
-    Ok(HoldingKind::parse(&h.kind)
-        .ok_or_else(|| anyhow::anyhow!("unknown holding kind {}", h.kind))?)
+    Ok(HoldingKind::parse(&h.kind).ok_or_else(|| anyhow::anyhow!("unknown holding kind {}", h.kind))?)
 }
 
 fn position_error(err: PositionError) -> ApiError {
@@ -266,28 +240,16 @@ fn position_error(err: PositionError) -> ApiError {
 pub type Replayed = Vec<(transactions::Model, Option<Realized>)>;
 
 /// Replay a holding's transactions: final state plus the realized gain of each counted sell.
-pub fn replay_holding(
-    holding: &holdings::Model,
-    txs: &[transactions::Model],
-) -> ApiResult<(PositionState, Replayed)> {
+pub fn replay_holding(holding: &holdings::Model, txs: &[transactions::Model]) -> ApiResult<(PositionState, Replayed)> {
     let kind = holding_kind(holding)?;
     let counted = effective(txs);
-    let lines = counted
-        .iter()
-        .map(|t| line(t))
-        .collect::<ApiResult<Vec<_>>>()?;
+    let lines = counted.iter().map(|t| line(t)).collect::<ApiResult<Vec<_>>>()?;
     let (state, realized) = position::replay(kind, &lines).map_err(position_error)?;
     Ok((state, counted.into_iter().cloned().zip(realized).collect()))
 }
 
-async fn holding_transactions(
-    db: &impl ConnectionTrait,
-    holding_id: Uuid,
-) -> ApiResult<Vec<transactions::Model>> {
-    Ok(transactions::Entity::find()
-        .filter(transactions::Column::HoldingId.eq(holding_id))
-        .all(db)
-        .await?)
+async fn holding_transactions(db: &impl ConnectionTrait, holding_id: Uuid) -> ApiResult<Vec<transactions::Model>> {
+    Ok(transactions::Entity::find().filter(transactions::Column::HoldingId.eq(holding_id)).all(db).await?)
 }
 
 fn active_tx(
@@ -399,21 +361,12 @@ pub async fn record(
         && let Some(open) = opening(&holding, kind)
     {
         let amount = open.amount.unwrap_or_default();
-        txs.push(
-            active_tx(account_id, holding.id, created_by, &open, amount)
-                .insert(db)
-                .await?,
-        );
+        txs.push(active_tx(account_id, holding.id, created_by, &open, amount).insert(db).await?);
     }
     let inserted = active_tx(account_id, holding.id, created_by, &new, amount)
         .insert(db)
         .await
-        .map_err(|e| {
-            constraint_conflict(
-                e,
-                "a transaction with this externalId already exists on the holding",
-            )
-        })?;
+        .map_err(|e| constraint_conflict(e, "a transaction with this externalId already exists on the holding"))?;
     txs.push(inserted.clone());
 
     let (state, _) = replay_holding(&holding, &txs)?;
@@ -435,9 +388,7 @@ pub async fn reverse(
         .await?
         .ok_or(ApiError::NotFound("transaction"))?;
     if reversal_target(&original).is_some() {
-        return Err(ApiError::Conflict(
-            "a reversal cannot be reversed; record the operation again".into(),
-        ));
+        return Err(ApiError::Conflict("a reversal cannot be reversed; record the operation again".into()));
     }
     let tag = format!("{REVERSAL_PREFIX}{}", original.id);
     let already = transactions::Entity::find()
@@ -455,12 +406,8 @@ pub async fn reverse(
     new.amount = Some(original.amount);
     new.fees = original.fees;
     new.taxes = original.taxes;
-    new.note = Some(note.unwrap_or_else(|| {
-        format!(
-            "Storno dell'operazione del {}",
-            original.trade_date.format("%d/%m/%Y")
-        )
-    }));
+    new.note =
+        Some(note.unwrap_or_else(|| format!("Storno dell'operazione del {}", original.trade_date.format("%d/%m/%Y"))));
     new.external_id = Some(tag);
     record(db, account_id, created_by, original.holding_id, new).await
 }
@@ -480,18 +427,11 @@ pub async fn set_value(
 }
 
 /// `reversed_by` for a set of transactions.
-pub async fn reversals_of(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    ids: &[Uuid],
-) -> ApiResult<HashMap<Uuid, Uuid>> {
+pub async fn reversals_of(db: &impl ConnectionTrait, account_id: Uuid, ids: &[Uuid]) -> ApiResult<HashMap<Uuid, Uuid>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let tags: Vec<String> = ids
-        .iter()
-        .map(|id| format!("{REVERSAL_PREFIX}{id}"))
-        .collect();
+    let tags: Vec<String> = ids.iter().map(|id| format!("{REVERSAL_PREFIX}{id}")).collect();
     Ok(transactions::Entity::find()
         .filter(transactions::Column::AccountId.eq(account_id))
         .filter(transactions::Column::ExternalId.is_in(tags))
@@ -510,12 +450,7 @@ pub async fn to_dtos(
 ) -> ApiResult<Vec<TransactionDto>> {
     let ids: Vec<Uuid> = rows.iter().map(|t| t.id).collect();
     let reversed = reversals_of(db, account_id, &ids).await?;
-    let holding_ids: Vec<Uuid> = rows
-        .iter()
-        .map(|t| t.holding_id)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
+    let holding_ids: Vec<Uuid> = rows.iter().map(|t| t.holding_id).collect::<HashSet<_>>().into_iter().collect();
     let names: HashMap<Uuid, String> = if holding_ids.is_empty() {
         HashMap::new()
     } else {
@@ -542,10 +477,7 @@ pub async fn to_dtos(
 fn parse_cursor(s: &str) -> ApiResult<(NaiveDate, Uuid)> {
     let bad = || ApiError::BadRequest("invalid `before` cursor".into());
     let (day, id) = s.split_once('_').ok_or_else(bad)?;
-    Ok((
-        NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| bad())?,
-        id.parse().map_err(|_| bad())?,
-    ))
+    Ok((NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| bad())?, id.parse().map_err(|_| bad())?))
 }
 
 async fn list(
@@ -566,9 +498,7 @@ async fn list(
     }
     if let Some(kind) = q.kind.as_deref().filter(|k| !k.is_empty()) {
         if TxKind::parse(kind).is_none() {
-            return Err(ApiError::BadRequest(format!(
-                "unknown transaction kind `{kind}`"
-            )));
+            return Err(ApiError::BadRequest(format!("unknown transaction kind `{kind}`")));
         }
         select = select.filter(transactions::Column::Kind.eq(kind));
     }
@@ -580,21 +510,15 @@ async fn list(
     }
     if let Some(cursor) = q.before.as_deref().filter(|c| !c.is_empty()) {
         let (day, id) = parse_cursor(cursor)?;
-        select = select.filter(
-            Condition::any()
-                .add(transactions::Column::TradeDate.lt(day))
-                .add(
-                    Condition::all()
-                        .add(transactions::Column::TradeDate.eq(day))
-                        .add(transactions::Column::Id.lt(id)),
-                ),
-        );
+        select =
+            select.filter(Condition::any().add(transactions::Column::TradeDate.lt(day)).add(
+                Condition::all().add(transactions::Column::TradeDate.eq(day)).add(transactions::Column::Id.lt(id)),
+            ));
     }
     let mut rows = select.all(&state.db).await?;
     let next_cursor = if rows.len() as u64 > limit {
         rows.truncate(limit as usize);
-        rows.last()
-            .map(|t| format!("{}_{}", t.trade_date.format("%Y-%m-%d"), t.id))
+        rows.last().map(|t| format!("{}_{}", t.trade_date.format("%Y-%m-%d"), t.id))
     } else {
         None
     };
@@ -633,11 +557,7 @@ async fn create(
     if trade_date > today {
         return Err(invalid("tradeDate", "cannot be in the future"));
     }
-    if req
-        .external_id
-        .as_deref()
-        .is_some_and(|e| e.starts_with(REVERSAL_PREFIX))
-    {
+    if req.external_id.as_deref().is_some_and(|e| e.starts_with(REVERSAL_PREFIX)) {
         return Err(invalid("externalId", "the `reversal:` prefix is reserved"));
     }
     // 404 before anything else if the holding is not this account's.
@@ -651,29 +571,16 @@ async fn create(
         amount: req.amount,
         fees: req.fees.unwrap_or_default(),
         taxes: req.taxes.unwrap_or_default(),
-        note: req
-            .note
-            .map(|n| n.trim().to_owned())
-            .filter(|n| !n.is_empty()),
+        note: req.note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()),
         source: "manual",
         external_id: req.external_id,
     };
     let txn = state.db.begin().await?;
-    let (tx, holding) =
-        record(&txn, account_id, Some(ctx.person_id()), req.holding_id, new).await?;
+    let (tx, holding) = record(&txn, account_id, Some(ctx.person_id()), req.holding_id, new).await?;
     let dto = TransactionDto::new(tx, Some(holding.name.clone()), None);
-    audit::Event::on(&ctx, "transaction.recorded", Some(dto.id))
-        .after(&dto)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "transaction.recorded", Some(dto.id)).after(&dto).record(&txn).await?;
     txn.commit().await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(RecordedDto {
-            transaction: dto,
-            holding: (&holding).into(),
-        }),
-    ))
+    Ok((StatusCode::CREATED, Json(RecordedDto { transaction: dto, holding: (&holding).into() })))
 }
 
 async fn reverse_handler(
@@ -688,16 +595,7 @@ async fn reverse_handler(
     let txn = state.db.begin().await?;
     let (tx, holding) = reverse(&txn, account_id, Some(ctx.person_id()), id, req.note).await?;
     let dto = TransactionDto::new(tx, Some(holding.name.clone()), None);
-    audit::Event::on(&ctx, "transaction.reversed", Some(id))
-        .after(&dto)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "transaction.reversed", Some(id)).after(&dto).record(&txn).await?;
     txn.commit().await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(RecordedDto {
-            transaction: dto,
-            holding: (&holding).into(),
-        }),
-    ))
+    Ok((StatusCode::CREATED, Json(RecordedDto { transaction: dto, holding: (&holding).into() })))
 }

@@ -10,10 +10,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 async fn sql(app: &TestApp, q: String) {
-    app.db
-        .execute_unprepared(&q)
-        .await
-        .unwrap_or_else(|e| panic!("{e}: {q}"));
+    app.db.execute_unprepared(&q).await.unwrap_or_else(|e| panic!("{e}: {q}"));
 }
 
 /// 3.000 € cash in "Liquidità", 1.000 € of Bitcoin in "Crypto", and an active plan targeting 50/50.
@@ -69,13 +66,7 @@ async fn seed_portfolio(app: &TestApp, c: &Client<'_>) -> Uuid {
 }
 
 /// Make `member` a member of `owner`'s household (active there) with a grant on `owner`'s personal account.
-async fn join(
-    app: &TestApp,
-    owner: &Client<'_>,
-    member: &Client<'_>,
-    role: &str,
-    overrides: Value,
-) {
+async fn join(app: &TestApp, owner: &Client<'_>, member: &Client<'_>, role: &str, overrides: Value) {
     let user_id = member.me["user"]["id"].as_str().unwrap();
     let person = Uuid::now_v7();
     sql(
@@ -124,25 +115,17 @@ async fn settings_are_created_with_defaults_and_admins_update_them() {
     assert_eq!(s["autonomy"], "propose");
     assert_eq!(s["paused"], false);
 
-    let (status, s) = mario
-        .put(
-            "/agent/settings",
-            json!({"monthlyBudgetEur": 3, "maxWakesPerDay": 8, "quietFrom": "23:00"}),
-        )
-        .await;
+    let (status, s) =
+        mario.put("/agent/settings", json!({"monthlyBudgetEur": 3, "maxWakesPerDay": 8, "quietFrom": "23:00"})).await;
     assert_eq!(status, StatusCode::OK, "{s}");
     assert_eq!(s["monthlyBudgetEur"], json!(3.0));
     assert_eq!(s["maxWakesPerDay"], 8);
     assert_eq!(s["quietFrom"], "23:00");
     assert_eq!(s["quietTo"], "07:00");
 
-    let (status, _) = mario
-        .put("/agent/settings", json!({"autonomy": "execute"}))
-        .await;
+    let (status, _) = mario.put("/agent/settings", json!({"autonomy": "execute"})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, _) = mario
-        .put("/agent/settings", json!({"quietTo": "7am"}))
-        .await;
+    let (status, _) = mario.put("/agent/settings", json!({"quietTo": "7am"})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // A plain member reads the household settings but cannot change them.
@@ -151,9 +134,7 @@ async fn settings_are_created_with_defaults_and_admins_update_them() {
     let (status, s) = bea.get("/agent/settings").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(s["maxWakesPerDay"], 8);
-    let (status, body) = bea
-        .put("/agent/settings", json!({"maxWakesPerDay": 20}))
-        .await;
+    let (status, body) = bea.put("/agent/settings", json!({"maxWakesPerDay": 20})).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
@@ -170,20 +151,8 @@ async fn manual_run_records_steps_usage_and_a_rebalance_proposal() {
     let steps = run["steps"].as_array().unwrap();
     assert!(steps.len() >= 4, "{run}");
     assert_eq!(steps[0]["position"], 1);
-    assert!(
-        steps[0]["detail"]
-            .as_str()
-            .unwrap()
-            .contains("totale € 4.000"),
-        "{}",
-        steps[0]
-    );
-    assert!(
-        steps
-            .iter()
-            .any(|s| s["detail"].as_str().unwrap_or("").contains("Aderenza 50%")),
-        "{run}"
-    );
+    assert!(steps[0]["detail"].as_str().unwrap().contains("totale € 4.000"), "{}", steps[0]);
+    assert!(steps.iter().any(|s| s["detail"].as_str().unwrap_or("").contains("Aderenza 50%")), "{run}");
     assert_eq!(run["costEur"], json!(0.03));
     assert_eq!(run["suggestionIds"].as_array().unwrap().len(), 1);
 
@@ -212,9 +181,7 @@ async fn manual_run_records_steps_usage_and_a_rebalance_proposal() {
     assert_eq!(hub["wakesToday"], 1);
 
     // The proposal is open; a second run refreshes it instead of adding another.
-    let (status, _) = mario
-        .post("/agent/runs", json!({"accountId": mario.account_id}))
-        .await;
+    let (status, _) = mario.post("/agent/runs", json!({"accountId": mario.account_id})).await;
     assert_eq!(status, StatusCode::CREATED);
     let (_, open) = mario.get("/agent/suggestions?status=open").await;
     assert_eq!(open.as_array().unwrap().len(), 1);
@@ -224,9 +191,7 @@ async fn manual_run_records_steps_usage_and_a_rebalance_proposal() {
     let stranger = app.register("Stranger").await;
     let (status, _) = stranger.get(&format!("/agent/runs/{id}")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = stranger
-        .post("/agent/runs", json!({"accountId": mario.account_id}))
-        .await;
+    let (status, _) = stranger.post("/agent/runs", json!({"accountId": mario.account_id})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -257,17 +222,12 @@ async fn pausing_or_an_exhausted_budget_blocks_runs() {
     mario.post("/agent/resume", json!({})).await;
 
     // Budget: 0 € left means no run and no chat.
-    mario
-        .put("/agent/settings", json!({"monthlyBudgetEur": 0}))
-        .await;
+    mario.put("/agent/settings", json!({"monthlyBudgetEur": 0})).await;
     let (status, body) = mario.post("/agent/runs", json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     let (_, thread) = mario.post("/agent/threads", json!({})).await;
     let (status, _) = mario
-        .post(
-            &format!("/agent/threads/{}/messages", thread["id"].as_str().unwrap()),
-            json!({"content": "ciao"}),
-        )
+        .post(&format!("/agent/threads/{}/messages", thread["id"].as_str().unwrap()), json!({"content": "ciao"}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
@@ -319,32 +279,18 @@ async fn automations_validate_their_rule_and_run_through_the_engine() {
     assert_eq!(a["summary"]["when"], "dom alle 09:00");
     let id = a["id"].as_str().unwrap().to_owned();
 
-    let (status, t) = mario
-        .post(&format!("/agent/automations/{id}/toggle"), json!({}))
-        .await;
+    let (status, t) = mario.post(&format!("/agent/automations/{id}/toggle"), json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(t["enabled"], false);
 
-    let (status, body) = mario
-        .patch(
-            &format!("/agent/automations/{id}"),
-            json!({"action": {"type": "sell"}}),
-        )
-        .await;
+    let (status, body) = mario.patch(&format!("/agent/automations/{id}"), json!({"action": {"type": "sell"}})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    let (status, p) = mario
-        .patch(
-            &format!("/agent/automations/{id}"),
-            json!({"name": "Settimanale"}),
-        )
-        .await;
+    let (status, p) = mario.patch(&format!("/agent/automations/{id}"), json!({"name": "Settimanale"})).await;
     assert_eq!(status, StatusCode::OK, "{p}");
     assert_eq!(p["name"], "Settimanale");
 
     // "Prova ora": a weekly report with a prediction, and a push notification.
-    let (status, run) = mario
-        .post(&format!("/agent/automations/{id}/run"), json!({}))
-        .await;
+    let (status, run) = mario.post(&format!("/agent/automations/{id}/run"), json!({})).await;
     assert_eq!(status, StatusCode::CREATED, "{run}");
     assert_eq!(run["reportIds"].as_array().unwrap().len(), 1);
     let report_id = run["reportIds"][0].as_str().unwrap();
@@ -359,9 +305,7 @@ async fn automations_validate_their_rule_and_run_through_the_engine() {
     let (status, report) = mario.get(&format!("/agent/reports/{report_id}")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(report["predictions"].as_array().unwrap().len(), 1);
-    let (status, read) = mario
-        .post(&format!("/agent/reports/{report_id}/read"), json!({}))
-        .await;
+    let (status, read) = mario.post(&format!("/agent/reports/{report_id}/read"), json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(read["read"], true);
 
@@ -370,19 +314,9 @@ async fn automations_validate_their_rule_and_run_through_the_engine() {
     assert_eq!(preds["accuracy"]["pending"], 1);
     assert!(preds["accuracy"]["pct"].is_null());
     let pid = preds["items"][0]["id"].as_str().unwrap();
-    let (status, p) = mario
-        .post(
-            &format!("/agent/predictions/{pid}/outcome"),
-            json!({"outcome": "right"}),
-        )
-        .await;
+    let (status, p) = mario.post(&format!("/agent/predictions/{pid}/outcome"), json!({"outcome": "right"})).await;
     assert_eq!(status, StatusCode::OK, "{p}");
-    let (status, _) = mario
-        .post(
-            &format!("/agent/predictions/{pid}/outcome"),
-            json!({"outcome": "wrong"}),
-        )
-        .await;
+    let (status, _) = mario.post(&format!("/agent/predictions/{pid}/outcome"), json!({"outcome": "wrong"})).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (_, preds) = mario.get("/agent/predictions").await;
     assert_eq!(preds["accuracy"]["pct"], json!(100.0));
@@ -406,47 +340,24 @@ async fn wakes_respect_quiet_hours_and_the_daily_limit() {
     let day = (Utc::now() + Duration::days(2)).date_naive();
 
     let (status, w) = mario
-        .post(
-            "/agent/wakes",
-            json!({"label": "Ricontrolla Bitcoin", "scheduledAt": format!("{day}T16:00:00+01:00")}),
-        )
+        .post("/agent/wakes", json!({"label": "Ricontrolla Bitcoin", "scheduledAt": format!("{day}T16:00:00+01:00")}))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{w}");
     assert_eq!(w["status"], "pending");
     assert_eq!(w["kind"], "manual");
 
-    let (status, body) = mario
-        .post(
-            "/agent/wakes",
-            json!({"label": "Notte", "scheduledAt": format!("{day}T23:30:00+01:00")}),
-        )
-        .await;
+    let (status, body) =
+        mario.post("/agent/wakes", json!({"label": "Notte", "scheduledAt": format!("{day}T23:30:00+01:00")})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    let (status, _) = mario
-        .post(
-            "/agent/wakes",
-            json!({"label": "Ieri", "scheduledAt": "2020-01-01T12:00:00Z"}),
-        )
-        .await;
+    let (status, _) = mario.post("/agent/wakes", json!({"label": "Ieri", "scheduledAt": "2020-01-01T12:00:00Z"})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    mario
-        .put("/agent/settings", json!({"maxWakesPerDay": 1}))
-        .await;
-    let (status, body) = mario
-        .post(
-            "/agent/wakes",
-            json!({"label": "Seconda", "scheduledAt": format!("{day}T18:30:00+01:00")}),
-        )
-        .await;
+    mario.put("/agent/settings", json!({"maxWakesPerDay": 1})).await;
+    let (status, body) =
+        mario.post("/agent/wakes", json!({"label": "Seconda", "scheduledAt": format!("{day}T18:30:00+01:00")})).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    let (status, list) = mario
-        .get(&format!(
-            "/agent/wakes?from={day}&to={}",
-            day + Duration::days(1)
-        ))
-        .await;
+    let (status, list) = mario.get(&format!("/agent/wakes?from={day}&to={}", day + Duration::days(1))).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(list.as_array().unwrap().len(), 1);
 
@@ -471,9 +382,7 @@ async fn chat_round_trip_answers_from_real_data() {
     let tid = thread["id"].as_str().unwrap().to_owned();
     let path = format!("/agent/threads/{tid}/messages");
 
-    let (status, ex) = mario
-        .post(&path, json!({"content": "E se Bitcoin scende del 50%?"}))
-        .await;
+    let (status, ex) = mario.post(&path, json!({"content": "E se Bitcoin scende del 50%?"})).await;
     assert_eq!(status, StatusCode::CREATED, "{ex}");
     assert_eq!(ex["message"]["role"], "user");
     assert_eq!(ex["reply"]["role"], "agent");
@@ -482,35 +391,18 @@ async fn chat_round_trip_answers_from_real_data() {
     assert_eq!(ex["reply"]["rich"]["share"], "12,5% del portafoglio");
     assert_eq!(ex["thread"]["title"], "E se Bitcoin scende del 50%?");
 
-    let (_, ex) = mario
-        .post(
-            &path,
-            json!({"content": "Ho 1.000 € da investire questo mese. Dove li metto?"}),
-        )
-        .await;
+    let (_, ex) = mario.post(&path, json!({"content": "Ho 1.000 € da investire questo mese. Dove li metto?"})).await;
     assert_eq!(ex["reply"]["rich"]["kind"], "allocation", "{ex}");
     assert_eq!(ex["reply"]["rich"]["rows"][0]["key"], "crypto");
     assert_eq!(ex["reply"]["rich"]["rows"][0]["amount"], json!(1000.0));
     assert_eq!(ex["reply"]["rich"]["score"], "Aderenza 50 → 80");
 
-    let (_, ex) = mario
-        .post(&path, json!({"content": "Vendi tutto il bitcoin"}))
-        .await;
-    assert!(
-        ex["reply"]["content"]
-            .as_str()
-            .unwrap()
-            .contains("Non posso muovere denaro")
-    );
+    let (_, ex) = mario.post(&path, json!({"content": "Vendi tutto il bitcoin"})).await;
+    assert!(ex["reply"]["content"].as_str().unwrap().contains("Non posso muovere denaro"));
 
     let (status, msgs) = mario.get(&path).await;
     assert_eq!(status, StatusCode::OK);
-    let roles: Vec<&str> = msgs
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|m| m["role"].as_str().unwrap())
-        .collect();
+    let roles: Vec<&str> = msgs.as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect();
     assert_eq!(roles, ["user", "agent", "user", "agent", "user", "agent"]);
 
     let (_, usage) = mario.get("/agent/usage?months=1").await;
@@ -531,16 +423,9 @@ async fn chat_round_trip_answers_from_real_data() {
 async fn threads_are_private_to_their_person() {
     let app = TestApp::new().await;
     let mario = app.register("Mario").await;
-    let (_, thread) = mario
-        .post("/agent/threads", json!({"title": "Privata"}))
-        .await;
+    let (_, thread) = mario.post("/agent/threads", json!({"title": "Privata"})).await;
     let tid = thread["id"].as_str().unwrap();
-    mario
-        .post(
-            &format!("/agent/threads/{tid}/messages"),
-            json!({"content": "ciao"}),
-        )
-        .await;
+    mario.post(&format!("/agent/threads/{tid}/messages"), json!({"content": "ciao"})).await;
 
     let bea = app.register("Bea").await;
     join(&app, &mario, &bea, "co_owner", json!({})).await;
@@ -549,12 +434,7 @@ async fn threads_are_private_to_their_person() {
     for other in [&bea, &stranger] {
         let (status, _) = other.get(&format!("/agent/threads/{tid}/messages")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        let (status, _) = other
-            .post(
-                &format!("/agent/threads/{tid}/messages"),
-                json!({"content": "ciao"}),
-            )
-            .await;
+        let (status, _) = other.post(&format!("/agent/threads/{tid}/messages"), json!({"content": "ciao"})).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _) = other.delete(&format!("/agent/threads/{tid}")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
@@ -584,9 +464,7 @@ async fn applying_a_suggestion_needs_agent_approve_and_strong_auth() {
     let (status, list) = bea.get("/agent/suggestions?status=open").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list.as_array().unwrap().len(), 1);
-    let (status, body) = bea
-        .post(&format!("/agent/suggestions/{sid}/apply"), json!({}))
-        .await;
+    let (status, body) = bea.post(&format!("/agent/suggestions/{sid}/apply"), json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["message"], "agent.approve");
 
@@ -595,15 +473,11 @@ async fn applying_a_suggestion_needs_agent_approve_and_strong_auth() {
     join(&app, &mario, &carlo, "viewer", json!({})).await;
     let (_, list) = carlo.get("/agent/suggestions").await;
     assert!(list.as_array().unwrap().is_empty());
-    let (status, _) = carlo
-        .post(&format!("/agent/suggestions/{sid}/apply"), json!({}))
-        .await;
+    let (status, _) = carlo.post(&format!("/agent/suggestions/{sid}/apply"), json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let stranger = app.register("Stranger").await;
-    let (status, _) = stranger
-        .post(&format!("/agent/suggestions/{sid}/apply"), json!({}))
-        .await;
+    let (status, _) = stranger.post(&format!("/agent/suggestions/{sid}/apply"), json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // The owner needs a recent strong authentication (a fresh login counts as one, so expire it first).
@@ -615,37 +489,19 @@ async fn applying_a_suggestion_needs_agent_approve_and_strong_auth() {
         ),
     )
     .await;
-    let (status, body) = mario
-        .post(&format!("/agent/suggestions/{sid}/apply"), json!({}))
-        .await;
+    let (status, body) = mario.post(&format!("/agent/suggestions/{sid}/apply"), json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["message"], "strong_auth_required");
-    let (status, body) = mario
-        .post(
-            "/auth/strong-auth",
-            json!({"password": "correct horse battery"}),
-        )
-        .await;
+    let (status, body) = mario.post("/auth/strong-auth", json!({"password": "correct horse battery"})).await;
     assert!(status.is_success(), "{body}");
-    let (status, applied) = mario
-        .post(&format!("/agent/suggestions/{sid}/apply"), json!({}))
-        .await;
+    let (status, applied) = mario.post(&format!("/agent/suggestions/{sid}/apply"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "{applied}");
     assert_eq!(applied["suggestion"]["status"], "applied");
-    assert!(
-        applied["nextStep"]["link"]
-            .as_str()
-            .unwrap()
-            .starts_with("/plans/rebalance")
-    );
+    assert!(applied["nextStep"]["link"].as_str().unwrap().starts_with("/plans/rebalance"));
 
-    let (status, _) = mario
-        .post(&format!("/agent/suggestions/{sid}/apply"), json!({}))
-        .await;
+    let (status, _) = mario.post(&format!("/agent/suggestions/{sid}/apply"), json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    let (status, _) = mario
-        .post(&format!("/agent/suggestions/{sid}/ignore"), json!({}))
-        .await;
+    let (status, _) = mario.post(&format!("/agent/suggestions/{sid}/ignore"), json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
@@ -684,12 +540,7 @@ async fn news_are_filtered_to_held_instruments() {
 
     let (status, news) = mario.get("/agent/news").await;
     assert_eq!(status, StatusCode::OK, "{news}");
-    let ids: Vec<&str> = news
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|n| n["id"].as_str().unwrap())
-        .collect();
+    let ids: Vec<&str> = news.as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
     assert_eq!(ids, [a1.to_string()]);
     assert_eq!(news[0]["level"], "high");
     assert_eq!(news[0]["impacts"][0]["accounts"][0], "Personale");
@@ -701,61 +552,36 @@ async fn news_are_filtered_to_held_instruments() {
 
     let stranger = app.register("Stranger").await;
     let (_, news) = stranger.get("/agent/news").await;
-    assert!(
-        news.as_array()
-            .unwrap()
-            .iter()
-            .all(|n| n["id"] != a1.to_string())
-    );
+    assert!(news.as_array().unwrap().iter().all(|n| n["id"] != a1.to_string()));
 }
 
 #[tokio::test]
 async fn memory_is_personal_or_household_wide() {
     let app = TestApp::new().await;
     let mario = app.register("Mario").await;
-    let (status, mine) = mario
-        .post(
-            "/agent/memory",
-            json!({"kind": "preference", "text": "Report del mattino max 5 righe"}),
-        )
-        .await;
+    let (status, mine) =
+        mario.post("/agent/memory", json!({"kind": "preference", "text": "Report del mattino max 5 righe"})).await;
     assert_eq!(status, StatusCode::CREATED, "{mine}");
     assert_eq!(mine["scope"], "personal");
     let (_, shared) = mario
-        .post(
-            "/agent/memory",
-            json!({"kind": "fact", "text": "Fondo emergenza 6.000 €", "scope": "household"}),
-        )
+        .post("/agent/memory", json!({"kind": "fact", "text": "Fondo emergenza 6.000 €", "scope": "household"}))
         .await;
-    let (status, _) = mario
-        .post("/agent/memory", json!({"kind": "opinion", "text": "x"}))
-        .await;
+    let (status, _) = mario.post("/agent/memory", json!({"kind": "opinion", "text": "x"})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     let bea = app.register("Bea").await;
     join(&app, &mario, &bea, "viewer", json!({})).await;
     let (_, list) = bea.get("/agent/memory").await;
-    let ids: Vec<&str> = list
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|m| m["id"].as_str().unwrap())
-        .collect();
+    let ids: Vec<&str> = list.as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
     assert_eq!(ids, [shared["id"].as_str().unwrap()]);
     assert_eq!(list[0]["deletable"], false);
 
-    let (status, _) = bea
-        .delete(&format!("/agent/memory/{}", mine["id"].as_str().unwrap()))
-        .await;
+    let (status, _) = bea.delete(&format!("/agent/memory/{}", mine["id"].as_str().unwrap())).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = bea
-        .delete(&format!("/agent/memory/{}", shared["id"].as_str().unwrap()))
-        .await;
+    let (status, _) = bea.delete(&format!("/agent/memory/{}", shared["id"].as_str().unwrap())).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    let (status, _) = mario
-        .delete(&format!("/agent/memory/{}", shared["id"].as_str().unwrap()))
-        .await;
+    let (status, _) = mario.delete(&format!("/agent/memory/{}", shared["id"].as_str().unwrap())).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, list) = mario.get("/agent/memory").await;
     assert_eq!(list.as_array().unwrap().len(), 1);

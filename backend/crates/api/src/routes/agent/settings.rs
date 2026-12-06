@@ -9,8 +9,8 @@ use chrono::{DateTime, Duration, FixedOffset, TimeZone, Utc};
 use entity::{agent_runs, agent_settings, ai_usage, automations, reports, suggestions, wakes};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
-    QueryOrder, Set, TransactionTrait, sea_query::Condition,
+    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set,
+    TransactionTrait, sea_query::Condition,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
@@ -63,9 +63,7 @@ impl From<&agent_settings::Model> for SettingsDto {
 }
 
 /// `Some(None)` for an explicit `null`, `None` when the field is absent.
-fn nullable<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    d: D,
-) -> Result<Option<Option<T>>, D::Error> {
+fn nullable<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)
 }
 
@@ -169,10 +167,7 @@ pub struct UsageMonth {
 
 // ---------- handlers ----------
 
-async fn get_settings(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<Json<SettingsDto>> {
+async fn get_settings(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<SettingsDto>> {
     let scope = shared::scope(&state.db, &user).await?;
     let s = shared::load_settings(&state.db, scope.household_id()).await?;
     Ok(Json((&s).into()))
@@ -220,15 +215,8 @@ async fn put_settings(
     let txn = state.db.begin().await?;
     let saved = am.update(&txn).await?;
     let after = SettingsDto::from(&saved);
-    shared::audit_household(
-        &txn,
-        &scope,
-        None,
-        "agent.settings_updated",
-        None,
-        serde_json::to_value(&after).ok(),
-    )
-    .await?;
+    shared::audit_household(&txn, &scope, None, "agent.settings_updated", None, serde_json::to_value(&after).ok())
+        .await?;
     txn.commit().await?;
     Ok(Json(after))
 }
@@ -252,11 +240,7 @@ async fn pause(
             return Err(validation("hours", "must be between 1 and 2160"));
         }
         (None, Some(h)) => (Utc::now() + Duration::hours(h)).into(),
-        (None, None) => Utc
-            .with_ymd_and_hms(9999, 12, 31, 0, 0, 0)
-            .single()
-            .unwrap_or_else(Utc::now)
-            .into(),
+        (None, None) => Utc.with_ymd_and_hms(9999, 12, 31, 0, 0, 0).single().unwrap_or_else(Utc::now).into(),
     };
     set_pause(&state, &scope, Some(until), "agent.paused").await
 }
@@ -278,24 +262,12 @@ async fn set_pause(
     am.updated_at = Set(Utc::now().into());
     let txn = state.db.begin().await?;
     let saved = am.update(&txn).await?;
-    shared::audit_household(
-        &txn,
-        scope,
-        None,
-        action,
-        None,
-        Some(serde_json::json!({ "pausedUntil": until })),
-    )
-    .await?;
+    shared::audit_household(&txn, scope, None, action, None, Some(serde_json::json!({ "pausedUntil": until }))).await?;
     txn.commit().await?;
     Ok(Json((&saved).into()))
 }
 
-async fn hub(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Query(q): Query<HubQuery>,
-) -> ApiResult<Json<HubDto>> {
+async fn hub(State(state): State<AppState>, user: AuthUser, Query(q): Query<HubQuery>) -> ApiResult<Json<HubDto>> {
     let db = &state.db;
     let scope = shared::scope(db, &user).await?;
     let hid = scope.household_id();
@@ -320,12 +292,7 @@ async fn hub(
         .order_by_asc(wakes::Column::ScheduledAt)
         .one(db)
         .await?
-        .map(|w| WakeBrief {
-            id: w.id,
-            label: w.label,
-            kind: w.kind,
-            scheduled_at: w.scheduled_at,
-        });
+        .map(|w| WakeBrief { id: w.id, label: w.label, kind: w.kind, scheduled_at: w.scheduled_at });
 
     let last_run = agent_runs::Entity::find()
         .filter(agent_runs::Column::HouseholdId.eq(hid))
@@ -376,11 +343,7 @@ async fn hub(
         .all(db)
         .await?
         .into_iter()
-        .map(|a| AutomationBrief {
-            id: a.id,
-            name: a.name,
-            enabled: a.enabled,
-        })
+        .map(|a| AutomationBrief { id: a.id, name: a.name, enabled: a.enabled })
         .collect();
 
     Ok(Json(HubDto {
@@ -400,22 +363,13 @@ async fn hub(
 }
 
 fn budget(spent: Decimal, limit: Decimal, calls: i32) -> BudgetDto {
-    BudgetDto {
-        spent_eur: spent,
-        limit_eur: limit,
-        pct: pct(crate::domain::valuation::share_pct(spent, limit)),
-        calls,
-    }
+    BudgetDto { spent_eur: spent, limit_eur: limit, pct: pct(crate::domain::valuation::share_pct(spent, limit)), calls }
 }
 
 /// Midnight-to-midnight of the local day containing `local`, as UTC instants.
 pub fn local_day_bounds(local: DateTime<FixedOffset>) -> (DateTime<Utc>, DateTime<Utc>) {
     let midnight = local.date_naive().and_hms_opt(0, 0, 0).unwrap_or_default();
-    let start = local
-        .offset()
-        .from_local_datetime(&midnight)
-        .single()
-        .map_or_else(Utc::now, |d| d.with_timezone(&Utc));
+    let start = local.offset().from_local_datetime(&midnight).single().map_or_else(Utc::now, |d| d.with_timezone(&Utc));
     (start, start + Duration::days(1))
 }
 
@@ -447,10 +401,7 @@ async fn usage(
                 cost_eur: cost,
                 calls: row.map_or(0, |r| r.calls),
                 budget_eur: s.monthly_budget_eur,
-                pct: pct(crate::domain::valuation::share_pct(
-                    cost,
-                    s.monthly_budget_eur,
-                )),
+                pct: pct(crate::domain::valuation::share_pct(cost, s.monthly_budget_eur)),
             }
         })
         .collect();

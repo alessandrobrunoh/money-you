@@ -11,10 +11,7 @@ use super::shared::{invalid, user_persons};
 use crate::{auth::AuthUser, authz, error::ApiResult, state::AppState};
 
 pub fn router() -> Router<AppState> {
-    Router::new().route(
-        "/me/preferences",
-        get(get_preferences).patch(update_preferences),
-    )
+    Router::new().route("/me/preferences", get(get_preferences).patch(update_preferences))
 }
 
 const AI_MODES: &[&str] = &["on_device", "cloud_anonymized", "cloud_full"];
@@ -38,47 +35,27 @@ pub struct PreferencesPatch {
     pub ai_mode: Option<String>,
 }
 
-async fn load_or_default(
-    db: &impl ConnectionTrait,
-    user_id: Uuid,
-) -> ApiResult<user_preferences::Model> {
-    Ok(user_preferences::Entity::find_by_id(user_id)
-        .one(db)
-        .await?
-        .unwrap_or(user_preferences::Model {
-            user_id,
-            active_household_id: None,
-            active_account_id: None,
-            hide_amounts: false,
-            ai_mode: "cloud_anonymized".into(),
-            updated_at: Utc::now().into(),
-        }))
+async fn load_or_default(db: &impl ConnectionTrait, user_id: Uuid) -> ApiResult<user_preferences::Model> {
+    Ok(user_preferences::Entity::find_by_id(user_id).one(db).await?.unwrap_or(user_preferences::Model {
+        user_id,
+        active_household_id: None,
+        active_account_id: None,
+        hide_amounts: false,
+        ai_mode: "cloud_anonymized".into(),
+        updated_at: Utc::now().into(),
+    }))
 }
 
-async fn to_dto(
-    state: &AppState,
-    user: &AuthUser,
-    prefs: user_preferences::Model,
-) -> ApiResult<PreferencesDto> {
+async fn to_dto(state: &AppState, user: &AuthUser, prefs: user_preferences::Model) -> ApiResult<PreferencesDto> {
     // Only report an active account the caller can still see; otherwise their first visible one.
     let mut visible = Vec::new();
     for person in user_persons(&state.db, user.user_id).await? {
-        visible.extend(
-            authz::visible_accounts(&state.db, person.id)
-                .await?
-                .into_iter()
-                .map(|(a, _)| a),
-        );
+        visible.extend(authz::visible_accounts(&state.db, person.id).await?.into_iter().map(|(a, _)| a));
     }
     let active = prefs
         .active_account_id
         .and_then(|id| visible.iter().find(|a| a.id == id))
-        .or_else(|| {
-            visible
-                .iter()
-                .find(|a| Some(a.household_id) == prefs.active_household_id)
-                .or(visible.first())
-        });
+        .or_else(|| visible.iter().find(|a| Some(a.household_id) == prefs.active_household_id).or(visible.first()));
     Ok(PreferencesDto {
         active_account_id: active.map(|a| a.id),
         active_household_id: prefs.active_household_id.or(active.map(|a| a.household_id)),
@@ -87,10 +64,7 @@ async fn to_dto(
     })
 }
 
-async fn get_preferences(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<Json<PreferencesDto>> {
+async fn get_preferences(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<PreferencesDto>> {
     let prefs = load_or_default(&state.db, user.user_id).await?;
     Ok(Json(to_dto(&state, &user, prefs).await?))
 }
@@ -104,21 +78,14 @@ async fn update_preferences(
     if let Some(mode) = &req.ai_mode
         && !AI_MODES.contains(&mode.as_str())
     {
-        return Err(invalid(
-            "aiMode",
-            "one_of",
-            "must be on_device, cloud_anonymized or cloud_full",
-        ));
+        return Err(invalid("aiMode", "one_of", "must be on_device, cloud_anonymized or cloud_full"));
     }
     let account = match req.active_account_id {
         Some(id) => Some(authz::account(&state.db, &user, id).await?.account),
         None => None,
     };
 
-    let existing = match user_preferences::Entity::find_by_id(user.user_id)
-        .one(&state.db)
-        .await?
-    {
+    let existing = match user_preferences::Entity::find_by_id(user.user_id).one(&state.db).await? {
         Some(m) => m,
         None => {
             user_preferences::ActiveModel {

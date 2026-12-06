@@ -17,11 +17,7 @@ pub fn current() -> NaiveDate {
 /// `month` shifted by `delta` months (negative goes back).
 pub fn add(month: NaiveDate, delta: i32) -> NaiveDate {
     let month = start_of(month);
-    if delta >= 0 {
-        month + Months::new(delta as u32)
-    } else {
-        month - Months::new(delta.unsigned_abs())
-    }
+    if delta >= 0 { month + Months::new(delta as u32) } else { month - Months::new(delta.unsigned_abs()) }
 }
 
 /// Parse `YYYY-MM` (or a full `YYYY-MM-DD`, normalised to day 1).

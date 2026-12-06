@@ -9,8 +9,7 @@ use axum::{
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use entity::{households, persons};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -27,9 +26,7 @@ use crate::{
 };
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/household", get(get_household).patch(rename))
-        .route("/household/persons", post(add_person))
+    Router::new().route("/household", get(get_household).patch(rename)).route("/household/persons", post(add_person))
 }
 
 #[derive(Debug, Serialize)]
@@ -117,17 +114,11 @@ async fn load(state: &AppState, ctx: &HouseholdCtx) -> ApiResult<HouseholdDetail
         created_at: household.created_at,
         me: ctx.person.id,
         is_admin: ctx.is_admin(),
-        persons: persons
-            .into_iter()
-            .map(|p| PersonDto::new(p, ctx.person.id))
-            .collect(),
+        persons: persons.into_iter().map(|p| PersonDto::new(p, ctx.person.id)).collect(),
     })
 }
 
-async fn get_household(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<Json<HouseholdDetail>> {
+async fn get_household(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<HouseholdDetail>> {
     let ctx = authz::household(&state.db, &user).await?;
     Ok(Json(load(&state, &ctx).await?))
 }
@@ -188,11 +179,7 @@ async fn add_person(
             return Err(invalid("birthDate", "future", "cannot be in the future"));
         }
         Some(b) if kind == "minor" && age_on(b, today) >= 18 => {
-            return Err(invalid(
-                "birthDate",
-                "not_minor",
-                "a minor must be younger than 18",
-            ));
+            return Err(invalid("birthDate", "not_minor", "a minor must be younger than 18"));
         }
         None if kind == "minor" => {
             return Err(invalid("birthDate", "required", "required for a minor"));
@@ -230,8 +217,5 @@ async fn add_person(
     .record(&txn)
     .await?;
     txn.commit().await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PersonDto::new(person, ctx.person.id)),
-    ))
+    Ok((StatusCode::CREATED, Json(PersonDto::new(person, ctx.person.id))))
 }

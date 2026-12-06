@@ -26,9 +26,7 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self> {
-        let addr = env_or("APP_ADDR", "127.0.0.1:8080")
-            .parse()
-            .context("APP_ADDR must be host:port")?;
+        let addr = env_or("APP_ADDR", "127.0.0.1:8080").parse().context("APP_ADDR must be host:port")?;
         let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL is required")?;
         let jwt_secret = std::env::var("JWT_SECRET").context("JWT_SECRET is required")?;
         anyhow::ensure!(jwt_secret.len() >= 32, "JWT_SECRET must be at least 32 bytes");

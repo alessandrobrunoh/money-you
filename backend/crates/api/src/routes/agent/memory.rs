@@ -15,8 +15,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use entity::memory_entries;
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
-    sea_query::Condition,
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait, sea_query::Condition,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -30,9 +29,7 @@ use crate::{
 };
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/agent/memory", get(list).post(create))
-        .route("/agent/memory/{id}", delete(remove))
+    Router::new().route("/agent/memory", get(list).post(create)).route("/agent/memory/{id}", delete(remove))
 }
 
 #[derive(Debug, Serialize)]
@@ -73,20 +70,12 @@ fn can_delete(scope: &AgentScope, m: &memory_entries::Model) -> bool {
 
 fn to_dto(scope: &AgentScope, m: memory_entries::Model) -> MemoryDto {
     let deletable = can_delete(scope, &m);
-    let source = if m.source.starts_with("user:") {
-        "user".to_owned()
-    } else {
-        m.source
-    };
+    let source = if m.source.starts_with("user:") { "user".to_owned() } else { m.source };
     MemoryDto {
         id: m.id,
         kind: m.kind,
         text: m.text,
-        scope: if m.person_id.is_some() {
-            "personal"
-        } else {
-            "household"
-        },
+        scope: if m.person_id.is_some() { "personal" } else { "household" },
         source,
         confidence: m.confidence,
         deletable,
@@ -131,34 +120,18 @@ async fn create(
         person_id: Set((!household_wide).then(|| scope.person_id())),
         kind: Set(req.kind),
         text: Set(req.text.trim().to_owned()),
-        source: Set(if household_wide {
-            author_tag(scope.person_id())
-        } else {
-            "user".into()
-        }),
+        source: Set(if household_wide { author_tag(scope.person_id()) } else { "user".into() }),
         confidence: Set(Decimal::ONE),
         created_at: Set(Utc::now().into()),
     }
     .insert(&txn)
     .await?;
-    shared::audit_household(
-        &txn,
-        &scope,
-        None,
-        "agent.memory_created",
-        Some(saved.id),
-        None,
-    )
-    .await?;
+    shared::audit_household(&txn, &scope, None, "agent.memory_created", Some(saved.id), None).await?;
     txn.commit().await?;
     Ok((StatusCode::CREATED, Json(to_dto(&scope, saved))))
 }
 
-async fn remove(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<StatusCode> {
+async fn remove(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let scope = shared::scope(&state.db, &user).await?;
     let entry = memory_entries::Entity::find_by_id(id)
         .filter(memory_entries::Column::HouseholdId.eq(scope.household_id()))
@@ -171,19 +144,9 @@ async fn remove(
         return Err(ApiError::forbidden("memory.author"));
     }
     let txn = state.db.begin().await?;
-    memory_entries::Entity::delete_by_id(entry.id)
-        .exec(&txn)
-        .await?;
+    memory_entries::Entity::delete_by_id(entry.id).exec(&txn).await?;
     // The text is not copied into the audit trail: forgetting must really forget.
-    shared::audit_household(
-        &txn,
-        &scope,
-        None,
-        "agent.memory_deleted",
-        Some(entry.id),
-        None,
-    )
-    .await?;
+    shared::audit_household(&txn, &scope, None, "agent.memory_deleted", Some(entry.id), None).await?;
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

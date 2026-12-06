@@ -51,12 +51,7 @@ enum Access {
     Write,
 }
 
-async fn ctx(
-    state: &AppState,
-    user: &AuthUser,
-    account_id: Uuid,
-    access: Access,
-) -> ApiResult<AccountCtx> {
+async fn ctx(state: &AppState, user: &AuthUser, account_id: Uuid, access: Access) -> ApiResult<AccountCtx> {
     let ctx = authz::account(&state.db, user, account_id).await?;
     ctx.require(Permission::AccountView)?;
     match access {
@@ -72,9 +67,7 @@ async fn ctx(
 
 /// A 422 shaped like `validator` errors: `{ field: [{ code, message }] }`.
 fn invalid(field: &str, message: impl Into<String>) -> ApiError {
-    ApiError::Validation(
-        json!({ field: [{ "code": "invalid", "message": message.into(), "params": {} }] }),
-    )
+    ApiError::Validation(json!({ field: [{ "code": "invalid", "message": message.into(), "params": {} }] }))
 }
 
 /// Check an enum-like string against the SQL CHECK values.
@@ -82,10 +75,7 @@ fn one_of(field: &str, value: &str, allowed: &[&str]) -> ApiResult<()> {
     if allowed.contains(&value) {
         Ok(())
     } else {
-        Err(invalid(
-            field,
-            format!("must be one of: {}", allowed.join(", ")),
-        ))
+        Err(invalid(field, format!("must be one of: {}", allowed.join(", "))))
     }
 }
 
@@ -100,11 +90,7 @@ fn constraint_conflict(err: DbErr, message: &str) -> ApiError {
 }
 
 /// A holding of this account, or 404.
-async fn find_holding(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    id: Uuid,
-) -> ApiResult<holdings::Model> {
+async fn find_holding(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiResult<holdings::Model> {
     holdings::Entity::find_by_id(id)
         .filter(holdings::Column::AccountId.eq(account_id))
         .one(db)
@@ -113,27 +99,13 @@ async fn find_holding(
 }
 
 /// A catalog instrument referenced by a request body, or 422.
-async fn find_instrument(
-    db: &impl ConnectionTrait,
-    field: &str,
-    id: Uuid,
-) -> ApiResult<instruments::Model> {
-    instruments::Entity::find_by_id(id)
-        .one(db)
-        .await?
-        .ok_or_else(|| invalid(field, "unknown instrument"))
+async fn find_instrument(db: &impl ConnectionTrait, field: &str, id: Uuid) -> ApiResult<instruments::Model> {
+    instruments::Entity::find_by_id(id).one(db).await?.ok_or_else(|| invalid(field, "unknown instrument"))
 }
 
 /// A catalog platform referenced by a request body, or 422.
-async fn find_platform(
-    db: &impl ConnectionTrait,
-    field: &str,
-    id: Uuid,
-) -> ApiResult<platforms::Model> {
-    platforms::Entity::find_by_id(id)
-        .one(db)
-        .await?
-        .ok_or_else(|| invalid(field, "unknown platform"))
+async fn find_platform(db: &impl ConnectionTrait, field: &str, id: Uuid) -> ApiResult<platforms::Model> {
+    platforms::Entity::find_by_id(id).one(db).await?.ok_or_else(|| invalid(field, "unknown platform"))
 }
 
 /// `Some(Some(v))` = set, `Some(None)` = clear (JSON `null`), `None` = leave unchanged.

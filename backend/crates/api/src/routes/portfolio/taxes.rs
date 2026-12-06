@@ -172,9 +172,7 @@ async fn taxes(
     let current_year = Utc::now().year();
     let year = q.year.unwrap_or(current_year);
     if !(2000..=current_year).contains(&year) {
-        return Err(ApiError::BadRequest(format!(
-            "year must be between 2000 and {current_year}"
-        )));
+        return Err(ApiError::BadRequest(format!("year must be between 2000 and {current_year}")));
     }
     let db = &state.db;
 
@@ -200,10 +198,7 @@ async fn taxes(
     if !securities.is_empty() {
         let txs = transactions::Entity::find()
             .filter(transactions::Column::AccountId.eq(account_id))
-            .filter(
-                transactions::Column::HoldingId
-                    .is_in(securities.iter().map(|h| h.id).collect::<Vec<_>>()),
-            )
+            .filter(transactions::Column::HoldingId.is_in(securities.iter().map(|h| h.id).collect::<Vec<_>>()))
             .all(db)
             .await?;
         for t in txs {
@@ -253,10 +248,7 @@ async fn taxes(
     let mut fund_lines = Vec::new();
     let mut portfolio_value = Decimal::ZERO;
     for h in securities.iter().filter(|h| h.closed_at.is_none()) {
-        let price = h
-            .instrument_id
-            .and_then(|i| quotes.get(&i))
-            .map(|q| q.price);
+        let price = h.instrument_id.and_then(|i| quotes.get(&i)).map(|q| q.price);
         let value = holding_value(h, price);
         portfolio_value += value;
         let regime = regime_of(h);
@@ -268,11 +260,7 @@ async fn taxes(
         if let Some(cost) = holding_cost(h) {
             add_gain(&mut unrealized, regime, value - cost);
         }
-        if let Some(ter) = h
-            .instrument_id
-            .and_then(|i| instruments.get(&i))
-            .and_then(|i| i.ter_pct)
-        {
+        if let Some(ter) = h.instrument_id.and_then(|i| instruments.get(&i)).and_then(|i| i.ter_pct) {
             fund_lines.push(FundCostLine {
                 holding_id: h.id,
                 name: h.name.clone(),
@@ -292,17 +280,10 @@ async fn taxes(
     };
     let fund_value: Decimal = fund_lines.iter().map(|l| l.value).sum();
     let fund_amount: Decimal = fund_lines.iter().map(|l| l.amount).sum();
-    let weighted_ter: Decimal = fund_lines
-        .iter()
-        .map(|l| l.value * l.ter_pct)
-        .sum::<Decimal>();
+    let weighted_ter: Decimal = fund_lines.iter().map(|l| l.value * l.ter_pct).sum::<Decimal>();
     let fund_costs = FundCosts {
         amount: fund_amount,
-        weighted_ter_pct: if fund_value.is_zero() {
-            Decimal::ZERO
-        } else {
-            (weighted_ter / fund_value).round_dp(2)
-        },
+        weighted_ter_pct: if fund_value.is_zero() { Decimal::ZERO } else { (weighted_ter / fund_value).round_dp(2) },
         lines: fund_lines,
     };
 

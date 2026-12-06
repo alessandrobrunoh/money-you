@@ -18,8 +18,8 @@ use chrono::{DateTime, FixedOffset, Utc};
 use entity::{account_grants, guardianships, ownership_shares, persons};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, Set,
-    TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, Set, TransactionTrait,
+    sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,8 +30,7 @@ use super::{
     approvals::{self, ACTION_RESTRICT, ACTION_SHARES, ApprovalDto, NewRequest},
     notifications::notify,
     shared::{
-        Outcome, current_shares, double_option, holders, invalid, live_grants, validate_future,
-        validate_overrides,
+        Outcome, current_shares, double_option, holders, invalid, live_grants, validate_future, validate_overrides,
     },
 };
 use crate::{
@@ -45,14 +44,8 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/accounts/{account_id}/members", get(list_members))
-        .route(
-            "/accounts/{account_id}/grants/{grant_id}",
-            patch(update_grant).delete(revoke_grant),
-        )
-        .route(
-            "/accounts/{account_id}/shares",
-            get(get_shares).put(put_shares),
-        )
+        .route("/accounts/{account_id}/grants/{grant_id}", patch(update_grant).delete(revoke_grant))
+        .route("/accounts/{account_id}/shares", get(get_shares).put(put_shares))
 }
 
 // ---------- DTOs ----------
@@ -148,9 +141,7 @@ impl GrantState {
     fn with(&self, patch: GrantPatch) -> Self {
         Self {
             role: patch.role.unwrap_or_else(|| self.role.clone()),
-            permission_overrides: patch
-                .permission_overrides
-                .unwrap_or_else(|| self.permission_overrides.clone()),
+            permission_overrides: patch.permission_overrides.unwrap_or_else(|| self.permission_overrides.clone()),
             expires_at: patch.expires_at.unwrap_or(self.expires_at),
             approval_threshold: patch.approval_threshold.unwrap_or(self.approval_threshold),
         }
@@ -212,11 +203,8 @@ async fn list_members(
     let ctx = authz::account(db, &user, account_id).await?;
     ctx.require(Permission::AccountView)?;
     let shares = current_shares(db, account_id).await?;
-    let members = live_grants(db, account_id)
-        .await?
-        .into_iter()
-        .filter_map(|(g, p)| member_dto(&ctx, g, p, &shares))
-        .collect();
+    let members =
+        live_grants(db, account_id).await?.into_iter().filter_map(|(g, p)| member_dto(&ctx, g, p, &shares)).collect();
     Ok(Json(members))
 }
 
@@ -232,10 +220,7 @@ fn member_dto(
         person_id: p.id,
         is_me: p.id == ctx.person_id(),
         has_login: p.user_id.is_some(),
-        share_bp: shares
-            .iter()
-            .find(|s| s.person_id == p.id)
-            .map(|s| s.share_bp),
+        share_bp: shares.iter().find(|s| s.person_id == p.id).map(|s| s.share_bp),
         display_name: p.display_name,
         initials: p.initials,
         color: p.color,
@@ -251,11 +236,7 @@ fn member_dto(
     })
 }
 
-async fn find_grant(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    grant_id: Uuid,
-) -> ApiResult<account_grants::Model> {
+async fn find_grant(db: &impl ConnectionTrait, account_id: Uuid, grant_id: Uuid) -> ApiResult<account_grants::Model> {
     account_grants::Entity::find_by_id(grant_id)
         .one(db)
         .await?
@@ -279,11 +260,7 @@ async fn update_grant(
         && role != &grant.role
         && !assignable_roles(&ctx.account.kind).contains(&role.as_str())
     {
-        return Err(invalid(
-            "role",
-            "not_assignable",
-            "role not allowed on this account",
-        ));
+        return Err(invalid("role", "not_assignable", "role not allowed on this account"));
     }
     if let Some(overrides) = &patch.permission_overrides {
         validate_overrides(overrides)?;
@@ -291,11 +268,7 @@ async fn update_grant(
     if let Some(Some(t)) = patch.approval_threshold
         && t < Decimal::ZERO
     {
-        return Err(invalid(
-            "approvalThreshold",
-            "range",
-            "must be zero or more",
-        ));
+        return Err(invalid("approvalThreshold", "range", "must be zero or more"));
     }
     if let Some(at) = patch.expires_at {
         validate_future("expiresAt", at)?;
@@ -310,9 +283,7 @@ async fn update_grant(
         let shares = current_shares(&txn, account_id).await?;
         let person = persons_of(&txn, grant.person_id).await?;
         txn.commit().await?;
-        return member_dto(&ctx, grant, person, &shares)
-            .map(Outcome::Applied)
-            .ok_or(ApiError::NotFound("grant"));
+        return member_dto(&ctx, grant, person, &shares).map(Outcome::Applied).ok_or(ApiError::NotFound("grant"));
     }
 
     // Never leave the account without a holder that will still be there.
@@ -320,13 +291,8 @@ async fn update_grant(
     let stays_holder = after.role().is_some_and(Role::is_holder) && after.expires_at.is_none();
     if target_is_holder && !stays_holder {
         let others = holders(&txn, account_id).await?;
-        if !others
-            .iter()
-            .any(|(g, _)| g.id != grant.id && g.expires_at.is_none())
-        {
-            return Err(ApiError::Conflict(
-                "the account must keep at least one holder".into(),
-            ));
+        if !others.iter().any(|(g, _)| g.id != grant.id && g.expires_at.is_none()) {
+            return Err(ApiError::Conflict("the account must keep at least one holder".into()));
         }
     }
 
@@ -340,13 +306,7 @@ async fn update_grant(
             &txn,
             &ctx,
             &user,
-            NewRequest {
-                action: ACTION_RESTRICT,
-                subject_id: Some(grant.id),
-                payload,
-                approvers,
-                summary,
-            },
+            NewRequest { action: ACTION_RESTRICT, subject_id: Some(grant.id), payload, approvers, summary },
         )
         .await?;
         txn.commit().await?;
@@ -359,26 +319,14 @@ async fn update_grant(
     let person = persons_of(&txn, updated.person_id).await?;
     if person.id != ctx.person_id() {
         let body = format!("{} · i tuoi permessi sono cambiati", ctx.account.name);
-        notify(
-            &txn,
-            person.id,
-            "Permessi aggiornati",
-            &body,
-            Some(&format!("/accounts/{account_id}/members")),
-        )
-        .await?;
+        notify(&txn, person.id, "Permessi aggiornati", &body, Some(&format!("/accounts/{account_id}/members"))).await?;
     }
     txn.commit().await?;
-    member_dto(&ctx, updated, person, &shares)
-        .map(Outcome::Applied)
-        .ok_or(ApiError::NotFound("grant"))
+    member_dto(&ctx, updated, person, &shares).map(Outcome::Applied).ok_or(ApiError::NotFound("grant"))
 }
 
 async fn persons_of(db: &impl ConnectionTrait, person_id: Uuid) -> ApiResult<persons::Model> {
-    persons::Entity::find_by_id(person_id)
-        .one(db)
-        .await?
-        .ok_or(ApiError::NotFound("person"))
+    persons::Entity::find_by_id(person_id).one(db).await?.ok_or(ApiError::NotFound("person"))
 }
 
 /// Write the new state of a grant (directly or once a `grant.restrict` request is approved).
@@ -401,19 +349,8 @@ pub async fn apply_grant_state(
     active.expires_at = Set(state.expires_at);
     active.approval_threshold = Set(state.approval_threshold);
     active.update(db).await?;
-    sync_guardianship(
-        db,
-        account_id,
-        person_id,
-        before.role == "guardian",
-        state.role == "guardian",
-    )
-    .await?;
-    Event::on(ctx, "grant.updated", Some(grant_id))
-        .before(&before)
-        .after(state)
-        .record(db)
-        .await?;
+    sync_guardianship(db, account_id, person_id, before.role == "guardian", state.role == "guardian").await?;
+    Event::on(ctx, "grant.updated", Some(grant_id)).before(&before).after(state).record(db).await?;
     Ok(())
 }
 
@@ -474,19 +411,13 @@ async fn revoke_grant(
     if Role::parse(&grant.role).is_some_and(Role::is_holder) {
         let others = holders(&txn, account_id).await?;
         if !others.iter().any(|(g, _)| g.id != grant.id) {
-            return Err(ApiError::Conflict(
-                "the account must keep at least one holder".into(),
-            ));
+            return Err(ApiError::Conflict("the account must keep at least one holder".into()));
         }
         // A holder who owns part of the account is not removed silently: change the shares first (split).
-        let owns = current_shares(&txn, account_id)
-            .await?
-            .iter()
-            .any(|s| s.person_id == grant.person_id && s.share_bp > 0);
+        let owns =
+            current_shares(&txn, account_id).await?.iter().any(|s| s.person_id == grant.person_id && s.share_bp > 0);
         if owns {
-            return Err(ApiError::Conflict(
-                "this holder owns a share: update the shares first".into(),
-            ));
+            return Err(ApiError::Conflict("this holder owns a share: update the shares first".into()));
         }
     }
 
@@ -497,10 +428,7 @@ async fn revoke_grant(
     active.revoked_at = Set(Some(Utc::now().into()));
     active.update(&txn).await?;
     sync_guardianship(&txn, account_id, person_id, was_guardian, false).await?;
-    Event::on(&ctx, "grant.revoked", Some(grant_id))
-        .before(&before)
-        .record(&txn)
-        .await?;
+    Event::on(&ctx, "grant.revoked", Some(grant_id)).before(&before).record(&txn).await?;
     if !leaving {
         let body = format!("Non hai più accesso a {}", ctx.account.name);
         notify(&txn, person_id, "Accesso revocato", &body, None).await?;
@@ -511,11 +439,7 @@ async fn revoke_grant(
 
 // ---------- shares ----------
 
-async fn shares_response(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    viewer: Uuid,
-) -> ApiResult<SharesResponse> {
+async fn shares_response(db: &impl ConnectionTrait, account_id: Uuid, viewer: Uuid) -> ApiResult<SharesResponse> {
     let shares = current_shares(db, account_id).await?;
     let people = super::shared::persons_by_id(db, shares.iter().map(|s| s.person_id)).await?;
     Ok(SharesResponse {
@@ -544,28 +468,18 @@ async fn get_shares(
 ) -> ApiResult<Json<SharesResponse>> {
     let ctx = authz::account(&state.db, &user, account_id).await?;
     ctx.require(Permission::AccountView)?;
-    Ok(Json(
-        shares_response(&state.db, account_id, ctx.person_id()).await?,
-    ))
+    Ok(Json(shares_response(&state.db, account_id, ctx.person_id()).await?))
 }
 
 /// Check a proposed split: exactly 10000 bp, distinct people, all from the account's household.
 pub fn validate_split(shares: &[ShareInput]) -> ApiResult<()> {
     let total: i64 = shares.iter().map(|s| i64::from(s.share_bp)).sum();
     if total != 10_000 {
-        return Err(invalid(
-            "shares",
-            "sum",
-            "shares must add up to 10000 bp (100%)",
-        ));
+        return Err(invalid("shares", "sum", "shares must add up to 10000 bp (100%)"));
     }
     let distinct: HashSet<Uuid> = shares.iter().map(|s| s.person_id).collect();
     if distinct.len() != shares.len() {
-        return Err(invalid(
-            "shares",
-            "duplicate",
-            "each person may appear once",
-        ));
+        return Err(invalid("shares", "duplicate", "each person may appear once"));
     }
     Ok(())
 }
@@ -595,11 +509,7 @@ async fn put_shares(
         .all(&txn)
         .await?;
     if found.len() != req.shares.len() {
-        return Err(invalid(
-            "shares",
-            "unknown_person",
-            "every person must belong to the household",
-        ));
+        return Err(invalid("shares", "unknown_person", "every person must belong to the household"));
     }
 
     let holders = holders(&txn, account_id).await?;
@@ -615,14 +525,8 @@ async fn put_shares(
         req.shares
             .iter()
             .map(|s| {
-                let name = found
-                    .iter()
-                    .find(|p| p.id == s.person_id)
-                    .map_or("?", |p| p.display_name.as_str());
-                format!(
-                    "{name} {}%",
-                    Decimal::from(s.share_bp) / Decimal::ONE_HUNDRED
-                )
+                let name = found.iter().find(|p| p.id == s.person_id).map_or("?", |p| p.display_name.as_str());
+                format!("{name} {}%", Decimal::from(s.share_bp) / Decimal::ONE_HUNDRED)
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -645,18 +549,11 @@ async fn put_shares(
 }
 
 /// Replace the shares in force from today. Earlier periods are closed, not rewritten (no retroactive changes).
-pub async fn apply_shares(
-    db: &impl ConnectionTrait,
-    ctx: &AccountCtx,
-    shares: &[ShareInput],
-) -> ApiResult<()> {
+pub async fn apply_shares(db: &impl ConnectionTrait, ctx: &AccountCtx, shares: &[ShareInput]) -> ApiResult<()> {
     let account_id = ctx.account_id();
     let today = Utc::now().date_naive();
-    let before: Vec<(Uuid, i32)> = current_shares(db, account_id)
-        .await?
-        .into_iter()
-        .map(|s| (s.person_id, s.share_bp))
-        .collect();
+    let before: Vec<(Uuid, i32)> =
+        current_shares(db, account_id).await?.into_iter().map(|s| (s.person_id, s.share_bp)).collect();
     // Rows that started today are superseded outright; older ones end today.
     ownership_shares::Entity::delete_many()
         .filter(ownership_shares::Column::AccountId.eq(account_id))
@@ -683,9 +580,7 @@ pub async fn apply_shares(
         .await?;
     }
     let as_json = |v: &[(Uuid, i32)]| {
-        v.iter()
-            .map(|(p, bp)| serde_json::json!({ "personId": p, "shareBp": bp }))
-            .collect::<Vec<_>>()
+        v.iter().map(|(p, bp)| serde_json::json!({ "personId": p, "shareBp": bp })).collect::<Vec<_>>()
     };
     let after: Vec<(Uuid, i32)> = shares.iter().map(|s| (s.person_id, s.share_bp)).collect();
     Event::on(ctx, "shares.updated", Some(account_id))
@@ -699,11 +594,7 @@ pub async fn apply_shares(
 /// Give `new_bp` to a newcomer and scale the existing shares to the remainder (largest remainder, exact sum).
 pub fn rescale(existing: &[(Uuid, i32)], newcomer: Uuid, new_bp: i32) -> Vec<(Uuid, i32)> {
     let remainder = 10_000 - new_bp;
-    let others: Vec<(Uuid, i32)> = existing
-        .iter()
-        .copied()
-        .filter(|(p, _)| *p != newcomer)
-        .collect();
+    let others: Vec<(Uuid, i32)> = existing.iter().copied().filter(|(p, _)| *p != newcomer).collect();
     let total: i64 = others.iter().map(|(_, bp)| i64::from(*bp)).sum();
     let mut out: Vec<(Uuid, i32)> = Vec::new();
     if total > 0 && remainder > 0 {
@@ -740,54 +631,25 @@ mod tests {
     use serde_json::json;
 
     fn state(role: &str) -> GrantState {
-        GrantState {
-            role: role.into(),
-            permission_overrides: json!({}),
-            expires_at: None,
-            approval_threshold: None,
-        }
+        GrantState { role: role.into(), permission_overrides: json!({}), expires_at: None, approval_threshold: None }
     }
 
     #[test]
     fn restriction_detection() {
         let co = state("co_owner");
         assert!(is_restriction(&co, &state("viewer")));
-        assert!(is_restriction(
-            &co,
-            &GrantState {
-                permission_overrides: json!({ "plan.edit": false }),
-                ..co.clone()
-            }
-        ));
-        assert!(is_restriction(
-            &co,
-            &GrantState {
-                approval_threshold: Some(Decimal::from(500)),
-                ..co.clone()
-            }
-        ));
-        assert!(is_restriction(
-            &co,
-            &GrantState {
-                expires_at: Some(Utc::now().into()),
-                ..co.clone()
-            }
-        ));
+        assert!(is_restriction(&co, &GrantState { permission_overrides: json!({ "plan.edit": false }), ..co.clone() }));
+        assert!(is_restriction(&co, &GrantState { approval_threshold: Some(Decimal::from(500)), ..co.clone() }));
+        assert!(is_restriction(&co, &GrantState { expires_at: Some(Utc::now().into()), ..co.clone() }));
         assert!(!is_restriction(&state("viewer"), &co));
-        let restricted = GrantState {
-            permission_overrides: json!({ "plan.edit": false }),
-            ..co.clone()
-        };
+        let restricted = GrantState { permission_overrides: json!({ "plan.edit": false }), ..co.clone() };
         assert!(!is_restriction(&restricted, &co));
     }
 
     #[test]
     fn split_must_be_exact() {
         let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
-        let s = |p, bp| ShareInput {
-            person_id: p,
-            share_bp: bp,
-        };
+        let s = |p, bp| ShareInput { person_id: p, share_bp: bp };
         assert!(validate_split(&[s(a, 6000), s(b, 4000)]).is_ok());
         assert!(validate_split(&[s(a, 6000), s(b, 3999)]).is_err());
         assert!(validate_split(&[s(a, 5000), s(a, 5000)]).is_err());

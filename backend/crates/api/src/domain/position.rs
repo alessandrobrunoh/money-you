@@ -142,17 +142,11 @@ impl TxKind {
 
     /// Money coming into a cash or manual holding.
     fn is_inflow(self) -> bool {
-        matches!(
-            self,
-            Self::Deposit | Self::Interest | Self::Dividend | Self::TransferIn
-        )
+        matches!(self, Self::Deposit | Self::Interest | Self::Dividend | Self::TransferIn)
     }
 
     fn is_outflow(self) -> bool {
-        matches!(
-            self,
-            Self::Withdrawal | Self::Fee | Self::Tax | Self::TransferOut
-        )
+        matches!(self, Self::Withdrawal | Self::Fee | Self::Tax | Self::TransferOut)
     }
 }
 
@@ -198,10 +192,7 @@ pub struct Realized {
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum PositionError {
     #[error("a `{tx}` cannot be recorded on a {holding} holding")]
-    NotApplicable {
-        tx: &'static str,
-        holding: &'static str,
-    },
+    NotApplicable { tx: &'static str, holding: &'static str },
     #[error("a `{0}` needs a positive quantity")]
     MissingQuantity(&'static str),
     #[error("a `{0}` needs a unit price or an amount")]
@@ -212,54 +203,33 @@ pub enum PositionError {
 
 impl PositionState {
     /// Apply one transaction. Returns the realized gain for sells.
-    pub fn apply(
-        &mut self,
-        holding: HoldingKind,
-        tx: &TxLine,
-    ) -> Result<Option<Realized>, PositionError> {
-        let not_applicable = || PositionError::NotApplicable {
-            tx: tx.kind.as_str(),
-            holding: holding.as_str(),
-        };
+    pub fn apply(&mut self, holding: HoldingKind, tx: &TxLine) -> Result<Option<Realized>, PositionError> {
+        let not_applicable = || PositionError::NotApplicable { tx: tx.kind.as_str(), holding: holding.as_str() };
         match holding {
             HoldingKind::Security => {
                 if tx.kind.raises_quantity() {
                     let q = positive_quantity(tx)?;
-                    let price = tx
-                        .price()
-                        .ok_or(PositionError::MissingPrice(tx.kind.as_str()))?;
+                    let price = tx.price().ok_or(PositionError::MissingPrice(tx.kind.as_str()))?;
                     let held_cost = self.quantity * self.avg_price.unwrap_or_default();
                     let new_qty = self.quantity + q;
                     let avg = (held_cost + q * price + tx.fees) / new_qty;
                     self.quantity = new_qty;
-                    self.avg_price = Some(avg.round_dp_with_strategy(
-                        AVG_PRICE_DP,
-                        RoundingStrategy::MidpointAwayFromZero,
-                    ));
+                    self.avg_price =
+                        Some(avg.round_dp_with_strategy(AVG_PRICE_DP, RoundingStrategy::MidpointAwayFromZero));
                     Ok(None)
                 } else if tx.kind.lowers_quantity() {
                     let q = positive_quantity(tx)?;
                     if q > self.quantity {
-                        return Err(PositionError::Oversold {
-                            held: self.quantity,
-                            requested: q,
-                        });
+                        return Err(PositionError::Oversold { held: self.quantity, requested: q });
                     }
                     self.quantity -= q;
                     if tx.kind != TxKind::Sell {
                         return Ok(None);
                     }
-                    let price = tx
-                        .price()
-                        .ok_or(PositionError::MissingPrice(tx.kind.as_str()))?;
+                    let price = tx.price().ok_or(PositionError::MissingPrice(tx.kind.as_str()))?;
                     let proceeds = q * price - tx.fees;
                     let cost = q * self.avg_price.unwrap_or_default();
-                    Ok(Some(Realized {
-                        quantity: q,
-                        proceeds,
-                        cost,
-                        gain: proceeds - cost,
-                    }))
+                    Ok(Some(Realized { quantity: q, proceeds, cost, gain: proceeds - cost }))
                 } else {
                     match tx.kind {
                         TxKind::Dividend | TxKind::Interest | TxKind::Fee | TxKind::Tax => Ok(None),
@@ -268,11 +238,8 @@ impl PositionState {
                 }
             }
             HoldingKind::Cash | HoldingKind::Deposit | HoldingKind::Manual => {
-                let current = if holding == HoldingKind::Manual {
-                    self.manual_value.unwrap_or_default()
-                } else {
-                    self.balance
-                };
+                let current =
+                    if holding == HoldingKind::Manual { self.manual_value.unwrap_or_default() } else { self.balance };
                 let next = if tx.kind.is_inflow() {
                     current + tx.amount - tx.fees - tx.taxes
                 } else if tx.kind.is_outflow() {
@@ -294,9 +261,7 @@ impl PositionState {
 }
 
 fn positive_quantity(tx: &TxLine) -> Result<Decimal, PositionError> {
-    tx.quantity
-        .filter(|q| *q > Decimal::ZERO)
-        .ok_or(PositionError::MissingQuantity(tx.kind.as_str()))
+    tx.quantity.filter(|q| *q > Decimal::ZERO).ok_or(PositionError::MissingQuantity(tx.kind.as_str()))
 }
 
 /// Replay transactions (already in trade order, reversed pairs removed) from an empty holding.
@@ -306,10 +271,7 @@ pub fn replay<'a>(
     txs: impl IntoIterator<Item = &'a TxLine>,
 ) -> Result<(PositionState, Vec<Option<Realized>>), PositionError> {
     let mut state = PositionState::default();
-    let realized = txs
-        .into_iter()
-        .map(|tx| state.apply(holding, tx))
-        .collect::<Result<Vec<_>, _>>()?;
+    let realized = txs.into_iter().map(|tx| state.apply(holding, tx)).collect::<Result<Vec<_>, _>>()?;
     Ok((state, realized))
 }
 
@@ -319,25 +281,11 @@ mod tests {
     use rust_decimal::dec;
 
     fn trade(kind: TxKind, q: Decimal, price: Decimal, fees: Decimal) -> TxLine {
-        TxLine {
-            kind,
-            quantity: Some(q),
-            unit_price: Some(price),
-            amount: q * price,
-            fees,
-            taxes: Decimal::ZERO,
-        }
+        TxLine { kind, quantity: Some(q), unit_price: Some(price), amount: q * price, fees, taxes: Decimal::ZERO }
     }
 
     fn cash(kind: TxKind, amount: Decimal) -> TxLine {
-        TxLine {
-            kind,
-            quantity: None,
-            unit_price: None,
-            amount,
-            fees: Decimal::ZERO,
-            taxes: Decimal::ZERO,
-        }
+        TxLine { kind, quantity: None, unit_price: None, amount, fees: Decimal::ZERO, taxes: Decimal::ZERO }
     }
 
     #[test]
@@ -359,16 +307,10 @@ mod tests {
 
     #[test]
     fn overselling_is_refused() {
-        let txs = [
-            trade(TxKind::Buy, dec!(2), dec!(50), dec!(0)),
-            trade(TxKind::Sell, dec!(3), dec!(60), dec!(0)),
-        ];
+        let txs = [trade(TxKind::Buy, dec!(2), dec!(50), dec!(0)), trade(TxKind::Sell, dec!(3), dec!(60), dec!(0))];
         assert_eq!(
             replay(HoldingKind::Security, &txs).unwrap_err(),
-            PositionError::Oversold {
-                held: dec!(2),
-                requested: dec!(3)
-            }
+            PositionError::Oversold { held: dec!(2), requested: dec!(3) }
         );
     }
 
@@ -396,14 +338,8 @@ mod tests {
         };
         let (state, _) = replay(HoldingKind::Security, [&tx]).unwrap();
         assert_eq!(state.avg_price, Some(dec!(102.5)));
-        let no_price = TxLine {
-            amount: Decimal::ZERO,
-            ..tx
-        };
-        assert_eq!(
-            replay(HoldingKind::Security, [&no_price]).unwrap_err(),
-            PositionError::MissingPrice("buy")
-        );
+        let no_price = TxLine { amount: Decimal::ZERO, ..tx };
+        assert_eq!(replay(HoldingKind::Security, [&no_price]).unwrap_err(), PositionError::MissingPrice("buy"));
     }
 
     #[test]
@@ -423,17 +359,10 @@ mod tests {
 
     #[test]
     fn manual_value_updates_and_misapplied_kinds() {
-        let (state, _) = replay(
-            HoldingKind::Manual,
-            &[cash(TxKind::ValueUpdate, dec!(250000))],
-        )
-        .unwrap();
+        let (state, _) = replay(HoldingKind::Manual, &[cash(TxKind::ValueUpdate, dec!(250000))]).unwrap();
         assert_eq!(state.manual_value, Some(dec!(250000)));
         assert!(matches!(
-            replay(
-                HoldingKind::Cash,
-                &[trade(TxKind::Buy, dec!(1), dec!(1), dec!(0))]
-            ),
+            replay(HoldingKind::Cash, &[trade(TxKind::Buy, dec!(1), dec!(1), dec!(0))]),
             Err(PositionError::NotApplicable { .. })
         ));
         assert!(matches!(

@@ -12,8 +12,8 @@ use axum::{
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use entity::{accounts, approval_decisions, approval_requests};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+    Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -119,9 +119,7 @@ pub async fn create(
         None => duplicate.filter(approval_requests::Column::SubjectId.is_null()),
     };
     if duplicate.one(db).await?.is_some() {
-        return Err(ApiError::Conflict(
-            "a request for this change is already pending".into(),
-        ));
+        return Err(ApiError::Conflict("a request for this change is already pending".into()));
     }
 
     let mut approvers = new.approvers;
@@ -181,27 +179,11 @@ pub async fn dto(
         .order_by_asc(approval_decisions::Column::DecidedAt)
         .all(db)
         .await?;
-    let people = persons_by_id(
-        db,
-        decisions
-            .iter()
-            .map(|d| d.person_id)
-            .chain(request.requested_by),
-    )
-    .await?;
-    let account_name = accounts::Entity::find_by_id(request.account_id)
-        .one(db)
-        .await?
-        .map(|a| a.name)
-        .unwrap_or_default();
-    let approvals = decisions
-        .iter()
-        .filter(|d| d.decision == "approved")
-        .count() as i32;
-    let my_decision = decisions
-        .iter()
-        .find(|d| viewer.contains(&d.person_id))
-        .map(|d| d.decision.clone());
+    let people = persons_by_id(db, decisions.iter().map(|d| d.person_id).chain(request.requested_by)).await?;
+    let account_name =
+        accounts::Entity::find_by_id(request.account_id).one(db).await?.map(|a| a.name).unwrap_or_default();
+    let approvals = decisions.iter().filter(|d| d.decision == "approved").count() as i32;
+    let my_decision = decisions.iter().find(|d| viewer.contains(&d.person_id)).map(|d| d.decision.clone());
     Ok(ApprovalDto {
         id: request.id,
         account_id: request.account_id,
@@ -209,10 +191,7 @@ pub async fn dto(
         action: request.action,
         subject_id: request.subject_id,
         payload: request.payload,
-        requested_by: request
-            .requested_by
-            .and_then(|id| people.get(&id))
-            .map(PersonRef::from),
+        requested_by: request.requested_by.and_then(|id| people.get(&id)).map(PersonRef::from),
         min_approvals: request.min_approvals,
         approvals,
         status: request.status,
@@ -257,11 +236,7 @@ pub async fn pending_for(
 /// Pending requests waiting for the caller's decision, newest first.
 async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<ApprovalDto>>> {
     let db = &state.db;
-    let me: Vec<Uuid> = user_persons(db, user.user_id)
-        .await?
-        .into_iter()
-        .map(|p| p.id)
-        .collect();
+    let me: Vec<Uuid> = user_persons(db, user.user_id).await?.into_iter().map(|p| p.id).collect();
     if me.is_empty() {
         return Ok(Json(vec![]));
     }
@@ -293,19 +268,10 @@ async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<V
     Ok(Json(out))
 }
 
-async fn get_one(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<ApprovalDto>> {
+async fn get_one(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<ApprovalDto>> {
     let db = &state.db;
-    let request = approval_requests::Entity::find_by_id(id)
-        .one(db)
-        .await?
-        .ok_or(ApiError::NotFound("approval"))?;
-    let ctx = authz::account(db, &user, request.account_id)
-        .await
-        .map_err(|_| ApiError::NotFound("approval"))?;
+    let request = approval_requests::Entity::find_by_id(id).one(db).await?.ok_or(ApiError::NotFound("approval"))?;
+    let ctx = authz::account(db, &user, request.account_id).await.map_err(|_| ApiError::NotFound("approval"))?;
     Ok(Json(dto(db, request, &[ctx.person_id()]).await?))
 }
 
@@ -320,11 +286,7 @@ async fn decide(
         "approved" => true,
         "rejected" => false,
         _ => {
-            return Err(invalid(
-                "decision",
-                "one_of",
-                "must be approved or rejected",
-            ));
+            return Err(invalid("decision", "one_of", "must be approved or rejected"));
         }
     };
 
@@ -334,9 +296,7 @@ async fn decide(
         .one(&txn)
         .await?
         .ok_or(ApiError::NotFound("approval"))?;
-    let ctx = authz::account(&txn, &user, request.account_id)
-        .await
-        .map_err(|_| ApiError::NotFound("approval"))?;
+    let ctx = authz::account(&txn, &user, request.account_id).await.map_err(|_| ApiError::NotFound("approval"))?;
     let mine = approval_decisions::Entity::find()
         .filter(approval_decisions::Column::RequestId.eq(request.id))
         .filter(approval_decisions::Column::PersonId.eq(ctx.person_id()))
@@ -363,10 +323,7 @@ async fn decide(
     let mut decision = mine.into_active_model();
     decision.decision = Set(req.decision.clone());
     decision.strong_auth = Set(true);
-    decision.comment = Set(req
-        .comment
-        .map(|c| c.trim().to_owned())
-        .filter(|c| !c.is_empty()));
+    decision.comment = Set(req.comment.map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()));
     decision.decided_at = Set(Some(now.into()));
     decision.update(&txn).await?;
 
@@ -374,10 +331,7 @@ async fn decide(
         .filter(approval_decisions::Column::RequestId.eq(request.id))
         .all(&txn)
         .await?;
-    let approvals = decisions
-        .iter()
-        .filter(|d| d.decision == "approved")
-        .count() as i32;
+    let approvals = decisions.iter().filter(|d| d.decision == "approved").count() as i32;
     let resolution = if !approve {
         Some("rejected")
     } else if approvals >= request.min_approvals {
@@ -396,11 +350,7 @@ async fn decide(
         }
         None => request,
     };
-    let verb = if approve {
-        "approval.approved"
-    } else {
-        "approval.rejected"
-    };
+    let verb = if approve { "approval.approved" } else { "approval.rejected" };
     Event::on(&ctx, verb, Some(request.id))
         .after(serde_json::json!({ "action": request.action, "status": request.status }))
         .record(&txn)
@@ -413,11 +363,7 @@ async fn decide(
         };
         let body = format!("{} · {}", ctx.account.name, describe(&request.action));
         let link = format!("/approvals/{}", request.id);
-        let people: HashSet<Uuid> = decisions
-            .iter()
-            .map(|d| d.person_id)
-            .chain(request.requested_by)
-            .collect();
+        let people: HashSet<Uuid> = decisions.iter().map(|d| d.person_id).chain(request.requested_by).collect();
         for person_id in people.iter().filter(|p| **p != ctx.person_id()) {
             notify(&txn, *person_id, title, &body, Some(&link)).await?;
         }
@@ -428,11 +374,7 @@ async fn decide(
 }
 
 /// Carry out an approved request. Unknown actions belong to other modules, which act on the status.
-async fn apply(
-    db: &impl ConnectionTrait,
-    ctx: &AccountCtx,
-    request: &approval_requests::Model,
-) -> ApiResult<()> {
+async fn apply(db: &impl ConnectionTrait, ctx: &AccountCtx, request: &approval_requests::Model) -> ApiResult<()> {
     match request.action.as_str() {
         ACTION_CLOSE => close_account(db, ctx).await,
         ACTION_SHARES => {
@@ -441,9 +383,7 @@ async fn apply(
             apply_shares(db, ctx, &shares).await
         }
         ACTION_RESTRICT => {
-            let grant_id = request
-                .subject_id
-                .ok_or_else(|| anyhow::anyhow!("grant.restrict without subject"))?;
+            let grant_id = request.subject_id.ok_or_else(|| anyhow::anyhow!("grant.restrict without subject"))?;
             let state: GrantState = serde_json::from_value(request.payload["after"].clone())
                 .map_err(|e| anyhow::anyhow!("bad grant payload: {e}"))?;
             apply_grant_state(db, ctx, grant_id, &state).await

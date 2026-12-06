@@ -12,8 +12,8 @@ use axum::{
 use chrono::{DateTime, FixedOffset, Utc};
 use entity::{connections, holdings, platforms};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
-    QueryFilter, QueryOrder, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
+    QueryOrder, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -28,14 +28,7 @@ use crate::{
     state::AppState,
 };
 
-pub const METHODS: [&str; 6] = [
-    "api_key",
-    "psd2",
-    "csv",
-    "screenshot_ai",
-    "manual",
-    "wallet",
-];
+pub const METHODS: [&str; 6] = ["api_key", "psd2", "csv", "screenshot_ai", "manual", "wallet"];
 /// The SQL CHECK values; only the system sets the others.
 #[cfg(test)]
 const STATUSES: [&str; 5] = ["active", "syncing", "error", "expired", "disconnected"];
@@ -45,10 +38,7 @@ const USER_STATUSES: [&str; 2] = ["active", "disconnected"];
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/accounts/{account_id}/connections", get(list).post(create))
-        .route(
-            "/accounts/{account_id}/connections/{id}",
-            patch(update).delete(remove),
-        )
+        .route("/accounts/{account_id}/connections/{id}", patch(update).delete(remove))
         .route("/accounts/{account_id}/connections/{id}/sync", post(sync))
 }
 
@@ -88,10 +78,7 @@ pub struct UpdateConnection {
 }
 
 async fn to_dto(db: &impl ConnectionTrait, c: connections::Model) -> ApiResult<ConnectionDto> {
-    let platform = platforms::Entity::find_by_id(c.platform_id)
-        .one(db)
-        .await?
-        .map(Into::into);
+    let platform = platforms::Entity::find_by_id(c.platform_id).one(db).await?.map(Into::into);
     let holdings = holdings::Entity::find()
         .filter(holdings::Column::ConnectionId.eq(c.id))
         .filter(holdings::Column::ClosedAt.is_null())
@@ -106,20 +93,14 @@ async fn to_dto(db: &impl ConnectionTrait, c: connections::Model) -> ApiResult<C
         has_credentials: c.secret_ref.is_some(),
         verified_read_only: c.verified_read_only,
         last_sync_at: c.last_sync_at,
-        consent_days_left: c
-            .consent_expires_at
-            .map(|at| (at.with_timezone(&Utc) - Utc::now()).num_days()),
+        consent_days_left: c.consent_expires_at.map(|at| (at.with_timezone(&Utc) - Utc::now()).num_days()),
         consent_expires_at: c.consent_expires_at,
         holdings,
         created_at: c.created_at,
     })
 }
 
-async fn find(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    id: Uuid,
-) -> ApiResult<connections::Model> {
+async fn find(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiResult<connections::Model> {
     connections::Entity::find_by_id(id)
         .filter(connections::Column::AccountId.eq(account_id))
         .one(db)
@@ -163,9 +144,7 @@ async fn create(
         .count(&state.db)
         .await?;
     if duplicate > 0 {
-        return Err(ApiError::Conflict(
-            "this platform is already connected with this method".into(),
-        ));
+        return Err(ApiError::Conflict("this platform is already connected with this method".into()));
     }
     let txn = state.db.begin().await?;
     let row = connections::ActiveModel {
@@ -183,10 +162,7 @@ async fn create(
     .insert(&txn)
     .await?;
     let dto = to_dto(&txn, row).await?;
-    audit::Event::on(&ctx, "connection.created", Some(dto.id))
-        .after(&dto)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "connection.created", Some(dto.id)).after(&dto).record(&txn).await?;
     txn.commit().await?;
     Ok((StatusCode::CREATED, Json(dto)))
 }
@@ -213,11 +189,7 @@ async fn update(
     }
     let txn = state.db.begin().await?;
     let dto = to_dto(&txn, am.update(&txn).await?).await?;
-    audit::Event::on(&ctx, "connection.updated", Some(id))
-        .before(before)
-        .after(&dto)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "connection.updated", Some(id)).before(before).after(&dto).record(&txn).await?;
     txn.commit().await?;
     Ok(Json(dto))
 }
@@ -231,13 +203,9 @@ async fn remove(
     let existing = find(&state.db, account_id, id).await?;
     let txn = state.db.begin().await?;
     // Holdings keep their data; `connection_id` is set to NULL by the foreign key.
-    connections::Entity::delete_by_id(existing.id)
-        .exec(&txn)
-        .await?;
+    connections::Entity::delete_by_id(existing.id).exec(&txn).await?;
     audit::Event::on(&ctx, "connection.deleted", Some(id))
-        .before(
-            serde_json::json!({ "platformId": existing.platform_id, "method": existing.method }),
-        )
+        .before(serde_json::json!({ "platformId": existing.platform_id, "method": existing.method }))
         .record(&txn)
         .await?;
     txn.commit().await?;
@@ -255,16 +223,11 @@ async fn sync(
     if existing.status == "disconnected" {
         return Err(ApiError::Conflict("connection is disconnected".into()));
     }
-    if existing
-        .consent_expires_at
-        .is_some_and(|at| at.with_timezone(&Utc) <= Utc::now())
-    {
+    if existing.consent_expires_at.is_some_and(|at| at.with_timezone(&Utc) <= Utc::now()) {
         let mut am = existing.into_active_model();
         am.status = Set("expired".into());
         am.update(&state.db).await?;
-        return Err(ApiError::Conflict(
-            "consent expired: renew it before syncing".into(),
-        ));
+        return Err(ApiError::Conflict("consent expired: renew it before syncing".into()));
     }
     let mut am = existing.into_active_model();
     am.status = Set("active".into());
@@ -277,10 +240,6 @@ async fn sync(
 mod tests {
     #[test]
     fn user_statuses_are_valid_statuses() {
-        assert!(
-            super::USER_STATUSES
-                .iter()
-                .all(|s| super::STATUSES.contains(s))
-        );
+        assert!(super::USER_STATUSES.iter().all(|s| super::STATUSES.contains(s)));
     }
 }

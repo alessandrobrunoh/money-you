@@ -440,7 +440,9 @@ async fn open_session(
     let device_name = device
         .device_name
         .clone()
-        .or_else(|| headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(|ua| ua.chars().take(120).collect()))
+        .or_else(|| {
+            headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(|ua| ua.chars().take(120).collect())
+        })
         .unwrap_or_else(|| "Dispositivo sconosciuto".into());
     let session = sessions::ActiveModel {
         id: Set(Uuid::now_v7()),

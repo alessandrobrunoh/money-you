@@ -234,11 +234,7 @@ impl AgentEngine for MockEngine {
 }
 
 fn step(title: &str, detail: impl Into<String>, duration_ms: i32) -> StepDraft {
-    StepDraft {
-        title: title.into(),
-        detail: Some(detail.into()),
-        duration_ms,
-    }
+    StepDraft { title: title.into(), detail: Some(detail.into()), duration_ms }
 }
 
 fn mock_run(req: &RunRequest) -> RunOutcome {
@@ -252,40 +248,19 @@ fn mock_run(req: &RunRequest) -> RunOutcome {
     match &ctx.portfolio {
         Some(p) => {
             let detail = if p.show_amounts {
-                format!(
-                    "{} posizioni in «{}», totale {}",
-                    p.holdings.len(),
-                    p.account_name,
-                    fmt_eur(p.total)
-                )
+                format!("{} posizioni in «{}», totale {}", p.holdings.len(), p.account_name, fmt_eur(p.total))
             } else {
-                format!(
-                    "{} posizioni in «{}» (importi non visibili)",
-                    p.holdings.len(),
-                    p.account_name
-                )
+                format!("{} posizioni in «{}» (importi non visibili)", p.holdings.len(), p.account_name)
             };
-            steps.push(step(
-                "Ha letto il portafoglio",
-                detail,
-                120 + 15 * p.holdings.len() as i32,
-            ));
+            steps.push(step("Ha letto il portafoglio", detail, 120 + 15 * p.holdings.len() as i32));
             if p.show_amounts {
                 kpis.push(json!({ "label": "Patrimonio", "value": fmt_eur(p.total) }));
             }
             let quotes = match p.quotes_as_of {
-                Some(at) => format!(
-                    "{} quotazioni, aggiornate al {}",
-                    p.quotes,
-                    at.format("%d/%m/%Y %H:%M")
-                ),
+                Some(at) => format!("{} quotazioni, aggiornate al {}", p.quotes, at.format("%d/%m/%Y %H:%M")),
                 None => "Nessuna quotazione: uso il prezzo medio di carico".into(),
             };
-            steps.push(step(
-                "Ha letto i prezzi",
-                quotes,
-                300 + 40 * p.quotes as i32,
-            ));
+            steps.push(step("Ha letto i prezzi", quotes, 300 + 40 * p.quotes as i32));
         }
         None => {
             steps.push(step(
@@ -304,12 +279,8 @@ fn mock_run(req: &RunRequest) -> RunOutcome {
     }
 
     // 3. Plan comparison
-    let off: Vec<&CategorySnapshot> = ctx
-        .portfolio
-        .iter()
-        .flat_map(|p| p.categories.iter())
-        .filter(|c| c.off_target)
-        .collect();
+    let off: Vec<&CategorySnapshot> =
+        ctx.portfolio.iter().flat_map(|p| p.categories.iter()).filter(|c| c.off_target).collect();
     if let Some(p) = &ctx.portfolio {
         let detail = match p.adherence_pct {
             Some(adh) => {
@@ -319,31 +290,17 @@ fn mock_run(req: &RunRequest) -> RunOutcome {
                 } else {
                     let list: Vec<String> = off
                         .iter()
-                        .map(|c| {
-                            format!(
-                                "{} {}",
-                                c.label,
-                                fmt_pts(c.deviation_pts.unwrap_or_default())
-                            )
-                        })
+                        .map(|c| format!("{} {}", c.label, fmt_pts(c.deviation_pts.unwrap_or_default())))
                         .collect();
                     format!(
                         "{} {} fuori target ({})",
                         off.len(),
-                        if off.len() == 1 {
-                            "categoria"
-                        } else {
-                            "categorie"
-                        },
+                        if off.len() == 1 { "categoria" } else { "categorie" },
                         list.join(", ")
                     )
                 };
                 summary.push(format!("Aderenza al piano {}%: {offs}.", fmt_num(adh, 0)));
-                format!(
-                    "Aderenza {}% · tolleranza ±{} pt · {offs}",
-                    fmt_num(adh, 0),
-                    fmt_num(p.tolerance_pts, 1)
-                )
+                format!("Aderenza {}% · tolleranza ±{} pt · {offs}", fmt_num(adh, 0), fmt_num(p.tolerance_pts, 1))
             }
             None => {
                 summary.push("Non c'è un piano attivo: niente target da confrontare.".into());
@@ -358,30 +315,17 @@ fn mock_run(req: &RunRequest) -> RunOutcome {
     let news_detail = if ctx.news.is_empty() {
         "Nessuna notizia sui tuoi strumenti".to_owned()
     } else {
-        format!(
-            "{} notizie sui tuoi strumenti, {high} ad alto impatto",
-            ctx.news.len()
-        )
+        format!("{} notizie sui tuoi strumenti, {high} ad alto impatto", ctx.news.len())
     };
-    steps.push(step(
-        "Ha letto le notizie",
-        news_detail,
-        1_800 + 600 * ctx.news.len().min(5) as i32,
-    ));
+    steps.push(step("Ha letto le notizie", news_detail, 1_800 + 600 * ctx.news.len().min(5) as i32));
     let sources: Vec<SourceDraft> = ctx
         .news
         .iter()
         .take(3)
-        .map(|n| SourceDraft {
-            title: n.title.clone(),
-            url: Some(n.url.clone()),
-            publisher: Some(n.publisher.clone()),
-        })
+        .map(|n| SourceDraft { title: n.title.clone(), url: Some(n.url.clone()), publisher: Some(n.publisher.clone()) })
         .collect();
     if high > 0 {
-        summary.push(format!(
-            "{high} notizie ad alto impatto su strumenti che hai."
-        ));
+        summary.push(format!("{high} notizie ad alto impatto su strumenti che hai."));
     }
 
     // 5. Decision
@@ -412,65 +356,30 @@ fn mock_run(req: &RunRequest) -> RunOutcome {
             prediction = pred;
             calls += 1;
         }
-        if a.notify.channel != NotifyChannel::ReportOnly
-            || matches!(a.action, ActionSpec::Notify { .. })
-        {
+        if a.notify.channel != NotifyChannel::ReportOnly || matches!(a.action, ActionSpec::Notify { .. }) {
             let lines = match a.action {
                 ActionSpec::Notify { max_lines: Some(n) } => n,
                 _ => a.notify.max_lines.unwrap_or(3),
             };
             let body: Vec<&str> = conclusion.split(". ").take(lines as usize).collect();
-            notification = Some(NotificationDraft {
-                title: a.name.clone(),
-                body: body.join(". "),
-                link: Some("/agent".into()),
-            });
-            steps.push(step(
-                "Ha preparato la notifica",
-                format!("Massimo {lines} righe"),
-                100,
-            ));
+            notification =
+                Some(NotificationDraft { title: a.name.clone(), body: body.join(". "), link: Some("/agent".into()) });
+            steps.push(step("Ha preparato la notifica", format!("Massimo {lines} righe"), 100));
         }
     }
 
-    RunOutcome {
-        steps,
-        sources,
-        conclusion,
-        report,
-        prediction,
-        suggestions,
-        notification,
-        cost_eur: RUN_COST,
-        calls,
-    }
+    RunOutcome { steps, sources, conclusion, report, prediction, suggestions, notification, cost_eur: RUN_COST, calls }
 }
 
 fn trigger_check(a: &AutomationRun, portfolio: Option<&PortfolioSnapshot>) -> Option<String> {
     match &a.trigger {
-        TriggerSpec::Price {
-            condition, value, ..
-        } => {
+        TriggerSpec::Price { condition, value, .. } => {
             let q = a.watched.as_ref()?;
-            let price = q
-                .price
-                .map(fmt_eur)
-                .unwrap_or_else(|| "prezzo non disponibile".into());
-            let change = q
-                .change_pct_day
-                .map(|c| format!(", oggi {}%", fmt_signed(c, 1)))
-                .unwrap_or_default();
-            Some(format!(
-                "{}: {price}{change} (condizione: {} {})",
-                q.name,
-                condition.label(),
-                fmt_num(*value, 2)
-            ))
+            let price = q.price.map(fmt_eur).unwrap_or_else(|| "prezzo non disponibile".into());
+            let change = q.change_pct_day.map(|c| format!(", oggi {}%", fmt_signed(c, 1))).unwrap_or_default();
+            Some(format!("{}: {price}{change} (condizione: {} {})", q.name, condition.label(), fmt_num(*value, 2)))
         }
-        TriggerSpec::WeightDrift {
-            threshold_pts,
-            category_key,
-        } => {
+        TriggerSpec::WeightDrift { threshold_pts, category_key } => {
             let p = portfolio?;
             let worst = p
                 .categories
@@ -485,17 +394,13 @@ fn trigger_check(a: &AutomationRun, portfolio: Option<&PortfolioSnapshot>) -> Op
                 fmt_num(*threshold_pts, 1)
             ))
         }
-        TriggerSpec::News { min_impact, .. } => {
-            Some(format!("Notizie con impatto almeno {}", min_impact.label()))
-        }
+        TriggerSpec::News { min_impact, .. } => Some(format!("Notizie con impatto almeno {}", min_impact.label())),
         TriggerSpec::Schedule { time, .. } => Some(format!("Giro pianificato delle {time}")),
     }
 }
 
 fn rebalance_suggestion(p: &PortfolioSnapshot, off: &[&CategorySnapshot]) -> SuggestionDraft {
-    let worst = off
-        .iter()
-        .max_by_key(|c| c.deviation_pts.unwrap_or_default().abs());
+    let worst = off.iter().max_by_key(|c| c.deviation_pts.unwrap_or_default().abs());
     let title = match worst {
         Some(c) => format!(
             "{} al {}%, target {}%",
@@ -533,17 +438,11 @@ fn conclusion_text(ctx: &EngineContext, off: &[&CategorySnapshot], high_news: us
     };
     let mut parts = Vec::new();
     match (p.adherence_pct, off.is_empty()) {
-        (Some(adh), true) => parts.push(format!(
-            "Il piano è in linea (aderenza {}%)",
-            fmt_num(adh, 0)
-        )),
+        (Some(adh), true) => parts.push(format!("Il piano è in linea (aderenza {}%)", fmt_num(adh, 0))),
         (Some(adh), false) => parts.push(format!(
             "Aderenza {}% con {} fuori target",
             fmt_num(adh, 0),
-            off.iter()
-                .map(|c| c.label.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+            off.iter().map(|c| c.label.as_str()).collect::<Vec<_>>().join(", ")
         )),
         (None, _) => parts.push("Nessun piano attivo da seguire".into()),
     }
@@ -567,19 +466,11 @@ fn report_draft(
     let (title, start, end) = match kind {
         "weekly" => {
             let start = today - Duration::days(today.weekday().num_days_from_monday() as i64);
-            (
-                format!("Settimana del {}", start.format("%d/%m")),
-                start,
-                start + Duration::days(6),
-            )
+            (format!("Settimana del {}", start.format("%d/%m")), start, start + Duration::days(6))
         }
         "briefing" => {
             let start = today.with_day(1).unwrap_or(today);
-            (
-                format!("Briefing di {}", month_name(today.month())),
-                start,
-                today,
-            )
+            (format!("Briefing di {}", month_name(today.month())), start, today)
         }
         "morning" => ("Report del mattino".to_owned(), today, today),
         _ => ("Report speciale".to_owned(), today, today),
@@ -587,13 +478,7 @@ fn report_draft(
     let title = if off.is_empty() {
         format!("{title}: giornata tranquilla")
     } else {
-        format!(
-            "{title}: {} da riallineare",
-            off.iter()
-                .map(|c| c.label.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
+        format!("{title}: {} da riallineare", off.iter().map(|c| c.label.as_str()).collect::<Vec<_>>().join(", "))
     };
     let news: Vec<Value> = ctx
         .news
@@ -621,16 +506,7 @@ fn report_draft(
         }
         _ => None,
     };
-    (
-        ReportDraft {
-            kind: kind.into(),
-            title,
-            period_start: start,
-            period_end: end,
-            body,
-        },
-        prediction,
-    )
+    (ReportDraft { kind: kind.into(), title, period_start: start, period_end: end, body }, prediction)
 }
 
 fn month_name(m: u32) -> &'static str {
@@ -656,24 +532,9 @@ fn month_name(m: u32) -> &'static str {
 fn mock_reply(req: &ChatRequest) -> ChatReply {
     let text = req.message.to_lowercase();
     let ctx = &req.ctx;
-    let reply = |content: String, rich: Option<Value>| ChatReply {
-        content,
-        rich,
-        cost_eur: CHAT_COST,
-        calls: 1,
-    };
+    let reply = |content: String, rich: Option<Value>| ChatReply { content, rich, cost_eur: CHAT_COST, calls: 1 };
 
-    if [
-        "compra",
-        "vendi",
-        "ordine",
-        "bonifico",
-        "trasferisci",
-        "esegui",
-    ]
-    .iter()
-    .any(|k| text.contains(k))
-    {
+    if ["compra", "vendi", "ordine", "bonifico", "trasferisci", "esegui"].iter().any(|k| text.contains(k)) {
         return reply(
             "Non posso muovere denaro né fare ordini: posso solo prepararti una proposta da approvare. \
              Quando hai fatto l'operazione, registrala nell'app."
@@ -688,17 +549,11 @@ fn mock_reply(req: &ChatRequest) -> ChatReply {
         );
     };
 
-    if ["scend", "croll", "calo", "perd", "dimezz"]
-        .iter()
-        .any(|k| text.contains(k))
-    {
+    if ["scend", "croll", "calo", "perd", "dimezz"].iter().any(|k| text.contains(k)) {
         let pct = parse_percent(&text).unwrap_or(dec!(10)).min(dec!(100));
         return impact_reply(p, &text, pct, reply);
     }
-    if ["investire", "dove li metto", "versare", "verso", "investo"]
-        .iter()
-        .any(|k| text.contains(k))
-    {
+    if ["investire", "dove li metto", "versare", "verso", "investo"].iter().any(|k| text.contains(k)) {
         if let Some(amount) = parse_amount(&text).filter(|a| *a > Decimal::ZERO) {
             return allocation_reply(p, amount, reply);
         }
@@ -706,43 +561,27 @@ fn mock_reply(req: &ChatRequest) -> ChatReply {
     if text.contains("espost") || text.contains("rischi") {
         let top = p.categories.iter().max_by_key(|c| c.weight_pct);
         let mut content = match top {
-            Some(c) => format!(
-                "La categoria più pesante è {} con il {}% del conto.",
-                c.label,
-                fmt_num(c.weight_pct, 1)
-            ),
+            Some(c) => {
+                format!("La categoria più pesante è {} con il {}% del conto.", c.label, fmt_num(c.weight_pct, 1))
+            }
             None => "Il conto non ha ancora posizioni.".into(),
         };
         let off: Vec<String> = p
             .categories
             .iter()
             .filter(|c| c.off_target)
-            .map(|c| {
-                format!(
-                    "{} {}",
-                    c.label,
-                    fmt_pts(c.deviation_pts.unwrap_or_default())
-                )
-            })
+            .map(|c| format!("{} {}", c.label, fmt_pts(c.deviation_pts.unwrap_or_default())))
             .collect();
         if off.is_empty() {
             content.push_str(" Sei dentro le tolleranze del piano.");
         } else {
             content.push_str(&format!(" Fuori target: {}.", off.join(", ")));
         }
-        return reply(
-            content.clone(),
-            Some(json!({ "kind": "text", "text": content })),
-        );
+        return reply(content.clone(), Some(json!({ "kind": "text", "text": content })));
     }
     if text.contains("riassunto") || text.contains("mese") || text.contains("come va") {
         let mut content = if p.show_amounts {
-            format!(
-                "«{}» vale {} su {} posizioni.",
-                p.account_name,
-                fmt_eur(p.total),
-                p.holdings.len()
-            )
+            format!("«{}» vale {} su {} posizioni.", p.account_name, fmt_eur(p.total), p.holdings.len())
         } else {
             format!("«{}» ha {} posizioni.", p.account_name, p.holdings.len())
         };
@@ -750,17 +589,11 @@ fn mock_reply(req: &ChatRequest) -> ChatReply {
             Some(a) => content.push_str(&format!(" Aderenza al piano {}%.", fmt_num(a, 0))),
             None => content.push_str(" Non c'è un piano attivo."),
         }
-        return reply(
-            content.clone(),
-            Some(json!({ "kind": "text", "text": content })),
-        );
+        return reply(content.clone(), Some(json!({ "kind": "text", "text": content })));
     }
     if text.starts_with("ciao") || text.starts_with("buongiorno") {
         return reply(
-            format!(
-                "Ciao {}! Chiedimi del tuo portafoglio, del piano o di uno scenario.",
-                ctx.person_name
-            ),
+            format!("Ciao {}! Chiedimi del tuo portafoglio, del piano o di uno scenario.", ctx.person_name),
             None,
         );
     }
@@ -780,49 +613,24 @@ fn impact_reply(
 ) -> ChatReply {
     let matches_word = |s: &str| {
         let s = s.to_lowercase();
-        s.split_whitespace()
-            .any(|w| w.len() > 2 && text.contains(w))
+        s.split_whitespace().any(|w| w.len() > 2 && text.contains(w))
     };
-    let held: Vec<&HoldingSnapshot> = p
-        .holdings
-        .iter()
-        .filter(|h| matches_word(&h.name) || h.ticker.as_deref().is_some_and(&matches_word))
-        .collect();
+    let held: Vec<&HoldingSnapshot> =
+        p.holdings.iter().filter(|h| matches_word(&h.name) || h.ticker.as_deref().is_some_and(&matches_word)).collect();
     let (subject, exposure) = if !held.is_empty() {
-        (
-            held.iter()
-                .map(|h| h.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
-            held.iter().map(|h| h.value).sum(),
-        )
-    } else if let Some(c) = p
-        .categories
-        .iter()
-        .find(|c| matches_word(&c.label) || text.contains(&c.key))
-    {
+        (held.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(", "), held.iter().map(|h| h.value).sum())
+    } else if let Some(c) = p.categories.iter().find(|c| matches_word(&c.label) || text.contains(&c.key)) {
         (c.label.clone(), c.value)
     } else {
         ("il portafoglio".to_owned(), p.total)
     };
     let impact = money(-(exposure * pct / dec!(100)));
-    let share = if p.total.is_zero() {
-        Decimal::ZERO
-    } else {
-        impact.abs() / p.total * dec!(100)
-    };
+    let share = if p.total.is_zero() { Decimal::ZERO } else { impact.abs() / p.total * dec!(100) };
     let share_label = format!("{}% del portafoglio", fmt_num(share, 1));
     let content = if p.show_amounts {
-        format!(
-            "Se {subject} scende del {}%, perdi circa {} ({share_label}).",
-            fmt_num(pct, 0),
-            fmt_eur(impact.abs())
-        )
+        format!("Se {subject} scende del {}%, perdi circa {} ({share_label}).", fmt_num(pct, 0), fmt_eur(impact.abs()))
     } else {
-        format!(
-            "Se {subject} scende del {}%, il conto perde circa il {share_label}.",
-            fmt_num(pct, 0)
-        )
+        format!("Se {subject} scende del {}%, il conto perde circa il {share_label}.", fmt_num(pct, 0))
     };
     let text_note = "Il calcolo usa i valori attuali delle posizioni; obiettivi e liquidità non vengono toccati.";
     reply(
@@ -843,7 +651,8 @@ fn allocation_reply(
 ) -> ChatReply {
     let Some(before) = p.adherence_pct else {
         return reply(
-            "Senza un piano attivo non ho target su cui distribuire il versamento: crea o attiva un piano prima.".into(),
+            "Senza un piano attivo non ho target su cui distribuire il versamento: crea o attiva un piano prima."
+                .into(),
             None,
         );
     };
@@ -885,27 +694,19 @@ pub fn split_contribution(categories: &[CategorySnapshot], amount: Decimal) -> V
     let total: Decimal = categories.iter().map(|c| c.value).sum::<Decimal>() + amount;
     let gaps: Vec<Decimal> = categories
         .iter()
-        .map(|c| {
-            (c.target_pct.unwrap_or_default() * total / dec!(100) - c.value).max(Decimal::ZERO)
-        })
+        .map(|c| (c.target_pct.unwrap_or_default() * total / dec!(100) - c.value).max(Decimal::ZERO))
         .collect();
     let gap_sum: Decimal = gaps.iter().copied().sum();
     let weights: Vec<Decimal> = if gap_sum > Decimal::ZERO {
         gaps
     } else {
-        categories
-            .iter()
-            .map(|c| c.target_pct.unwrap_or_default())
-            .collect()
+        categories.iter().map(|c| c.target_pct.unwrap_or_default()).collect()
     };
     let weight_sum: Decimal = weights.iter().copied().sum();
     if weight_sum.is_zero() {
         return vec![Decimal::ZERO; categories.len()];
     }
-    let mut out: Vec<Decimal> = weights
-        .iter()
-        .map(|w| money(amount * w / weight_sum))
-        .collect();
+    let mut out: Vec<Decimal> = weights.iter().map(|w| money(amount * w / weight_sum)).collect();
     let diff = amount - out.iter().copied().sum::<Decimal>();
     if let Some(i) = (0..out.len()).max_by_key(|&i| weights[i]) {
         out[i] += diff;
@@ -915,11 +716,7 @@ pub fn split_contribution(categories: &[CategorySnapshot], amount: Decimal) -> V
 
 /// Plan adherence after adding `extra` to each category: `clamp(100 − Σ|weight − target|, 0, 100)`.
 pub fn adherence_after(categories: &[CategorySnapshot], extra: &[Decimal]) -> Decimal {
-    let values: Vec<Decimal> = categories
-        .iter()
-        .zip(extra)
-        .map(|(c, e)| c.value + e)
-        .collect();
+    let values: Vec<Decimal> = categories.iter().zip(extra).map(|(c, e)| c.value + e).collect();
     let total: Decimal = values.iter().copied().sum();
     if total.is_zero() {
         return Decimal::ZERO;
@@ -929,9 +726,7 @@ pub fn adherence_after(categories: &[CategorySnapshot], extra: &[Decimal]) -> De
         .zip(&values)
         .map(|(c, v)| (v / total * dec!(100) - c.target_pct.unwrap_or_default()).abs())
         .sum();
-    (dec!(100) - dev)
-        .clamp(Decimal::ZERO, dec!(100))
-        .round_dp_with_strategy(1, RoundingStrategy::MidpointAwayFromZero)
+    (dec!(100) - dev).clamp(Decimal::ZERO, dec!(100)).round_dp_with_strategy(1, RoundingStrategy::MidpointAwayFromZero)
 }
 
 // ---------- parsing and Italian formatting ----------
@@ -949,8 +744,7 @@ fn numbers(text: &str) -> Vec<(Decimal, bool)> {
         let start = i;
         while i < chars.len()
             && (chars[i].is_ascii_digit()
-                || ((chars[i] == '.' || chars[i] == ',')
-                    && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit())))
+                || ((chars[i] == '.' || chars[i] == ',') && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit())))
         {
             i += 1;
         }
@@ -965,17 +759,11 @@ fn numbers(text: &str) -> Vec<(Decimal, bool)> {
 }
 
 pub fn parse_percent(text: &str) -> Option<Decimal> {
-    numbers(text)
-        .into_iter()
-        .find(|(_, pct)| *pct)
-        .map(|(v, _)| v)
+    numbers(text).into_iter().find(|(_, pct)| *pct).map(|(v, _)| v)
 }
 
 pub fn parse_amount(text: &str) -> Option<Decimal> {
-    numbers(text)
-        .into_iter()
-        .find(|(_, pct)| !*pct)
-        .map(|(v, _)| v)
+    numbers(text).into_iter().find(|(_, pct)| !*pct).map(|(v, _)| v)
 }
 
 fn money(v: Decimal) -> Decimal {
@@ -996,11 +784,7 @@ pub fn fmt_num(v: Decimal, dp: u32) -> String {
         grouped.push(ch);
     }
     let sign = if negative { "−" } else { "" };
-    if frac.is_empty() {
-        format!("{sign}{grouped}")
-    } else {
-        format!("{sign}{grouped},{frac}")
-    }
+    if frac.is_empty() { format!("{sign}{grouped}") } else { format!("{sign}{grouped},{frac}") }
 }
 
 /// `€ 1.234,56`, or `€ 1.234` for whole amounts.
@@ -1011,11 +795,7 @@ pub fn fmt_eur(v: Decimal) -> String {
 }
 
 fn fmt_signed(v: Decimal, dp: u32) -> String {
-    if v > Decimal::ZERO {
-        format!("+{}", fmt_num(v, dp))
-    } else {
-        fmt_num(v, dp)
-    }
+    if v > Decimal::ZERO { format!("+{}", fmt_num(v, dp)) } else { fmt_num(v, dp) }
 }
 
 fn fmt_pts(v: Decimal) -> String {
@@ -1042,10 +822,7 @@ mod tests {
     fn parses_italian_numbers() {
         assert_eq!(parse_amount("Ho 1.000 € da investire"), Some(dec!(1000)));
         assert_eq!(parse_amount("ho 1.250,50€"), Some(dec!(1250.50)));
-        assert_eq!(
-            parse_percent("e se bitcoin scende del 50%?"),
-            Some(dec!(50))
-        );
+        assert_eq!(parse_percent("e se bitcoin scende del 50%?"), Some(dec!(50)));
         assert_eq!(parse_percent("cala del 12,5 %"), Some(dec!(12.5)));
         assert_eq!(parse_amount("scende del 50%"), None);
         assert_eq!(parse_amount("nessun numero."), None);
@@ -1063,11 +840,8 @@ mod tests {
     #[test]
     fn contribution_fills_gaps_and_sums_exactly() {
         // 10k: etf 5.500 (target 60), cash 3.500 (30), crypto 1.000 (10); +1.000 → total 11k.
-        let cats = [
-            cat("etf", dec!(5500), dec!(60)),
-            cat("cash", dec!(3500), dec!(30)),
-            cat("crypto", dec!(1000), dec!(10)),
-        ];
+        let cats =
+            [cat("etf", dec!(5500), dec!(60)), cat("cash", dec!(3500), dec!(30)), cat("crypto", dec!(1000), dec!(10))];
         let split = split_contribution(&cats, dec!(1000));
         // gaps: etf 6.600 − 5.500 = 1.100, cash 3.300 − 3.500 < 0, crypto 1.100 − 1.000 = 100
         assert_eq!(split, vec![dec!(916.67), dec!(0), dec!(83.33)]);
@@ -1088,11 +862,7 @@ mod tests {
             memory: vec![],
             news: vec![],
         };
-        let r = mock_reply(&ChatRequest {
-            message: "Compra 100 € di bitcoin".into(),
-            history: vec![],
-            ctx,
-        });
+        let r = mock_reply(&ChatRequest { message: "Compra 100 € di bitcoin".into(), history: vec![], ctx });
         assert!(r.content.contains("Non posso muovere denaro"));
     }
 }

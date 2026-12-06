@@ -11,8 +11,8 @@ use chrono::{DateTime, FixedOffset, Utc};
 use entity::{instruments, recurring_investments};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
+    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -28,14 +28,8 @@ use crate::{
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route(
-            "/accounts/{account_id}/recurring-investments",
-            get(list).post(create),
-        )
-        .route(
-            "/accounts/{account_id}/recurring-investments/{id}",
-            patch(update).delete(remove),
-        )
+        .route("/accounts/{account_id}/recurring-investments", get(list).post(create))
+        .route("/accounts/{account_id}/recurring-investments/{id}", patch(update).delete(remove))
 }
 
 #[derive(Debug, Serialize)]
@@ -90,11 +84,7 @@ pub struct UpdateRecurring {
     pub active: Option<bool>,
 }
 
-async fn find(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    id: Uuid,
-) -> ApiResult<recurring_investments::Model> {
+async fn find(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiResult<recurring_investments::Model> {
     recurring_investments::Entity::find_by_id(id)
         .filter(recurring_investments::Column::AccountId.eq(account_id))
         .one(db)
@@ -102,13 +92,8 @@ async fn find(
         .ok_or(ApiError::NotFound("recurring investment"))
 }
 
-async fn dto(
-    db: &impl ConnectionTrait,
-    r: recurring_investments::Model,
-) -> ApiResult<RecurringDto> {
-    let instrument = instruments::Entity::find_by_id(r.instrument_id)
-        .one(db)
-        .await?;
+async fn dto(db: &impl ConnectionTrait, r: recurring_investments::Model) -> ApiResult<RecurringDto> {
+    let instrument = instruments::Entity::find_by_id(r.instrument_id).one(db).await?;
     Ok(RecurringDto::new(r, instrument.as_ref()))
 }
 
@@ -124,11 +109,7 @@ async fn list(
         .find_also_related(instruments::Entity)
         .all(&state.db)
         .await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|(r, i)| RecurringDto::new(r, i.as_ref()))
-            .collect(),
-    ))
+    Ok(Json(rows.into_iter().map(|(r, i)| RecurringDto::new(r, i.as_ref())).collect()))
 }
 
 async fn create(
@@ -160,10 +141,7 @@ async fn create(
     .insert(&txn)
     .await?;
     let dto = dto(&txn, row).await?;
-    audit::Event::on(&ctx, "recurring_investment.created", Some(dto.id))
-        .after(&dto)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "recurring_investment.created", Some(dto.id)).after(&dto).record(&txn).await?;
     txn.commit().await?;
     Ok((StatusCode::CREATED, Json(dto)))
 }
@@ -200,7 +178,9 @@ async fn update(
     let txn = state.db.begin().await?;
     let dto = dto(&txn, am.update(&txn).await?).await?;
     audit::Event::on(&ctx, "recurring_investment.updated", Some(id))
-        .before(serde_json::json!({ "amount": before.amount, "dayOfMonth": before.day_of_month, "active": before.active }))
+        .before(
+            serde_json::json!({ "amount": before.amount, "dayOfMonth": before.day_of_month, "active": before.active }),
+        )
         .after(&dto)
         .record(&txn)
         .await?;
@@ -216,9 +196,7 @@ async fn remove(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let existing = find(&state.db, account_id, id).await?;
     let txn = state.db.begin().await?;
-    recurring_investments::Entity::delete_by_id(existing.id)
-        .exec(&txn)
-        .await?;
+    recurring_investments::Entity::delete_by_id(existing.id).exec(&txn).await?;
     audit::Event::on(&ctx, "recurring_investment.deleted", Some(id))
         .before(serde_json::json!({ "instrumentId": existing.instrument_id, "amount": existing.amount }))
         .record(&txn)

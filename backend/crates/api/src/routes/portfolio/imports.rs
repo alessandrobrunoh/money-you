@@ -14,8 +14,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use entity::{holdings, import_batches, import_rows};
 use rust_decimal::{Decimal, dec};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
-    IntoActiveModel, QueryFilter, QueryOrder, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -141,11 +141,7 @@ pub struct ImportDto {
 
 // ---------- helpers ----------
 
-async fn find(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    id: Uuid,
-) -> ApiResult<import_batches::Model> {
+async fn find(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiResult<import_batches::Model> {
     import_batches::Entity::find_by_id(id)
         .filter(import_batches::Column::AccountId.eq(account_id))
         .one(db)
@@ -196,43 +192,22 @@ fn row_field(i: usize, field: &str) -> String {
     format!("rows[{i}].{field}")
 }
 
-async fn check_row(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    i: usize,
-    row: &ImportRowInput,
-) -> ApiResult<()> {
+async fn check_row(db: &impl ConnectionTrait, account_id: Uuid, i: usize, row: &ImportRowInput) -> ApiResult<()> {
     let p = &row.parsed;
     if row.confidence < Decimal::ZERO || row.confidence > Decimal::ONE {
-        return Err(invalid(
-            &row_field(i, "confidence"),
-            "must be between 0 and 1",
-        ));
+        return Err(invalid(&row_field(i, "confidence"), "must be between 0 and 1"));
     }
     one_of(&row_field(i, "parsed.kind"), &p.kind, &TxKind::KEYS)?;
     if p.quantity.is_some_and(|q| q <= Decimal::ZERO) {
         return Err(invalid(&row_field(i, "parsed.quantity"), "must be > 0"));
     }
-    for (name, v) in [
-        ("unitPrice", p.unit_price),
-        ("amount", p.amount),
-        ("fees", p.fees),
-    ] {
+    for (name, v) in [("unitPrice", p.unit_price), ("amount", p.amount), ("fees", p.fees)] {
         if v.is_some_and(|v| v < Decimal::ZERO) {
-            return Err(invalid(
-                &row_field(i, &format!("parsed.{name}")),
-                "must be ≥ 0",
-            ));
+            return Err(invalid(&row_field(i, &format!("parsed.{name}")), "must be ≥ 0"));
         }
     }
-    if p.external_id
-        .as_deref()
-        .is_some_and(|e| e.starts_with(REVERSAL_PREFIX) || e.len() > 120)
-    {
-        return Err(invalid(
-            &row_field(i, "parsed.externalId"),
-            "invalid external id",
-        ));
+    if p.external_id.as_deref().is_some_and(|e| e.starts_with(REVERSAL_PREFIX) || e.len() > 120) {
+        return Err(invalid(&row_field(i, "parsed.externalId"), "invalid external id"));
     }
     match (p.holding_id, p.instrument_id) {
         (Some(h), _) => {
@@ -244,10 +219,7 @@ async fn check_row(
             find_instrument(db, &row_field(i, "parsed.instrumentId"), instrument).await?;
         }
         (None, None) => {
-            return Err(invalid(
-                &row_field(i, "parsed"),
-                "needs a holdingId or an instrumentId",
-            ));
+            return Err(invalid(&row_field(i, "parsed"), "needs a holdingId or an instrumentId"));
         }
     }
     Ok(())
@@ -264,9 +236,8 @@ async fn resolve_holding(
     if let Some(h) = parsed.holding_id {
         return Ok(find_holding(db, account_id, h).await?.id);
     }
-    let instrument_id = parsed
-        .instrument_id
-        .ok_or_else(|| invalid("parsed", "needs a holdingId or an instrumentId"))?;
+    let instrument_id =
+        parsed.instrument_id.ok_or_else(|| invalid("parsed", "needs a holdingId or an instrumentId"))?;
     let mut existing = holdings::Entity::find()
         .filter(holdings::Column::AccountId.eq(account_id))
         .filter(holdings::Column::InstrumentId.eq(instrument_id))
@@ -288,12 +259,7 @@ async fn resolve_holding(
         }
         None => default_category(db, account_id, &instrument).await?,
     }
-    .ok_or_else(|| {
-        invalid(
-            "parsed.categoryId",
-            format!("needed to create a holding for {}", instrument.name),
-        )
-    })?;
+    .ok_or_else(|| invalid("parsed.categoryId", format!("needed to create a holding for {}", instrument.name)))?;
     let now = Utc::now();
     let h = holdings::ActiveModel {
         id: Set(Uuid::now_v7()),
@@ -302,11 +268,7 @@ async fn resolve_holding(
         connection_id: Set(None),
         instrument_id: Set(Some(instrument.id)),
         category_id: Set(category.id),
-        name: Set(parsed
-            .name
-            .clone()
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or(instrument.name)),
+        name: Set(parsed.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or(instrument.name)),
         location: Set(String::new()),
         kind: Set("security".into()),
         quantity: Set(Some(Decimal::ZERO)),
@@ -382,10 +344,7 @@ async fn create(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     one_of("source", &req.source, &SOURCES)?;
     if req.rows.is_empty() || req.rows.len() > MAX_ROWS {
-        return Err(invalid(
-            "rows",
-            format!("between 1 and {MAX_ROWS} rows per import"),
-        ));
+        return Err(invalid("rows", format!("between 1 and {MAX_ROWS} rows per import")));
     }
     if let Some(p) = req.platform_id {
         find_platform(&state.db, "platformId", p).await?;
@@ -437,16 +396,10 @@ async fn confirm(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let batch = find(&state.db, account_id, id).await?;
     if batch.status != "pending" {
-        return Err(ApiError::Conflict(format!(
-            "import already {}",
-            batch.status
-        )));
+        return Err(ApiError::Conflict(format!("import already {}", batch.status)));
     }
     if req.rows.is_empty() {
-        return Err(invalid(
-            "rows",
-            "select at least one row, or reject the import",
-        ));
+        return Err(invalid("rows", "select at least one row, or reject the import"));
     }
     let rows = rows_of(&state.db, batch.id).await?;
     for (i, sel) in req.rows.iter().enumerate() {
@@ -455,10 +408,7 @@ async fn confirm(
             .find(|r| r.id == sel.id)
             .ok_or_else(|| invalid(&row_field(i, "id"), "not a row of this import"))?;
         if row.confidence < REVIEW_THRESHOLD && sel.quantity.is_none() {
-            return Err(invalid(
-                &row_field(i, "quantity"),
-                "low-confidence row: confirm or correct the quantity",
-            ));
+            return Err(invalid(&row_field(i, "quantity"), "low-confidence row: confirm or correct the quantity"));
         }
         if sel.quantity.is_some_and(|q| q <= Decimal::ZERO) {
             return Err(invalid(&row_field(i, "quantity"), "must be > 0"));
@@ -474,14 +424,11 @@ async fn confirm(
         match selected {
             None => am.status = Set("rejected".into()),
             Some(sel) => {
-                let parsed: ParsedRow =
-                    serde_json::from_value(row.parsed.clone()).map_err(anyhow::Error::from)?;
+                let parsed: ParsedRow = serde_json::from_value(row.parsed.clone()).map_err(anyhow::Error::from)?;
                 let mut parsed = corrected(parsed, sel.quantity);
                 let holding_id = resolve_holding(&txn, &ctx, &batch, &parsed).await?;
-                let kind = TxKind::parse(&parsed.kind)
-                    .ok_or_else(|| invalid("parsed.kind", "unknown kind"))?;
-                let mut new =
-                    NewTransaction::new(kind, parsed.trade_date.unwrap_or(today).min(today));
+                let kind = TxKind::parse(&parsed.kind).ok_or_else(|| invalid("parsed.kind", "unknown kind"))?;
+                let mut new = NewTransaction::new(kind, parsed.trade_date.unwrap_or(today).min(today));
                 new.quantity = parsed.quantity;
                 new.unit_price = parsed.unit_price;
                 new.amount = parsed.amount;
@@ -489,8 +436,7 @@ async fn confirm(
                 new.note = Some(format!("Import {}", batch.file_name));
                 new.source = "import";
                 new.external_id = parsed.external_id.clone();
-                let (t, _) =
-                    tx::record(&txn, account_id, Some(ctx.person_id()), holding_id, new).await?;
+                let (t, _) = tx::record(&txn, account_id, Some(ctx.person_id()), holding_id, new).await?;
                 transaction_ids.push(t.id);
                 parsed.holding_id = Some(holding_id);
                 am.parsed = Set(serde_json::to_value(&parsed).map_err(anyhow::Error::from)?);
@@ -519,26 +465,18 @@ async fn reject(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let batch = find(&state.db, account_id, id).await?;
     if batch.status != "pending" {
-        return Err(ApiError::Conflict(format!(
-            "import already {}",
-            batch.status
-        )));
+        return Err(ApiError::Conflict(format!("import already {}", batch.status)));
     }
     let txn = state.db.begin().await?;
     import_rows::Entity::update_many()
-        .col_expr(
-            import_rows::Column::Status,
-            sea_orm::sea_query::Expr::value("rejected"),
-        )
+        .col_expr(import_rows::Column::Status, sea_orm::sea_query::Expr::value("rejected"))
         .filter(import_rows::Column::BatchId.eq(batch.id))
         .exec(&txn)
         .await?;
     let mut b = batch.into_active_model();
     b.status = Set("rejected".into());
     let batch = b.update(&txn).await?;
-    audit::Event::on(&ctx, "import.rejected", Some(id))
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "import.rejected", Some(id)).record(&txn).await?;
     let dto = import_dto(&txn, batch, Vec::new()).await?;
     txn.commit().await?;
     Ok(Json(dto))

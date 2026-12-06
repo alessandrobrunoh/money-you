@@ -13,13 +13,11 @@ use axum::{
     routing::get,
 };
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
-use entity::{
-    asset_categories, connections, holdings, instruments, platforms, quotes, transactions,
-};
+use entity::{asset_categories, connections, holdings, instruments, platforms, quotes, transactions};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+    Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -46,10 +44,7 @@ const RECENT_TRANSACTIONS: u64 = 20;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/accounts/{account_id}/holdings", get(list).post(create))
-        .route(
-            "/accounts/{account_id}/holdings/{id}",
-            get(detail).patch(update).delete(close),
-        )
+        .route("/accounts/{account_id}/holdings/{id}", get(detail).patch(update).delete(close))
 }
 
 // ---------- DTOs ----------
@@ -177,11 +172,7 @@ pub(super) struct Lookup {
 }
 
 impl Lookup {
-    pub async fn load(
-        db: &impl ConnectionTrait,
-        account_id: Uuid,
-        rows: &[holdings::Model],
-    ) -> ApiResult<Self> {
+    pub async fn load(db: &impl ConnectionTrait, account_id: Uuid, rows: &[holdings::Model]) -> ApiResult<Self> {
         let categories = asset_categories::Entity::find()
             .filter(asset_categories::Column::AccountId.eq(account_id))
             .all(db)
@@ -214,12 +205,7 @@ impl Lookup {
                 .collect()
         };
         let quotes = quotes_for(db, instrument_ids).await?;
-        Ok(Self {
-            categories,
-            platforms,
-            instruments,
-            quotes,
-        })
+        Ok(Self { categories, platforms, instruments, quotes })
     }
 
     pub fn quote(&self, h: &holdings::Model) -> Option<&quotes::Model> {
@@ -228,11 +214,7 @@ impl Lookup {
 
     /// Current value: closed holdings are worth 0 in the portfolio.
     pub fn value(&self, h: &holdings::Model) -> Decimal {
-        if h.closed_at.is_some() {
-            Decimal::ZERO
-        } else {
-            holding_value(h, self.quote(h).map(|q| q.price))
-        }
+        if h.closed_at.is_some() { Decimal::ZERO } else { holding_value(h, self.quote(h).map(|q| q.price)) }
     }
 
     pub fn dto(&self, h: &holdings::Model, total: Decimal) -> HoldingDto {
@@ -252,24 +234,17 @@ impl Lookup {
                 label: c.label.clone(),
                 color: c.color.clone(),
             }),
-            platform: h
-                .platform_id
-                .and_then(|p| self.platforms.get(&p))
-                .cloned()
-                .map(Into::into),
+            platform: h.platform_id.and_then(|p| self.platforms.get(&p)).cloned().map(Into::into),
             connection_id: h.connection_id,
-            instrument: h
-                .instrument_id
-                .and_then(|i| self.instruments.get(&i))
-                .map(|i| InstrumentRef {
-                    id: i.id,
-                    name: i.name.clone(),
-                    ticker: i.ticker.clone(),
-                    isin: i.isin.clone(),
-                    kind: i.kind.clone(),
-                    ter_pct: i.ter_pct,
-                    tax_regime: i.tax_regime.clone(),
-                }),
+            instrument: h.instrument_id.and_then(|i| self.instruments.get(&i)).map(|i| InstrumentRef {
+                id: i.id,
+                name: i.name.clone(),
+                ticker: i.ticker.clone(),
+                isin: i.isin.clone(),
+                kind: i.kind.clone(),
+                ter_pct: i.ter_pct,
+                tax_regime: i.tax_regime.clone(),
+            }),
             quantity: h.quantity,
             avg_price: h.avg_price,
             price: quote.map(|q| q.price),
@@ -278,10 +253,7 @@ impl Lookup {
             value,
             cost,
             gain,
-            gain_pct: cost
-                .zip(gain)
-                .filter(|(c, _)| !c.is_zero())
-                .map(|(c, g)| pct(share_pct(g, c))),
+            gain_pct: cost.zip(gain).filter(|(c, _)| !c.is_zero()).map(|(c, g)| pct(share_pct(g, c))),
             weight_pct: pct(share_pct(value, total)),
             balance: h.balance,
             manual_value: h.manual_value,
@@ -293,10 +265,7 @@ impl Lookup {
     }
 }
 
-async fn open_holdings(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-) -> ApiResult<Vec<holdings::Model>> {
+async fn open_holdings(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<Vec<holdings::Model>> {
     Ok(holdings::Entity::find()
         .filter(holdings::Column::AccountId.eq(account_id))
         .filter(holdings::Column::ClosedAt.is_null())
@@ -306,11 +275,7 @@ async fn open_holdings(
 }
 
 /// One holding as a DTO, weighted against the account's open holdings.
-async fn holding_dto(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    h: &holdings::Model,
-) -> ApiResult<HoldingDto> {
+async fn holding_dto(db: &impl ConnectionTrait, account_id: Uuid, h: &holdings::Model) -> ApiResult<HoldingDto> {
     let open = open_holdings(db, account_id).await?;
     let mut rows = open.clone();
     if h.closed_at.is_some() {
@@ -322,11 +287,7 @@ async fn holding_dto(
     Ok(lookup.dto(h, total))
 }
 
-async fn category_of(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    id: Uuid,
-) -> ApiResult<asset_categories::Model> {
+async fn category_of(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiResult<asset_categories::Model> {
     asset_categories::Entity::find_by_id(id)
         .filter(asset_categories::Column::AccountId.eq(account_id))
         .one(db)
@@ -365,15 +326,8 @@ async fn list(
     let category = match q.category.as_deref().filter(|c| !c.is_empty()) {
         None => None,
         Some(c) => {
-            let found = lookup
-                .categories
-                .values()
-                .find(|cat| cat.key == c || cat.id.to_string() == c);
-            Some(
-                found
-                    .map(|cat| cat.id)
-                    .ok_or(ApiError::NotFound("category"))?,
-            )
+            let found = lookup.categories.values().find(|cat| cat.key == c || cat.id.to_string() == c);
+            Some(found.map(|cat| cat.id).ok_or(ApiError::NotFound("category"))?)
         }
     };
     let mut out: Vec<HoldingDto> = open
@@ -402,10 +356,7 @@ async fn detail(
         .all(&state.db)
         .await?;
     let recent_transactions = tx::to_dtos(&state.db, account_id, recent).await?;
-    Ok(Json(HoldingDetailDto {
-        holding,
-        recent_transactions,
-    }))
+    Ok(Json(HoldingDetailDto { holding, recent_transactions }))
 }
 
 async fn create(
@@ -431,16 +382,10 @@ async fn create(
         return Err(invalid("quantity", "only securities have a quantity"));
     }
     if req.balance.is_some() && !matches!(kind, HoldingKind::Cash | HoldingKind::Deposit) {
-        return Err(invalid(
-            "balance",
-            "only cash and deposit accounts have a balance",
-        ));
+        return Err(invalid("balance", "only cash and deposit accounts have a balance"));
     }
     if req.manual_value.is_some() && kind != HoldingKind::Manual {
-        return Err(invalid(
-            "manualValue",
-            "only manual assets have a manual value",
-        ));
+        return Err(invalid("manualValue", "only manual assets have a manual value"));
     }
     if req.quantity.is_some_and(|q| q < Decimal::ZERO) {
         return Err(invalid("quantity", "must be ≥ 0"));
@@ -464,12 +409,9 @@ async fn create(
     let category = match req.category_id {
         Some(id) => category_of(db, account_id, id).await?,
         None => match &instrument {
-            Some(i) => default_category(db, account_id, i).await?.ok_or_else(|| {
-                invalid(
-                    "categoryId",
-                    "required: the instrument has no matching default category",
-                )
-            })?,
+            Some(i) => default_category(db, account_id, i)
+                .await?
+                .ok_or_else(|| invalid("categoryId", "required: the instrument has no matching default category"))?,
             None => return Err(invalid("categoryId", "required")),
         },
     };
@@ -483,10 +425,7 @@ async fn create(
             .await?
             .ok_or_else(|| invalid("connectionId", "unknown connection"))?;
     }
-    let name = match (
-        req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()),
-        &instrument,
-    ) {
+    let name = match (req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()), &instrument) {
         (Some(n), _) => n.to_owned(),
         (None, Some(i)) => i.name.clone(),
         (None, None) => return Err(invalid("name", "required")),
@@ -502,16 +441,11 @@ async fn create(
         instrument_id: Set(instrument.as_ref().map(|i| i.id)),
         category_id: Set(category.id),
         name: Set(name),
-        location: Set(req
-            .location
-            .map(|l| l.trim().to_owned())
-            .unwrap_or_default()),
+        location: Set(req.location.map(|l| l.trim().to_owned()).unwrap_or_default()),
         kind: Set(kind.as_str().into()),
         quantity: Set((kind == HoldingKind::Security).then_some(Decimal::ZERO)),
         avg_price: Set(None),
-        balance: Set(
-            matches!(kind, HoldingKind::Cash | HoldingKind::Deposit).then_some(Decimal::ZERO)
-        ),
+        balance: Set(matches!(kind, HoldingKind::Cash | HoldingKind::Deposit).then_some(Decimal::ZERO)),
         manual_value: Set(None),
         interest_rate: Set(req.interest_rate),
         closed_at: Set(None),
@@ -547,10 +481,7 @@ async fn create(
     }
 
     let dto = holding_dto(&txn, account_id, &holding).await?;
-    audit::Event::on(&ctx, "holding.created", Some(holding.id))
-        .after(&dto)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "holding.created", Some(holding.id)).after(&dto).record(&txn).await?;
     txn.commit().await?;
     Ok((StatusCode::CREATED, Json(dto)))
 }
@@ -567,19 +498,12 @@ async fn update(
     if existing.closed_at.is_some() {
         return Err(ApiError::Conflict("holding is closed".into()));
     }
-    let kind = HoldingKind::parse(&existing.kind)
-        .ok_or_else(|| anyhow::anyhow!("unknown holding kind"))?;
+    let kind = HoldingKind::parse(&existing.kind).ok_or_else(|| anyhow::anyhow!("unknown holding kind"))?;
     if req.manual_value.is_some() && kind != HoldingKind::Manual {
-        return Err(invalid(
-            "manualValue",
-            "only manual assets have a manual value; record a transaction instead",
-        ));
+        return Err(invalid("manualValue", "only manual assets have a manual value; record a transaction instead"));
     }
     if req.balance.is_some() && !matches!(kind, HoldingKind::Cash | HoldingKind::Deposit) {
-        return Err(invalid(
-            "balance",
-            "only cash and deposit accounts have a balance",
-        ));
+        return Err(invalid("balance", "only cash and deposit accounts have a balance"));
     }
     if req.manual_value.is_some_and(|v| v < Decimal::ZERO) {
         return Err(invalid("manualValue", "must be ≥ 0"));
@@ -612,9 +536,7 @@ async fn update(
     am.updated_at = Set(Utc::now().into());
     let mut holding = am.update(&txn).await?;
     if let Some(value) = req.manual_value.or(req.balance) {
-        holding = tx::set_value(&txn, account_id, Some(ctx.person_id()), holding.id, value)
-            .await?
-            .1;
+        holding = tx::set_value(&txn, account_id, Some(ctx.person_id()), holding.id, value).await?.1;
     }
     let dto = holding_dto(&txn, account_id, &holding).await?;
     audit::Event::on(&ctx, "holding.updated", Some(id))
@@ -642,10 +564,7 @@ async fn close(
     am.closed_at = Set(Some(now.into()));
     am.updated_at = Set(now.into());
     let closed = am.update(&txn).await?;
-    audit::Event::on(&ctx, "holding.closed", Some(id))
-        .after(tx::HoldingStateDto::from(&closed))
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "holding.closed", Some(id)).after(tx::HoldingStateDto::from(&closed)).record(&txn).await?;
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

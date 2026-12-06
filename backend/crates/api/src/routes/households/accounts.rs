@@ -9,13 +9,11 @@ use axum::{
     routing::{get, post},
 };
 use chrono::{DateTime, FixedOffset, Utc};
-use entity::{
-    accounts, audit_events, child_account_policies, guardianships, households, invitations, persons,
-};
+use entity::{accounts, audit_events, child_account_policies, guardianships, households, invitations, persons};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+    Set, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,8 +23,8 @@ use validator::Validate;
 use super::{
     approvals::{self, ACTION_CLOSE, NewRequest},
     shared::{
-        AccountDto, Outcome, PersonRef, account_dto, age_on, holders, household_name, invalid,
-        persons_by_id, user_persons, validate_color,
+        AccountDto, Outcome, PersonRef, account_dto, age_on, holders, household_name, invalid, persons_by_id,
+        user_persons, validate_color,
     },
 };
 use crate::{
@@ -43,10 +41,7 @@ pub fn router() -> Router<AppState> {
         .route("/accounts", get(list).post(create))
         .route("/accounts/{account_id}", get(get_one).patch(update))
         .route("/accounts/{account_id}/close", post(close))
-        .route(
-            "/accounts/{account_id}/child-policy",
-            get(get_policy).put(put_policy),
-        )
+        .route("/accounts/{account_id}/child-policy", get(get_policy).put(put_policy))
         .route("/accounts/{account_id}/audit", get(audit_log))
 }
 
@@ -145,10 +140,7 @@ async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<V
     rows.sort_by_key(|(a, _)| a.created_at);
     let mut out = Vec::with_capacity(rows.len());
     for (account, grant) in rows {
-        let name = names
-            .get(&account.household_id)
-            .cloned()
-            .unwrap_or_default();
+        let name = names.get(&account.household_id).cloned().unwrap_or_default();
         out.push(account_dto(db, account, &grant, name).await?);
     }
     Ok(Json(out))
@@ -161,11 +153,7 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<AccountDto>)> {
     req.validate()?;
     if !KINDS.contains(&req.kind.as_str()) {
-        return Err(invalid(
-            "kind",
-            "one_of",
-            "must be personal, joint, child or sandbox",
-        ));
+        return Err(invalid("kind", "one_of", "must be personal, joint, child or sandbox"));
     }
     let color = req.color.as_deref().unwrap_or(match req.kind.as_str() {
         "joint" => "secondary",
@@ -185,39 +173,19 @@ async fn create(
                 .one(&state.db)
                 .await?
                 .filter(|p| p.household_id == ctx.household_id)
-                .ok_or_else(|| {
-                    invalid(
-                        "beneficiaryPersonId",
-                        "unknown_person",
-                        "not a person of the household",
-                    )
-                })?;
-            let is_minor = person.kind == "minor"
-                && person
-                    .birth_date
-                    .is_none_or(|b| age_on(b, Utc::now().date_naive()) < 18);
+                .ok_or_else(|| invalid("beneficiaryPersonId", "unknown_person", "not a person of the household"))?;
+            let is_minor =
+                person.kind == "minor" && person.birth_date.is_none_or(|b| age_on(b, Utc::now().date_naive()) < 18);
             if !is_minor {
-                return Err(invalid(
-                    "beneficiaryPersonId",
-                    "not_minor",
-                    "the beneficiary must be a minor",
-                ));
+                return Err(invalid("beneficiaryPersonId", "not_minor", "the beneficiary must be a minor"));
             }
             Some(person.id)
         }
         ("child", None) => {
-            return Err(invalid(
-                "beneficiaryPersonId",
-                "required",
-                "required for a child account",
-            ));
+            return Err(invalid("beneficiaryPersonId", "required", "required for a child account"));
         }
         (_, Some(_)) => {
-            return Err(invalid(
-                "beneficiaryPersonId",
-                "not_allowed",
-                "only child accounts have a beneficiary",
-            ));
+            return Err(invalid("beneficiaryPersonId", "not_allowed", "only child accounts have a beneficiary"));
         }
         (_, None) => None,
     };
@@ -277,9 +245,7 @@ async fn get_one(
     let ctx = authz::account(&state.db, &user, account_id).await?;
     ctx.require(Permission::AccountView)?;
     let name = household_name(&state.db, ctx.household_id()).await?;
-    Ok(Json(
-        account_dto(&state.db, ctx.account, &ctx.grant, name).await?,
-    ))
+    Ok(Json(account_dto(&state.db, ctx.account, &ctx.grant, name).await?))
 }
 
 async fn update(
@@ -333,10 +299,7 @@ async fn close(
     let holders = holders(&txn, account_id).await?;
     if holders.len() <= 1 {
         close_account(&txn, &ctx).await?;
-        let account = accounts::Entity::find_by_id(account_id)
-            .one(&txn)
-            .await?
-            .ok_or(ApiError::NotFound("account"))?;
+        let account = accounts::Entity::find_by_id(account_id).one(&txn).await?.ok_or(ApiError::NotFound("account"))?;
         let name = household_name(&txn, ctx.household_id()).await?;
         let dto = account_dto(&txn, account, &ctx.grant, name).await?;
         txn.commit().await?;
@@ -361,10 +324,7 @@ async fn close(
 
 /// Mark the account closed (read-only from now on) and drop its pending invitations.
 pub async fn close_account(db: &impl ConnectionTrait, ctx: &authz::AccountCtx) -> ApiResult<()> {
-    let account = accounts::Entity::find_by_id(ctx.account_id())
-        .one(db)
-        .await?
-        .ok_or(ApiError::NotFound("account"))?;
+    let account = accounts::Entity::find_by_id(ctx.account_id()).one(db).await?.ok_or(ApiError::NotFound("account"))?;
     if !matches!(account.status.as_str(), "active" | "closing") {
         return Err(ApiError::Conflict(format!("account is {}", account.status)));
     }
@@ -399,10 +359,7 @@ fn default_policy() -> ChildPolicyDto {
     }
 }
 
-async fn policy_response(
-    db: &impl ConnectionTrait,
-    account: &accounts::Model,
-) -> ApiResult<ChildPolicyResponse> {
+async fn policy_response(db: &impl ConnectionTrait, account: &accounts::Model) -> ApiResult<ChildPolicyResponse> {
     let policy = child_account_policies::Entity::find_by_id(account.id)
         .one(db)
         .await?
@@ -423,26 +380,13 @@ async fn policy_response(
         .into_iter()
         .map(|g| g.guardian_person_id)
         .collect();
-    let people = persons_by_id(
-        db,
-        guardian_ids
-            .iter()
-            .copied()
-            .chain(account.beneficiary_person_id),
-    )
-    .await?;
+    let people = persons_by_id(db, guardian_ids.iter().copied().chain(account.beneficiary_person_id)).await?;
     let beneficiary = account.beneficiary_person_id.and_then(|id| people.get(&id));
     Ok(ChildPolicyResponse {
         policy,
-        beneficiary_age: beneficiary
-            .and_then(|p| p.birth_date)
-            .map(|b| age_on(b, Utc::now().date_naive())),
+        beneficiary_age: beneficiary.and_then(|p| p.birth_date).map(|b| age_on(b, Utc::now().date_naive())),
         beneficiary: beneficiary.map(PersonRef::from),
-        guardians: guardian_ids
-            .iter()
-            .filter_map(|id| people.get(id))
-            .map(PersonRef::from)
-            .collect(),
+        guardians: guardian_ids.iter().filter_map(|id| people.get(id)).map(PersonRef::from).collect(),
     })
 }
 
@@ -467,16 +411,9 @@ async fn put_policy(
 ) -> ApiResult<Json<ChildPolicyResponse>> {
     req.validate()?;
     if req.beneficiary_view_age > req.transfer_age {
-        return Err(invalid(
-            "beneficiaryViewAge",
-            "range",
-            "cannot be after the transfer age",
-        ));
+        return Err(invalid("beneficiaryViewAge", "range", "cannot be after the transfer age"));
     }
-    for (field, v) in [
-        ("targetAmount", req.target_amount),
-        ("monthlyContribution", req.monthly_contribution),
-    ] {
+    for (field, v) in [("targetAmount", req.target_amount), ("monthlyContribution", req.monthly_contribution)] {
         if v.is_some_and(|v| v < Decimal::ZERO) {
             return Err(invalid(field, "range", "must be zero or more"));
         }
@@ -489,9 +426,7 @@ async fn put_policy(
     ctx.require(Permission::AccountManage)?;
     ctx.require_writable()?;
 
-    let existing = child_account_policies::Entity::find_by_id(account_id)
-        .one(&txn)
-        .await?;
+    let existing = child_account_policies::Entity::find_by_id(account_id).one(&txn).await?;
     let before = existing.clone();
     let model = child_account_policies::ActiveModel {
         account_id: Set(account_id),
@@ -507,11 +442,7 @@ async fn put_policy(
     } else {
         model.insert(&txn).await?
     };
-    Event::on(&ctx, "child_policy.updated", Some(account_id))
-        .before(before)
-        .after(&req)
-        .record(&txn)
-        .await?;
+    Event::on(&ctx, "child_policy.updated", Some(account_id)).before(before).after(&req).record(&txn).await?;
     let out = policy_response(&txn, &ctx.account).await?;
     txn.commit().await?;
     Ok(Json(out))
@@ -541,10 +472,7 @@ async fn audit_log(
         rows.into_iter()
             .map(|e| AuditEventDto {
                 id: e.id,
-                actor: e
-                    .actor_person_id
-                    .and_then(|id| people.get(&id))
-                    .map(PersonRef::from),
+                actor: e.actor_person_id.and_then(|id| people.get(&id)).map(PersonRef::from),
                 action: e.action,
                 actor_kind: e.actor_kind,
                 subject_id: e.subject_id,

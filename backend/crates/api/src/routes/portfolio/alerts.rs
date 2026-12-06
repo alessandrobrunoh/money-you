@@ -13,8 +13,8 @@ use chrono::{DateTime, FixedOffset, Utc};
 use entity::{instruments, price_alerts};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
+    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -35,10 +35,7 @@ pub const KINDS: [&str; 3] = ["below", "above", "weight"];
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/accounts/{account_id}/alerts", get(list).post(create))
-        .route(
-            "/accounts/{account_id}/alerts/{id}",
-            patch(update).delete(remove),
-        )
+        .route("/accounts/{account_id}/alerts/{id}", patch(update).delete(remove))
 }
 
 #[derive(Debug, Serialize)]
@@ -101,16 +98,8 @@ struct Readings {
 }
 
 impl Readings {
-    async fn load(
-        db: &impl ConnectionTrait,
-        account_id: Uuid,
-        instrument_ids: Vec<Uuid>,
-    ) -> ApiResult<Self> {
-        let prices = quotes_for(db, instrument_ids)
-            .await?
-            .into_iter()
-            .map(|(id, q)| (id, q.price))
-            .collect();
+    async fn load(db: &impl ConnectionTrait, account_id: Uuid, instrument_ids: Vec<Uuid>) -> ApiResult<Self> {
+        let prices = quotes_for(db, instrument_ids).await?.into_iter().map(|(id, q)| (id, q.price)).collect();
         let v = valuation::load(db, account_id).await?;
         let mut by_instrument: HashMap<Uuid, Decimal> = HashMap::new();
         for (h, value) in &v.holdings {
@@ -119,21 +108,13 @@ impl Readings {
             }
         }
         let total = v.total();
-        let weights = by_instrument
-            .into_iter()
-            .map(|(i, value)| (i, pct(share_pct(value, total))))
-            .collect();
+        let weights = by_instrument.into_iter().map(|(i, value)| (i, pct(share_pct(value, total)))).collect();
         Ok(Self { prices, weights })
     }
 
     fn dto(&self, a: price_alerts::Model, instrument: Option<&instruments::Model>) -> AlertDto {
         let current = match a.kind.as_str() {
-            "weight" => Some(
-                self.weights
-                    .get(&a.instrument_id)
-                    .copied()
-                    .unwrap_or_default(),
-            ),
+            "weight" => Some(self.weights.get(&a.instrument_id).copied().unwrap_or_default()),
             _ => self.prices.get(&a.instrument_id).copied(),
         };
         AlertDto {
@@ -152,11 +133,7 @@ impl Readings {
     }
 }
 
-async fn find(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    id: Uuid,
-) -> ApiResult<price_alerts::Model> {
+async fn find(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiResult<price_alerts::Model> {
     price_alerts::Entity::find_by_id(id)
         .filter(price_alerts::Column::AccountId.eq(account_id))
         .one(db)
@@ -164,14 +141,8 @@ async fn find(
         .ok_or(ApiError::NotFound("alert"))
 }
 
-async fn one_dto(
-    db: &impl ConnectionTrait,
-    account_id: Uuid,
-    a: price_alerts::Model,
-) -> ApiResult<AlertDto> {
-    let instrument = instruments::Entity::find_by_id(a.instrument_id)
-        .one(db)
-        .await?;
+async fn one_dto(db: &impl ConnectionTrait, account_id: Uuid, a: price_alerts::Model) -> ApiResult<AlertDto> {
+    let instrument = instruments::Entity::find_by_id(a.instrument_id).one(db).await?;
     let readings = Readings::load(db, account_id, vec![a.instrument_id]).await?;
     Ok(readings.dto(a, instrument.as_ref()))
 }
@@ -188,17 +159,8 @@ async fn list(
         .find_also_related(instruments::Entity)
         .all(&state.db)
         .await?;
-    let readings = Readings::load(
-        &state.db,
-        account_id,
-        rows.iter().map(|(a, _)| a.instrument_id).collect(),
-    )
-    .await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|(a, i)| readings.dto(a, i.as_ref()))
-            .collect(),
-    ))
+    let readings = Readings::load(&state.db, account_id, rows.iter().map(|(a, _)| a.instrument_id).collect()).await?;
+    Ok(Json(rows.into_iter().map(|(a, i)| readings.dto(a, i.as_ref())).collect()))
 }
 
 async fn create(
@@ -226,10 +188,7 @@ async fn create(
     .insert(&txn)
     .await?;
     let dto = one_dto(&txn, account_id, row).await?;
-    audit::Event::on(&ctx, "alert.created", Some(dto.id))
-        .after(&dto)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "alert.created", Some(dto.id)).after(&dto).record(&txn).await?;
     txn.commit().await?;
     Ok((StatusCode::CREATED, Json(dto)))
 }
@@ -257,10 +216,7 @@ async fn update(
     let txn = state.db.begin().await?;
     let row = am.update(&txn).await?;
     let dto = one_dto(&txn, account_id, row).await?;
-    audit::Event::on(&ctx, "alert.updated", Some(id))
-        .after(&dto)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "alert.updated", Some(id)).after(&dto).record(&txn).await?;
     txn.commit().await?;
     Ok(Json(dto))
 }
@@ -273,9 +229,7 @@ async fn remove(
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let existing = find(&state.db, account_id, id).await?;
     let txn = state.db.begin().await?;
-    price_alerts::Entity::delete_by_id(existing.id)
-        .exec(&txn)
-        .await?;
+    price_alerts::Entity::delete_by_id(existing.id).exec(&txn).await?;
     audit::Event::on(&ctx, "alert.deleted", Some(id))
         .before(serde_json::json!({ "instrumentId": existing.instrument_id, "kind": existing.kind, "threshold": existing.threshold }))
         .record(&txn)

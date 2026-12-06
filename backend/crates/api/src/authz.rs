@@ -66,8 +66,18 @@ impl Role {
         match self {
             Self::Owner | Self::CoOwner => Permission::ALL,
             Self::Guardian => &[
-                AccountView, BalanceView, ReportsView, PortfolioWrite, PlanEdit, PlanApprove, BudgetEdit,
-                GoalsEdit, AgentUse, AgentApprove, MembersManage, AccountManage,
+                AccountView,
+                BalanceView,
+                ReportsView,
+                PortfolioWrite,
+                PlanEdit,
+                PlanApprove,
+                BudgetEdit,
+                GoalsEdit,
+                AgentUse,
+                AgentApprove,
+                MembersManage,
+                AccountManage,
             ],
             Self::Viewer | Self::Beneficiary => &[AccountView, BalanceView, ReportsView],
         }
@@ -173,10 +183,8 @@ impl HouseholdCtx {
 
 /// Resolve the caller's household: the one in their preferences, else the first they belong to.
 pub async fn household(db: &impl ConnectionTrait, user: &AuthUser) -> ApiResult<HouseholdCtx> {
-    let preferred = user_preferences::Entity::find_by_id(user.user_id)
-        .one(db)
-        .await?
-        .and_then(|p| p.active_household_id);
+    let preferred =
+        user_preferences::Entity::find_by_id(user.user_id).one(db).await?.and_then(|p| p.active_household_id);
 
     let mut query = persons::Entity::find().filter(persons::Column::UserId.eq(user.user_id));
     if let Some(household_id) = preferred {
@@ -274,11 +282,8 @@ pub async fn visible_accounts(
         .find_also_related(accounts::Entity)
         .all(db)
         .await?;
-    let mut out: Vec<_> = rows
-        .into_iter()
-        .filter(|(g, _)| grant_is_live(g))
-        .filter_map(|(g, a)| a.map(|a| (a, g)))
-        .collect();
+    let mut out: Vec<_> =
+        rows.into_iter().filter(|(g, _)| grant_is_live(g)).filter_map(|(g, a)| a.map(|a| (a, g))).collect();
     out.sort_by_key(|(a, _)| a.created_at);
     Ok(out)
 }

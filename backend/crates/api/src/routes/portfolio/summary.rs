@@ -16,8 +16,7 @@ use chrono::{Months, NaiveDate, Utc};
 use entity::{connections, platforms, portfolio_snapshots};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
-    sea_query::OnConflict,
+    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set, sea_query::OnConflict,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -34,10 +33,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/accounts/{account_id}/portfolio", get(summary))
         .route("/accounts/{account_id}/portfolio/history", get(history))
-        .route(
-            "/accounts/{account_id}/portfolio/snapshots",
-            post(take_snapshot),
-        )
+        .route("/accounts/{account_id}/portfolio/snapshots", post(take_snapshot))
 }
 
 // ---------- DTOs ----------
@@ -167,12 +163,7 @@ fn totals(v: &AccountValuation) -> Totals {
 }
 
 fn by_category_json(v: &AccountValuation) -> serde_json::Value {
-    let map: BTreeMap<String, Decimal> = v
-        .allocation
-        .categories
-        .iter()
-        .map(|c| (c.key.clone(), c.value))
-        .collect();
+    let map: BTreeMap<String, Decimal> = v.allocation.categories.iter().map(|c| (c.key.clone(), c.value)).collect();
     serde_json::to_value(map).unwrap_or_default()
 }
 
@@ -184,9 +175,7 @@ fn range_start(range: &str, today: NaiveDate) -> ApiResult<Option<NaiveDate>> {
         "1y" => Some(today - Months::new(12)),
         "all" => None,
         other => {
-            return Err(ApiError::BadRequest(format!(
-                "unknown range `{other}`, expected 1m, 3m, 1y or all"
-            )));
+            return Err(ApiError::BadRequest(format!("unknown range `{other}`, expected 1m, 3m, 1y or all")));
         }
     })
 }
@@ -220,11 +209,7 @@ async fn summary(
     let t = totals(&v);
     let total = v.total();
 
-    let platform_ids: Vec<Uuid> = v
-        .holdings
-        .iter()
-        .filter_map(|(h, _)| h.platform_id)
-        .collect();
+    let platform_ids: Vec<Uuid> = v.holdings.iter().filter_map(|(h, _)| h.platform_id).collect();
     let platform_rows: HashMap<Uuid, platforms::Model> = if platform_ids.is_empty() {
         HashMap::new()
     } else {
@@ -268,19 +253,10 @@ async fn summary(
         holdings: v.holdings.len(),
         platforms: slices.iter().filter(|s| s.platform_id.is_some()).count(),
         connections,
-        categories_off_target: v
-            .allocation
-            .categories
-            .iter()
-            .filter(|c| c.off_target)
-            .count(),
+        categories_off_target: v.allocation.categories.iter().filter(|c| c.off_target).count(),
     };
-    let prices_as_of = v
-        .holdings
-        .iter()
-        .filter_map(|(h, _)| h.instrument_id.and_then(|i| v.prices.get(&i)))
-        .map(|q| q.as_of)
-        .min();
+    let prices_as_of =
+        v.holdings.iter().filter_map(|(h, _)| h.instrument_id.and_then(|i| v.prices.get(&i))).map(|q| q.as_of).min();
 
     Ok(Json(SummaryDto {
         total,
@@ -290,11 +266,7 @@ async fn summary(
         day_change: money(t.day_change),
         day_change_pct: pct(share_pct(t.day_change, total - t.day_change)),
         adherence_pct: v.allocation.adherence_pct,
-        active_plan: v.active_plan.as_ref().map(|p| PlanRef {
-            id: p.id,
-            name: p.name.clone(),
-            number: p.number,
-        }),
+        active_plan: v.active_plan.as_ref().map(|p| PlanRef { id: p.id, name: p.name.clone(), number: p.number }),
         platforms: slices,
         counts,
         prices_as_of,
@@ -339,16 +311,7 @@ async fn history(
         live: true,
     });
     let (start_value, end_value, change, change_pct, gain, return_pct) = period(&points);
-    Ok(Json(HistoryDto {
-        range,
-        points,
-        start_value,
-        end_value,
-        change,
-        change_pct,
-        gain,
-        return_pct,
-    }))
+    Ok(Json(HistoryDto { range, points, start_value, end_value, change, change_pct, gain, return_pct }))
 }
 
 /// Upsert today's snapshot. Meant for a daily scheduler; calling it twice a day keeps the latest values.
@@ -369,16 +332,13 @@ pub async fn snapshot(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<
         by_category: Set(dto.by_category.clone()),
     })
     .on_conflict(
-        OnConflict::columns([
-            portfolio_snapshots::Column::AccountId,
-            portfolio_snapshots::Column::Day,
-        ])
-        .update_columns([
-            portfolio_snapshots::Column::TotalValue,
-            portfolio_snapshots::Column::NetContributions,
-            portfolio_snapshots::Column::ByCategory,
-        ])
-        .to_owned(),
+        OnConflict::columns([portfolio_snapshots::Column::AccountId, portfolio_snapshots::Column::Day])
+            .update_columns([
+                portfolio_snapshots::Column::TotalValue,
+                portfolio_snapshots::Column::NetContributions,
+                portfolio_snapshots::Column::ByCategory,
+            ])
+            .to_owned(),
     )
     .exec_without_returning(db)
     .await?;
@@ -410,10 +370,7 @@ mod tests {
 
     #[test]
     fn period_return_excludes_new_contributions() {
-        let points = [
-            point(1, dec!(10000), dec!(9000)),
-            point(31, dec!(11500), dec!(10000)),
-        ];
+        let points = [point(1, dec!(10000), dec!(9000)), point(31, dec!(11500), dec!(10000))];
         let (start, end, change, change_pct, gain, return_pct) = period(&points);
         assert_eq!((start, end), (dec!(10000), dec!(11500)));
         assert_eq!(change, dec!(1500));
@@ -426,10 +383,7 @@ mod tests {
     #[test]
     fn ranges() {
         let today = NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
-        assert_eq!(
-            range_start("3m", today).unwrap(),
-            NaiveDate::from_ymd_opt(2026, 9, 6)
-        );
+        assert_eq!(range_start("3m", today).unwrap(), NaiveDate::from_ymd_opt(2026, 9, 6));
         assert_eq!(range_start("all", today).unwrap(), None);
         assert!(range_start("5y", today).is_err());
     }

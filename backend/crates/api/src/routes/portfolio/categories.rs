@@ -8,8 +8,8 @@ use axum::{
 };
 use entity::{allocation_targets, asset_categories, holdings, plan_items};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set,
+    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -26,10 +26,7 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/accounts/{account_id}/categories", get(list).post(create))
-        .route(
-            "/accounts/{account_id}/categories/{id}",
-            patch(update).delete(remove),
-        )
+        .route("/accounts/{account_id}/categories/{id}", patch(update).delete(remove))
 }
 
 #[derive(Debug, Serialize)]
@@ -44,13 +41,7 @@ pub struct CategoryDto {
 
 impl From<asset_categories::Model> for CategoryDto {
     fn from(c: asset_categories::Model) -> Self {
-        Self {
-            id: c.id,
-            key: c.key,
-            label: c.label,
-            color: c.color,
-            sort: c.sort,
-        }
+        Self { id: c.id, key: c.key, label: c.label, color: c.color, sort: c.sort }
     }
 }
 
@@ -78,16 +69,10 @@ pub struct UpdateCategory {
 }
 
 fn is_slug(s: &str) -> bool {
-    !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
-async fn find(
-    db: &impl sea_orm::ConnectionTrait,
-    account_id: Uuid,
-    id: Uuid,
-) -> ApiResult<asset_categories::Model> {
+async fn find(db: &impl sea_orm::ConnectionTrait, account_id: Uuid, id: Uuid) -> ApiResult<asset_categories::Model> {
     asset_categories::Entity::find_by_id(id)
         .filter(asset_categories::Column::AccountId.eq(account_id))
         .one(db)
@@ -144,10 +129,7 @@ async fn create(
     .await
     .map_err(|e| constraint_conflict(e, "a category with this key already exists"))?;
     let dto = CategoryDto::from(row);
-    audit::Event::on(&ctx, "category.created", Some(dto.id))
-        .after(&dto)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "category.created", Some(dto.id)).after(&dto).record(&txn).await?;
     txn.commit().await?;
     Ok((StatusCode::CREATED, Json(dto)))
 }
@@ -174,11 +156,7 @@ async fn update(
     }
     let txn = state.db.begin().await?;
     let dto = CategoryDto::from(am.update(&txn).await?);
-    audit::Event::on(&ctx, "category.updated", Some(id))
-        .before(&before)
-        .after(&dto)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "category.updated", Some(id)).before(&before).after(&dto).record(&txn).await?;
     txn.commit().await?;
     Ok(Json(dto))
 }
@@ -192,24 +170,12 @@ async fn remove(
     let existing = find(&state.db, account_id, id).await?;
     let db = &state.db;
     // Closed holdings count too: their history still points at the category.
-    if holdings::Entity::find()
-        .filter(holdings::Column::CategoryId.eq(id))
-        .count(db)
-        .await?
-        > 0
-    {
-        return Err(ApiError::Conflict(
-            "the category still has holdings; move them first".into(),
-        ));
+    if holdings::Entity::find().filter(holdings::Column::CategoryId.eq(id)).count(db).await? > 0 {
+        return Err(ApiError::Conflict("the category still has holdings; move them first".into()));
     }
-    let targets = allocation_targets::Entity::find()
-        .filter(allocation_targets::Column::CategoryId.eq(id))
-        .count(db)
-        .await?;
-    let items = plan_items::Entity::find()
-        .filter(plan_items::Column::CategoryId.eq(id))
-        .count(db)
-        .await?;
+    let targets =
+        allocation_targets::Entity::find().filter(allocation_targets::Column::CategoryId.eq(id)).count(db).await?;
+    let items = plan_items::Entity::find().filter(plan_items::Column::CategoryId.eq(id)).count(db).await?;
     if targets + items > 0 {
         return Err(ApiError::Conflict("the category is used by a plan".into()));
     }
@@ -219,10 +185,7 @@ async fn remove(
         .exec(&txn)
         .await
         .map_err(|e| constraint_conflict(e, "the category is still referenced"))?;
-    audit::Event::on(&ctx, "category.deleted", Some(id))
-        .before(&before)
-        .record(&txn)
-        .await?;
+    audit::Event::on(&ctx, "category.deleted", Some(id)).before(&before).record(&txn).await?;
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
