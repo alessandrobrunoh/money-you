@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Full-bleed background: launchers crop maskable icons to their own shape; the mark stays in the 80% safe zone. -->
+  <rect width="512" height="512" fill="#6750a4"/>
+  <g transform="translate(256 256) scale(0.82) translate(-256 -256)">
+    <g fill="#eaddff">
+      <rect x="146" y="146" width="220" height="220" rx="60"/>
+      <rect x="146" y="146" width="220" height="220" rx="60" transform="rotate(45 256 256)"/>
+    </g>
+    <g fill="none" stroke="#21005d" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="186,304 232,258 266,288 322,226"/>
+      <polyline points="284,222 326,222 326,264"/>
+    </g>
+  </g>
+</svg>

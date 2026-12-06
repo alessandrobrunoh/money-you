@@ -1,0 +1,27 @@
+{
+  "id": "/",
+  "name": "Money You",
+  "short_name": "Money You",
+  "description": "Il patrimonio della tua famiglia in un posto solo: piani, budget, obiettivi e un agente che propone, tu decidi.",
+  "lang": "it",
+  "dir": "ltr",
+  "display": "standalone",
+  "orientation": "portrait",
+  "scope": "/",
+  "start_url": "/home",
+  "theme_color": "#fef7ff",
+  "background_color": "#fef7ff",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Piano mensile", "url": "/plans/monthly", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Budget", "url": "/budget", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Agente", "url": "/agent", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
