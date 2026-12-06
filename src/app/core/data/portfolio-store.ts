@@ -51,6 +51,8 @@ export class PortfolioStore {
 
   /** Plan adherence score 0–100 ("94 aderenza"); 0 when there is no active plan. */
   readonly adherence = computed(() => this.summary()?.adherencePct ?? 0);
+  /** Same as `adherence`, but `null` when there is no active plan, so screens can show "—" instead of 0. */
+  readonly adherenceScore = computed(() => this.summary()?.adherencePct ?? null);
 
   readonly categories = computed<AssetCategory[]>(() => {
     const counts = new Map<string, number>();

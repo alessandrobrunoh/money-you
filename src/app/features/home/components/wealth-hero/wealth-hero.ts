@@ -31,8 +31,8 @@ import { MASK, maskAmount } from '../mask';
           </span>
         </div>
         <mu-shape shape="cookie" [size]="84" color="var(--mu-primary)" contentColor="var(--mu-on-primary)"
-                  role="img" [attr.aria-label]="'Aderenza al piano ' + adherence() + ' su 100'">
-          <span class="score">{{ adherence() }}</span>
+                  role="img" [attr.aria-label]="adherenceLabel()">
+          <span class="score">{{ adherenceText() }}</span>
           <span class="mu-label-s">aderenza</span>
         </mu-shape>
       </div>
@@ -86,11 +86,20 @@ import { MASK, maskAmount } from '../mask';
 export class WealthHero {
   readonly total = input.required<number>();
   readonly delta = input.required<number>();
-  readonly adherence = input.required<number>();
+  /** Plan adherence 0–100, or `null` when the account has no active plan (shown as "—"). */
+  readonly adherence = input.required<number | null>();
   readonly history = input.required<number[]>();
   readonly hidden = input(false);
 
   protected readonly mask = MASK;
+  protected readonly adherenceText = computed(() => {
+    const a = this.adherence();
+    return a === null ? '—' : String(Math.round(a));
+  });
+  protected readonly adherenceLabel = computed(() => {
+    const a = this.adherence();
+    return a === null ? 'Nessun piano attivo' : `Aderenza al piano ${Math.round(a)} su 100`;
+  });
   protected readonly deltaText = computed(() => maskAmount(formatEuro(Math.abs(this.delta())), this.hidden()));
   protected readonly series = computed<LineSeries[]>(() => [
     { values: this.history(), area: true, endDot: true, label: 'Patrimonio' },
