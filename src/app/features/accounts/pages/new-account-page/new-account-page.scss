@@ -1,9 +1,15 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+h1 {
+  margin: 0;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }

@@ -1,4 +1,50 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">8.5</p>
-  <h1 class="mu-headline-m">Invita persona</h1>
-</section>
+<mu-top-app-bar title="Invita" />
+
+<mu-page [gap]="16">
+  <div class="hero" aria-hidden="true">
+    <div class="art">
+      <mu-shape class="person" shape="cookie" [size]="96" color="var(--mu-primary-container)" contentColor="var(--mu-primary)">
+        <mu-icon name="person" [size]="44" />
+      </mu-shape>
+      <mu-shape class="mail" shape="flower" [size]="64" color="var(--mu-tertiary-container)" contentColor="var(--mu-tertiary)">
+        <mu-icon name="mail" [size]="28" />
+      </mu-shape>
+      <mu-shape class="plus" shape="burst" [size]="36" color="var(--mu-primary)" contentColor="var(--mu-on-primary)">
+        <mu-icon name="add" [size]="18" />
+      </mu-shape>
+    </div>
+  </div>
+
+  <h1 class="mu-headline-s title">Chi vuoi invitare nel {{ accountName() }}?</h1>
+
+  <mu-text-field
+    label="Email"
+    type="email"
+    autocomplete="email"
+    leadingIcon="mail"
+    trailingIcon="contacts"
+    trailingAction
+    trailingLabel="Scegli dai contatti"
+    [error]="emailError()"
+    [(value)]="email"
+    (trailingClick)="pickContact()"
+  />
+
+  <mu-section-header title="Ruolo" />
+  <mu-radio-group label="Ruolo" appearance="tiles" [(value)]="role">
+    @for (r of roles; track r.value) {
+      <mu-radio-card [option]="r.value" [icon]="r.icon" [headline]="r.headline" [description]="r.description" />
+    }
+  </mu-radio-group>
+
+  <mu-section-header title="Scadenza accesso" />
+  <mu-button-group label="Scadenza accesso" [options]="expiryOptions" [(value)]="expiry" />
+
+  <mu-callout tone="secondary" icon="verified_user">
+    {{ invitee() }} riceverà un'email e dovrà confermare la sua identità prima di accedere.
+  </mu-callout>
+</mu-page>
+
+<mu-bottom-actions>
+  <button mu-button size="l" full icon="send" [disabled]="!valid()" (click)="send()">Invia invito</button>
+</mu-bottom-actions>

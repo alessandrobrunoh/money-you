@@ -1,4 +1,32 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">8.3</p>
-  <h1 class="mu-headline-m">Nuovo conto</h1>
-</section>
+<mu-top-app-bar backLink="/family" />
+
+<mu-page [gap]="16">
+  <div class="step">
+    <span class="mu-label-m mu-text-primary">Passo 1 di 2</span>
+    <mu-progress-bar wavy [value]="50" ariaLabel="Passo 1 di 2" valueText="Passo 1 di 2" />
+  </div>
+
+  <h1 class="mu-headline-m">Per chi è questo conto?</h1>
+
+  <mu-radio-group label="Per chi è questo conto?" appearance="connected" [(value)]="type">
+    @for (t of types; track t.value) {
+      <mu-radio-card [option]="t.value" [headline]="t.headline" [description]="t.description">
+        <mu-list-icon
+          leading
+          [icon]="t.icon"
+          [shape]="t.shape"
+          [tone]="t.tone"
+          [filled]="t.value === type()"
+          [size]="44"
+          [iconSize]="22"
+        />
+      </mu-radio-card>
+    }
+  </mu-radio-group>
+
+  <mu-text-field label="Nome del conto" leadingIcon="edit" [error]="nameError()" [(value)]="name" />
+</mu-page>
+
+<mu-bottom-actions>
+  <button mu-button size="l" full icon="arrow_forward" (click)="next()">{{ selected().cta }}</button>
+</mu-bottom-actions>

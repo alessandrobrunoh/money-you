@@ -1,9 +1,60 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
+h2 {
+  margin: 0;
+}
+
+.hero-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.hero-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.hero-caption {
+  color: var(--mu-primary-fixed-dim);
+}
+
+.hero-total {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  line-height: normal;
+}
+
+.owners-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+}
+
+.goals {
+  display: flex;
+  gap: 8px;
+
+  > .goal {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+.goal {
+  color: var(--mu-on-surface);
+  text-decoration: none;
+}
+
+.goal-name {
+  text-align: center;
 }

@@ -1,4 +1,88 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">8.6</p>
-  <h1 class="mu-headline-m">Conto figlio</h1>
-</section>
+@let c = child();
+<mu-top-app-bar variant="large" titleSize="m" [title]="c.name" [subtitle]="c.tutors" backLink="/family">
+  <button mu-icon-button icon="more_vert" label="Altre opzioni" (click)="moreMenu.toggle()"></button>
+  <mu-menu #moreMenu label="Altre opzioni" align="end" [items]="menuItems" (itemSelect)="onMenu($event.value)" />
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="success" [radius]="40" [padding]="22" [gap]="12">
+    <div class="hero-row">
+      <mu-shape shape="flower" [size]="80" color="var(--mu-success)" contentColor="var(--mu-on-success)">
+        <span class="age" [attr.aria-label]="c.age + ' anni'">{{ c.age }}</span>
+      </mu-shape>
+      <div class="hero-text">
+        <span class="hero-amount">{{ balance() | euro }}</span>
+        <span class="mu-title-s mu-text-success">▲ {{ c.yearDelta | euro }} quest'anno</span>
+        <span class="mu-body-s">{{ c.ageNote }}</span>
+      </div>
+    </div>
+  </mu-card>
+
+  <mu-card [gap]="12">
+    <div class="goal-head">
+      <mu-progress-ring [value]="c.goal.pct" [size]="72" [thickness]="5.76" color="var(--mu-success)" ariaLabel="Obiettivo a 18 anni">
+        <span class="mu-title-s">{{ c.goal.pct }}%</span>
+      </mu-progress-ring>
+      <div class="goal-text">
+        <span class="mu-label-m mu-text-variant">{{ c.goal.label }}</span>
+        <span class="goal-amount">{{ c.goal.target | euro }}</span>
+        <span class="mu-body-s mu-text-success">{{ c.goal.estimate }}</span>
+      </div>
+    </div>
+    <mu-line-chart
+      [height]="80"
+      [min]="chartRange().min"
+      [max]="chartRange().max"
+      [labels]="c.projection.labels"
+      [series]="series()"
+      [ariaLabel]="'Proiezione fino a 18 anni: ' + c.goal.estimate"
+    />
+  </mu-card>
+
+  <mu-card [gap]="10">
+    <div class="row-head">
+      <h2 class="mu-title-m">Percorso di rischio</h2>
+      <span class="mu-body-s mu-text-variant">automatico</span>
+    </div>
+    <mu-bar-chart [height]="90" [gap]="4" [radius]="6" [bars]="glide()" ariaLabel="Percorso di rischio fino a 18 anni" />
+    <mu-legend orientation="horizontal" [items]="glideLegend()" />
+  </mu-card>
+
+  <mu-section-header title="Chi ha contribuito quest'anno" />
+  <mu-list>
+    @for (p of c.contributors; track p.name) {
+      <mu-list-item [headline]="p.name" [supporting]="p.detail" [value]="p.amount | euro">
+        @if (p.initials) {
+          <mu-avatar leading [initials]="p.initials" [shape]="p.shape" [tone]="p.tone" />
+        } @else {
+          <mu-list-icon leading [icon]="p.icon!" [shape]="p.shape" [tone]="p.tone" />
+        }
+      </mu-list-item>
+    }
+  </mu-list>
+
+  <mu-card tone="primary" direction="row" align="center" [gap]="12">
+    <mu-media title="Link regalo" subtitle="Parenti e amici versano senza app" [gap]="12">
+      <mu-list-icon leading icon="redeem" shape="burst" tone="primary" filled [size]="44" [iconSize]="22" />
+      <button trailing mu-button [icon]="shared() ? 'check' : 'share'" (click)="share()">
+        {{ shared() ? 'Copiato' : 'Condividi' }}
+      </button>
+    </mu-media>
+  </mu-card>
+
+  <mu-section-header title="Regole dei tutori" />
+  <mu-list class="rules">
+    @for (r of c.rules; track r.headline) {
+      <button mu-list-item type="button" headlineStyle="dense" [headline]="r.headline" chevron (click)="rule.set(r)">
+        <mu-list-icon leading [icon]="r.icon" [size]="36" [iconSize]="20" />
+      </button>
+    }
+  </mu-list>
+</mu-page>
+
+<mu-bottom-sheet [open]="ruleOpen()" (openChange)="!$event && rule.set(null)" [title]="rule()?.headline ?? ''">
+  <p class="mu-body-m mu-text-variant sheet-text">{{ rule()?.detail }}</p>
+  <ng-container actions>
+    <button mu-button size="m" (click)="rule.set(null)">Ho capito</button>
+  </ng-container>
+</mu-bottom-sheet>

@@ -1,4 +1,78 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">8.1</p>
-  <h1 class="mu-headline-m">Cambia conto</h1>
-</section>
+<!-- Dimmed Home behind the sheet (decorative: inert, hidden from assistive tech). -->
+<div class="backdrop" inert aria-hidden="true">
+  <mu-top-app-bar variant="large" titleSize="m" title="Ciao, Marco" [handleLeading]="false">
+    <button mu-icon-button icon="notifications" label="Notifiche"></button>
+  </mu-top-app-bar>
+  <mu-page>
+    <mu-card tone="primary" [radius]="36" [padding]="22" [gap]="6">
+      <span class="mu-label-m">{{ household.activeAccount().name }}</span>
+      <span class="hero-amount">{{ household.activeAccount().value | euro }}</span>
+      <mu-progress-bar wavy [value]="63" />
+    </mu-card>
+    <mu-stat-grid>
+      <mu-stat-tile label="Mese" [value]="312 | euro: { signed: true }" valueTone="success" />
+      <mu-stat-tile label="Piano" [value]="94 | pct: { decimals: 0 }" />
+    </mu-stat-grid>
+  </mu-page>
+</div>
+
+<mu-bottom-sheet [(open)]="open" title="Cambia conto" (closed)="onClosed()">
+  <!-- Initial focus target: otherwise the dialog focuses the drag handle and paints its focus ring. -->
+  <span class="focus-start" tabindex="-1" autofocus></span>
+  <button
+    mu-card
+    type="button"
+    tone="tertiary"
+    [padding]="16"
+    direction="row"
+    align="center"
+    class="family"
+    (click)="go('/family')"
+  >
+    <!-- spans only: phrasing content inside the button -->
+    <mu-list-icon icon="family_restroom" shape="flower" tone="tertiary" filled [size]="48" [iconSize]="24" />
+    <span class="family-text">
+      <span class="mu-title-s">Vista famiglia</span>
+      <span class="mu-body-s">Tutti i conti insieme</span>
+    </span>
+    <span class="family-total">{{ household.familyTotal() | euro }}</span>
+  </button>
+
+  @for (group of groups(); track group.label) {
+    <mu-section-header variant="label" [title]="group.label" />
+    <mu-list surface="lowest" role="radiogroup" [attr.aria-label]="group.label">
+      @for (account of group.accounts; track account.id) {
+        @let selected = account.id === household.activeAccountId();
+        @let v = visuals[account.id];
+        <button
+          mu-list-item
+          type="button"
+          role="radio"
+          [attr.aria-checked]="selected"
+          [tone]="selected ? 'primary' : 'default'"
+          [headline]="account.name"
+          [supporting]="account.detail"
+          [value]="group.showValue ? (account.value | euro) : ''"
+          (click)="select(account.id)"
+        >
+          @if (v?.avatar) {
+            <mu-avatar leading [initials]="account.initials" [shape]="v!.shape" [tone]="v!.tone" filled [label]="account.name" />
+          } @else {
+            <mu-list-icon leading [icon]="v?.icon ?? 'account_balance_wallet'" [shape]="v?.shape ?? 'circle'" [tone]="v?.tone ?? 'secondary'" />
+          }
+          <mu-icon
+            trailing
+            class="radio"
+            [class.on]="selected"
+            [name]="selected ? 'radio_button_checked' : 'radio_button_unchecked'"
+          />
+        </button>
+      }
+    </mu-list>
+  }
+
+  <ng-container actions>
+    <button mu-button="outlined" size="m" icon="settings" (click)="go('/family')">Gestisci</button>
+    <button mu-button size="m" (click)="go('/home')">Cambia conto</button>
+  </ng-container>
+</mu-bottom-sheet>

@@ -1,9 +1,50 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.backdrop {
+  display: flex;
+  flex-direction: column;
+}
+
+.hero-amount {
+  font-size: 44px;
+  font-weight: 700;
+  letter-spacing: -1px;
+  line-height: normal;
+}
+
+.family {
+  color: var(--mu-on-tertiary-container);
+  text-align: start;
+}
+
+.family-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.family-total {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.1px;
+}
+
+.focus-start {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  outline: none;
+}
+
+.radio {
+  color: var(--mu-on-surface-variant);
+
+  &.on {
+    color: var(--mu-primary);
+  }
 }
