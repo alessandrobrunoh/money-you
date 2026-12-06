@@ -40,13 +40,13 @@ const REUSE_GRACE: chrono::Duration = chrono::Duration::seconds(10);
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterRequest {
-    #[validate(email)]
+    #[validate(email(message = "Indirizzo email non valido"))]
     pub email: String,
-    #[validate(length(min = 10, max = 256))]
+    #[validate(length(min = 10, max = 256, message = "La password deve avere da 10 a 256 caratteri"))]
     pub password: String,
-    #[validate(length(min = 1, max = 80))]
+    #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
     pub display_name: String,
-    #[validate(length(min = 1, max = 80))]
+    #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
     pub household_name: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
@@ -56,9 +56,9 @@ pub struct RegisterRequest {
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginRequest {
-    #[validate(email)]
+    #[validate(email(message = "Indirizzo email non valido"))]
     pub email: String,
-    #[validate(length(min = 1, max = 256))]
+    #[validate(length(min = 1, max = 256, message = "Inserisci la password"))]
     pub password: String,
     #[serde(flatten)]
     #[validate(nested)]
@@ -68,13 +68,13 @@ pub struct LoginRequest {
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct MfaLoginRequest {
-    #[validate(length(min = 1, max = 2048))]
+    #[validate(length(min = 1, max = 2048, message = "Accesso scaduto: inserisci di nuovo email e password"))]
     pub mfa_token: String,
     /// 6-digit code from the authenticator app.
-    #[validate(length(min = 6, max = 16))]
+    #[validate(length(min = 6, max = 16, message = "Codice non valido"))]
     pub code: Option<String>,
     /// One of the single-use recovery codes.
-    #[validate(length(min = 1, max = 32))]
+    #[validate(length(min = 1, max = 32, message = "Codice di recupero non valido"))]
     pub recovery_code: Option<String>,
 }
 
@@ -107,9 +107,9 @@ pub struct RefreshRequest {
 /// Exactly one of `password` or `code` (TOTP).
 #[derive(Debug, Deserialize, Validate)]
 pub struct StrongAuthRequest {
-    #[validate(length(min = 1, max = 256))]
+    #[validate(length(min = 1, max = 256, message = "Inserisci la password"))]
     pub password: Option<String>,
-    #[validate(length(min = 6, max = 16))]
+    #[validate(length(min = 6, max = 16, message = "Codice non valido"))]
     pub code: Option<String>,
 }
 
@@ -117,7 +117,7 @@ pub struct StrongAuthRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ChangePasswordRequest {
     pub current_password: String,
-    #[validate(length(min = 10, max = 256))]
+    #[validate(length(min = 10, max = 256, message = "La password deve avere da 10 a 256 caratteri"))]
     pub new_password: String,
 }
 
@@ -131,7 +131,7 @@ pub(super) async fn register(
     req.validate()?;
     let email = req.email.trim().to_lowercase();
     if find_user_by_email(&state.db, &email).await?.is_some() {
-        return Err(ApiError::Conflict("email already registered".into()));
+        return Err(ApiError::Conflict("Questa email è già registrata".into()));
     }
     let password_hash = hash_blocking(req.password).await?;
 
@@ -240,7 +240,9 @@ pub(super) async fn login_mfa(
         (None, Some(code)) => {
             two_factor::consume_recovery_code(&state.db, user.id, code).await?.then_some("recovery_code")
         }
-        _ => return Err(ApiError::BadRequest("send either code or recoveryCode".into()).into()),
+        _ => {
+            return Err(ApiError::BadRequest("Inserisci il codice dell'app oppure un codice di recupero".into()).into());
+        }
     };
     let Some(method) = method else {
         return Err(login_failed(&state.db, &user, "mfa_failed", &headers).await);
@@ -318,7 +320,7 @@ pub(super) async fn strong_auth(
         (None, Some(code)) => {
             (account.totp_enabled && two_factor::verify_code(&state.db, user.user_id, &code).await?, "totp")
         }
-        _ => return Err(ApiError::BadRequest("send either password or code".into()).into()),
+        _ => return Err(ApiError::BadRequest("Inserisci la password oppure il codice dell'app".into()).into()),
     };
     if !ok {
         security_event_with(&state.db, Some(user.user_id), "strong_auth_failed", &headers, json!({ "method": method }))

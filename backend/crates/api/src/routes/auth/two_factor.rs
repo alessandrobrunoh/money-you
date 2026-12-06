@@ -35,6 +35,9 @@ use crate::{
     state::AppState,
 };
 
+const ALREADY_ENABLED: &str = "La verifica in due passaggi è già attiva";
+const NOT_ENABLED: &str = "La verifica in due passaggi non è attiva";
+
 // ---------- DTOs ----------
 
 #[derive(Debug, Serialize)]
@@ -50,15 +53,15 @@ pub struct TotpSetupResponse {
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct CodeRequest {
-    #[validate(length(min = 6, max = 16))]
+    #[validate(length(min = 6, max = 16, message = "Codice non valido"))]
     pub code: String,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct DisableRequest {
-    #[validate(length(min = 6, max = 16))]
+    #[validate(length(min = 6, max = 16, message = "Codice non valido"))]
     pub code: Option<String>,
-    #[validate(length(min = 1, max = 256))]
+    #[validate(length(min = 1, max = 256, message = "Inserisci la password"))]
     pub password: Option<String>,
 }
 
@@ -77,7 +80,7 @@ pub(super) async fn setup(State(state): State<AppState>, user: AuthUser) -> ApiR
     user.require_strong_auth()?;
     let account = users::Entity::find_by_id(user.user_id).one(&state.db).await?.ok_or(ApiError::Unauthorized)?;
     if account.totp_enabled {
-        return Err(ApiError::Conflict("two-step verification is already enabled".into()));
+        return Err(ApiError::Conflict(ALREADY_ENABLED.into()));
     }
     let secret = totp::generate_secret();
     let txn = state.db.begin().await?;
@@ -112,9 +115,9 @@ pub(super) async fn confirm(
     let factor = totp_factors::Entity::find_by_id(user.user_id)
         .one(&state.db)
         .await?
-        .ok_or(ApiError::Conflict("start the setup first".into()))?;
+        .ok_or(ApiError::Conflict("Avvia prima la configurazione della verifica in due passaggi".into()))?;
     if factor.confirmed_at.is_some() {
-        return Err(ApiError::Conflict("two-step verification is already enabled".into()).into());
+        return Err(ApiError::Conflict(ALREADY_ENABLED.into()).into());
     }
     if !check_code(&state.db, user.user_id, &factor, &req.code).await? {
         return Err(ApiError::forbidden("invalid_code").into());
@@ -144,12 +147,12 @@ pub(super) async fn disable(
     user.require_strong_auth()?;
     let account = users::Entity::find_by_id(user.user_id).one(&state.db).await?.ok_or(ApiError::Unauthorized)?;
     if !account.totp_enabled {
-        return Err(ApiError::Conflict("two-step verification is not enabled".into()).into());
+        return Err(ApiError::Conflict(NOT_ENABLED.into()).into());
     }
     let ok = match (req.code, req.password) {
         (Some(code), None) => verify_code(&state.db, user.user_id, &code).await?,
         (None, Some(password)) => verify_blocking(password, account.password_hash.clone()).await?,
-        _ => return Err(ApiError::BadRequest("send either code or password".into()).into()),
+        _ => return Err(ApiError::BadRequest("Inserisci il codice dell'app oppure la password".into()).into()),
     };
     if !ok {
         security_event(&state.db, Some(user.user_id), "totp_disable_failed", &headers).await?;
@@ -177,7 +180,7 @@ pub(super) async fn regenerate_recovery_codes(
     user.require_strong_auth()?;
     let account = users::Entity::find_by_id(user.user_id).one(&state.db).await?.ok_or(ApiError::Unauthorized)?;
     if !account.totp_enabled {
-        return Err(ApiError::Conflict("two-step verification is not enabled".into()));
+        return Err(ApiError::Conflict(NOT_ENABLED.into()));
     }
     let txn = state.db.begin().await?;
     let codes = replace_recovery_codes(&txn, user.user_id).await?;

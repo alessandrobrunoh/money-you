@@ -36,22 +36,22 @@ const RESEND_INTERVAL: chrono::Duration = chrono::Duration::minutes(1);
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct TokenRequest {
-    #[validate(length(min = 1, max = 256))]
+    #[validate(length(min = 1, max = 256, message = "Il link non è valido o è scaduto"))]
     pub token: String,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct ForgotPasswordRequest {
-    #[validate(email)]
+    #[validate(email(message = "Indirizzo email non valido"))]
     pub email: String,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct ResetPasswordRequest {
-    #[validate(length(min = 1, max = 256))]
+    #[validate(length(min = 1, max = 256, message = "Il link non è valido o è scaduto"))]
     pub token: String,
-    #[validate(length(min = 10, max = 256))]
+    #[validate(length(min = 10, max = 256, message = "La password deve avere da 10 a 256 caratteri"))]
     pub new_password: String,
 }
 
@@ -99,7 +99,7 @@ pub(super) async fn resend_verification(
     throttle::limit_ip("verify-resend", &ip)?;
     let account = users::Entity::find_by_id(user.user_id).one(&state.db).await?.ok_or(ApiError::Unauthorized)?;
     if account.email_verified_at.is_some() {
-        return Err(ApiError::Conflict("email already verified".into()).into());
+        return Err(ApiError::Conflict("L'email è già verificata".into()).into());
     }
     if let Some(retry_after) = recently_sent(&state.db, account.id, VERIFY_EMAIL).await? {
         return Err(AuthError::TooManyRequests { retry_after });
@@ -201,7 +201,7 @@ async fn issue_token(
 
 /// Mark a valid token used and return it; 400 when it is unknown, used, expired or for another purpose.
 async fn consume_token(db: &impl ConnectionTrait, token: &str, purpose: &str) -> ApiResult<auth_tokens::Model> {
-    let invalid = || ApiError::BadRequest("invalid or expired token".into());
+    let invalid = || ApiError::BadRequest("Il link non è valido o è scaduto".into());
     let row = auth_tokens::Entity::find()
         .filter(auth_tokens::Column::TokenHash.eq(tokens::hash_token(token)))
         .filter(auth_tokens::Column::Purpose.eq(purpose))

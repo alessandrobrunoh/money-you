@@ -86,10 +86,10 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Default, Deserialize, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceInfo {
-    #[validate(length(max = 120))]
+    #[validate(length(max = 120, message = "Il nome del dispositivo può avere al massimo 120 caratteri"))]
     pub device_name: Option<String>,
     /// `web`, `ios`, `android`, `desktop`.
-    #[validate(length(max = 20))]
+    #[validate(length(max = 20, message = "Piattaforma non valida"))]
     pub platform: Option<String>,
 }
 
