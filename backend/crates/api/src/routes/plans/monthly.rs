@@ -1,0 +1,524 @@
+//! "Piano del mese" (4.4): the active plan's items frozen for one month, checked off one by one.
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{get, patch, post},
+};
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use entity::{asset_categories, monthly_run_items, monthly_runs, plan_versions};
+use rust_decimal::Decimal;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+    Set, TransactionTrait,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+use validator::Validate;
+
+use super::{ITEM_KINDS, active_plan, invalid, load_items, promote_due, resolved_amount};
+use crate::{
+    audit,
+    auth::AuthUser,
+    authz::{self, Permission},
+    domain::{month, valuation::money},
+    error::{ApiError, ApiResult},
+    state::AppState,
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/accounts/{account_id}/monthly-runs", get(list))
+        .route("/accounts/{account_id}/monthly-runs/current", get(current))
+        .route("/accounts/{account_id}/monthly-runs/{run}", get(by_key))
+        .route("/accounts/{account_id}/monthly-runs/{run}/items", post(add_item))
+        .route("/accounts/{account_id}/monthly-runs/{run}/items/{item_id}", patch(update_item))
+        .route("/accounts/{account_id}/monthly-runs/{run}/close", post(close))
+}
+
+const ITEM_STATES: &[&str] = &["todo", "done", "paused", "skipped"];
+
+// ---------- DTOs ----------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunItemDto {
+    pub id: Uuid,
+    pub plan_item_id: Option<Uuid>,
+    pub label: String,
+    pub kind: String,
+    pub category_id: Option<Uuid>,
+    /// Frozen when the month was opened. Sells from a rebalance are negative.
+    pub amount: Decimal,
+    pub due_day: Option<i32>,
+    pub state: String,
+    pub source: String,
+    pub transaction_id: Option<Uuid>,
+    pub done_at: Option<DateTime<FixedOffset>>,
+    pub sort: i32,
+}
+
+impl From<monthly_run_items::Model> for RunItemDto {
+    fn from(i: monthly_run_items::Model) -> Self {
+        Self {
+            id: i.id,
+            plan_item_id: i.plan_item_id,
+            label: i.label,
+            kind: i.kind,
+            category_id: i.category_id,
+            amount: i.amount,
+            due_day: i.due_day,
+            state: i.state,
+            source: i.source,
+            transaction_id: i.transaction_id,
+            done_at: i.done_at,
+            sort: i.sort,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    /// Σ amounts of the items that are not skipped.
+    pub planned: Decimal,
+    pub done: Decimal,
+    pub remaining: Decimal,
+    /// `round(done / planned × 100)`, clamped to 0–100.
+    pub pct: Decimal,
+    pub items_done: usize,
+    pub items_total: usize,
+    pub completed: bool,
+    /// Days left in the month (0 for past months).
+    pub days_left: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunDto {
+    pub id: Uuid,
+    pub month: String,
+    pub status: String,
+    pub plan_version_id: Uuid,
+    pub plan_name: String,
+    pub plan_number: i32,
+    pub total_amount: Decimal,
+    pub created_at: DateTime<FixedOffset>,
+    pub progress: Progress,
+    pub items: Vec<RunItemDto>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunSummaryDto {
+    pub id: Uuid,
+    pub month: String,
+    pub status: String,
+    pub plan_version_id: Uuid,
+    pub total_amount: Decimal,
+    pub progress: Progress,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateItem {
+    pub state: String,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct NewItem {
+    #[validate(length(min = 1, max = 120))]
+    pub label: String,
+    pub kind: String,
+    pub category_id: Option<Uuid>,
+    pub amount: Decimal,
+    #[validate(range(min = 1, max = 31))]
+    pub due_day: Option<i32>,
+}
+
+// ---------- handlers ----------
+
+/// The last 12 runs, newest first (4.4 "Ultimi 12 mesi").
+async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+) -> ApiResult<Json<Vec<RunSummaryDto>>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::AccountView)?;
+    let runs = monthly_runs::Entity::find()
+        .filter(monthly_runs::Column::AccountId.eq(account_id))
+        .order_by_desc(monthly_runs::Column::Month)
+        .limit(12)
+        .all(&state.db)
+        .await?;
+    let mut out = Vec::with_capacity(runs.len());
+    for run in runs {
+        let items = run_items(&state.db, run.id).await?;
+        out.push(RunSummaryDto {
+            id: run.id,
+            month: run.month.format("%Y-%m").to_string(),
+            status: run.status,
+            plan_version_id: run.plan_version_id,
+            total_amount: run.total_amount,
+            progress: progress(&items, run.month, Utc::now().date_naive()),
+        });
+    }
+    Ok(Json(out))
+}
+
+/// The current month's run, opened from the active plan on first access (amounts are frozen then).
+async fn current(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+) -> ApiResult<Json<RunDto>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::AccountView)?;
+    let run = match find_month(&state.db, account_id, month::current()).await? {
+        Some(run) => run,
+        None => {
+            ctx.require_writable()?;
+            open_current(&state, account_id).await?
+        }
+    };
+    Ok(Json(build(&state.db, run).await?))
+}
+
+/// `YYYY-MM` or the run id.
+async fn by_key(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, key)): Path<(Uuid, String)>,
+) -> ApiResult<Json<RunDto>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::AccountView)?;
+    let run = resolve(&state.db, account_id, &key).await?;
+    Ok(Json(build(&state.db, run).await?))
+}
+
+async fn update_item(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, key, item_id)): Path<(Uuid, String, Uuid)>,
+    Json(req): Json<UpdateItem>,
+) -> ApiResult<Json<RunDto>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::PlanEdit)?;
+    ctx.require_writable()?;
+    if !ITEM_STATES.contains(&req.state.as_str()) {
+        return Err(invalid("state", format!("unknown state `{}`", req.state)));
+    }
+    let run = resolve(&state.db, account_id, &key).await?;
+    require_open(&run)?;
+    let item = monthly_run_items::Entity::find_by_id(item_id)
+        .filter(monthly_run_items::Column::RunId.eq(run.id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("monthly run item"))?;
+
+    let txn = state.db.begin().await?;
+    let before = item.state.clone();
+    let mut am = item.into_active_model();
+    am.done_at = Set((req.state == "done").then(|| Utc::now().into()));
+    am.state = Set(req.state.clone());
+    let item = am.update(&txn).await?;
+    audit::Event::on(&ctx, "monthly_run.item_updated", Some(item.id))
+        .before(json!({ "state": before }))
+        .after(json!({ "state": item.state, "label": item.label, "month": run.month }))
+        .record(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(Json(build(&state.db, run).await?))
+}
+
+/// A one-off item for this month only (not part of the plan).
+async fn add_item(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, key)): Path<(Uuid, String)>,
+    Json(req): Json<NewItem>,
+) -> ApiResult<(StatusCode, Json<RunDto>)> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::PlanEdit)?;
+    ctx.require_writable()?;
+    req.validate()?;
+    if !ITEM_KINDS.contains(&req.kind.as_str()) {
+        return Err(invalid("kind", format!("unknown kind `{}`", req.kind)));
+    }
+    if req.amount <= Decimal::ZERO || req.amount > Decimal::from(1_000_000_000) {
+        return Err(invalid("amount", "must be positive"));
+    }
+    if let Some(category_id) = req.category_id {
+        check_category(&state.db, account_id, category_id).await?;
+    }
+    let run = resolve(&state.db, account_id, &key).await?;
+    require_open(&run)?;
+
+    let txn = state.db.begin().await?;
+    let sort = next_sort(&txn, run.id).await?;
+    let item = monthly_run_items::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        run_id: Set(run.id),
+        plan_item_id: Set(None),
+        label: Set(req.label.trim().to_owned()),
+        kind: Set(req.kind),
+        category_id: Set(req.category_id),
+        amount: Set(money(req.amount)),
+        due_day: Set(req.due_day),
+        state: Set("todo".into()),
+        source: Set("manual".into()),
+        transaction_id: Set(None),
+        done_at: Set(None),
+        sort: Set(sort),
+    }
+    .insert(&txn)
+    .await?;
+    let run = refresh_total(&txn, run).await?;
+    audit::Event::on(&ctx, "monthly_run.item_added", Some(item.id)).after(RunItemDto::from(item)).record(&txn).await?;
+    txn.commit().await?;
+    Ok((StatusCode::CREATED, Json(build(&state.db, run).await?)))
+}
+
+async fn close(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, key)): Path<(Uuid, String)>,
+) -> ApiResult<Json<RunDto>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::PlanEdit)?;
+    ctx.require_writable()?;
+    let run = resolve(&state.db, account_id, &key).await?;
+    require_open(&run)?;
+    let txn = state.db.begin().await?;
+    let mut am = run.into_active_model();
+    am.status = Set("closed".into());
+    let run = am.update(&txn).await?;
+    let items = run_items(&txn, run.id).await?;
+    let p = progress(&items, run.month, Utc::now().date_naive());
+    audit::Event::on(&ctx, "monthly_run.closed", Some(run.id))
+        .after(json!({ "month": run.month, "planned": p.planned, "done": p.done, "completed": p.completed }))
+        .record(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(Json(build(&state.db, run).await?))
+}
+
+// ---------- helpers ----------
+
+pub(super) fn require_open(run: &monthly_runs::Model) -> ApiResult<()> {
+    if run.status == "open" { Ok(()) } else { Err(ApiError::Conflict("monthly run is closed".into())) }
+}
+
+async fn find_month(
+    db: &impl ConnectionTrait,
+    account_id: Uuid,
+    month: NaiveDate,
+) -> ApiResult<Option<monthly_runs::Model>> {
+    Ok(monthly_runs::Entity::find()
+        .filter(monthly_runs::Column::AccountId.eq(account_id))
+        .filter(monthly_runs::Column::Month.eq(month))
+        .one(db)
+        .await?)
+}
+
+async fn resolve(db: &impl ConnectionTrait, account_id: Uuid, key: &str) -> ApiResult<monthly_runs::Model> {
+    let found = match Uuid::parse_str(key) {
+        Ok(id) => {
+            monthly_runs::Entity::find_by_id(id).filter(monthly_runs::Column::AccountId.eq(account_id)).one(db).await?
+        }
+        Err(_) => find_month(db, account_id, month::parse(key)?).await?,
+    };
+    found.ok_or(ApiError::NotFound("monthly run"))
+}
+
+/// Get or create the current month's run from the active plan.
+pub(super) async fn open_current(state: &AppState, account_id: Uuid) -> ApiResult<monthly_runs::Model> {
+    let this_month = month::current();
+    promote_due(state, account_id).await?;
+    if let Some(run) = find_month(&state.db, account_id, this_month).await? {
+        return Ok(run);
+    }
+    let plan: plan_versions::Model =
+        active_plan(&state.db, account_id).await?.ok_or_else(|| ApiError::Conflict("no active plan".into()))?;
+    let items = load_items(&state.db, plan.id).await?;
+
+    let txn = state.db.begin().await?;
+    let total: Decimal = items.iter().map(|i| resolved_amount(i.pct, i.amount, plan.monthly_amount)).sum();
+    let inserted = monthly_runs::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        account_id: Set(account_id),
+        plan_version_id: Set(plan.id),
+        month: Set(this_month),
+        status: Set("open".into()),
+        total_amount: Set(total),
+        created_at: Set(Utc::now().into()),
+    }
+    .insert(&txn)
+    .await;
+    let run = match inserted {
+        Ok(run) => run,
+        Err(e) => {
+            // Another request opened the month concurrently (unique account + month).
+            txn.rollback().await?;
+            return find_month(&state.db, account_id, this_month).await?.ok_or(ApiError::Database(e));
+        }
+    };
+    for (sort, item) in items.iter().enumerate() {
+        monthly_run_items::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            run_id: Set(run.id),
+            plan_item_id: Set(Some(item.id)),
+            label: Set(item.label.clone()),
+            kind: Set(item.kind.clone()),
+            category_id: Set(item.category_id),
+            amount: Set(resolved_amount(item.pct, item.amount, plan.monthly_amount)),
+            due_day: Set(item.pac_day),
+            state: Set("todo".into()),
+            source: Set("plan".into()),
+            transaction_id: Set(None),
+            done_at: Set(None),
+            sort: Set(sort as i32),
+        }
+        .insert(&txn)
+        .await?;
+    }
+    txn.commit().await?;
+    Ok(run)
+}
+
+pub(super) async fn run_items(db: &impl ConnectionTrait, run_id: Uuid) -> ApiResult<Vec<monthly_run_items::Model>> {
+    Ok(monthly_run_items::Entity::find()
+        .filter(monthly_run_items::Column::RunId.eq(run_id))
+        .order_by_asc(monthly_run_items::Column::Sort)
+        .order_by_asc(monthly_run_items::Column::Id)
+        .all(db)
+        .await?)
+}
+
+pub(super) async fn next_sort(db: &impl ConnectionTrait, run_id: Uuid) -> ApiResult<i32> {
+    Ok(monthly_run_items::Entity::find()
+        .filter(monthly_run_items::Column::RunId.eq(run_id))
+        .order_by_desc(monthly_run_items::Column::Sort)
+        .one(db)
+        .await?
+        .map_or(0, |i| i.sort + 1))
+}
+
+/// `total_amount` = Σ item amounts.
+pub(super) async fn refresh_total(
+    db: &impl ConnectionTrait,
+    run: monthly_runs::Model,
+) -> ApiResult<monthly_runs::Model> {
+    let total: Decimal = run_items(db, run.id).await?.iter().map(|i| i.amount).sum();
+    let mut am = run.into_active_model();
+    am.total_amount = Set(total);
+    Ok(am.update(db).await?)
+}
+
+pub(super) async fn check_category(db: &impl ConnectionTrait, account_id: Uuid, category_id: Uuid) -> ApiResult<()> {
+    asset_categories::Entity::find_by_id(category_id)
+        .filter(asset_categories::Column::AccountId.eq(account_id))
+        .one(db)
+        .await?
+        .map(|_| ())
+        .ok_or_else(|| invalid("categoryId", format!("unknown category {category_id}")))
+}
+
+fn days_in_month(m: NaiveDate) -> u32 {
+    month::add(m, 1).pred_opt().map_or(30, |d| d.day())
+}
+
+pub fn progress(items: &[monthly_run_items::Model], run_month: NaiveDate, today: NaiveDate) -> Progress {
+    let counted: Vec<_> = items.iter().filter(|i| i.state != "skipped").collect();
+    let planned: Decimal = counted.iter().map(|i| i.amount).sum();
+    let done: Decimal = counted.iter().filter(|i| i.state == "done").map(|i| i.amount).sum();
+    let pct = if planned > Decimal::ZERO {
+        (done / planned * Decimal::ONE_HUNDRED).round().clamp(Decimal::ZERO, Decimal::ONE_HUNDRED)
+    } else {
+        Decimal::ZERO
+    };
+    let items_done = counted.iter().filter(|i| i.state == "done").count();
+    let this_month = month::start_of(today);
+    let days_left = if run_month < this_month {
+        0
+    } else if run_month == this_month {
+        days_in_month(run_month) - today.day()
+    } else {
+        days_in_month(run_month)
+    };
+    Progress {
+        planned,
+        done,
+        remaining: planned - done,
+        pct,
+        items_done,
+        items_total: counted.len(),
+        completed: !counted.is_empty() && items_done == counted.len(),
+        days_left,
+    }
+}
+
+pub(super) async fn build(db: &impl ConnectionTrait, run: monthly_runs::Model) -> ApiResult<RunDto> {
+    let items = run_items(db, run.id).await?;
+    let plan = plan_versions::Entity::find_by_id(run.plan_version_id).one(db).await?;
+    Ok(RunDto {
+        id: run.id,
+        month: run.month.format("%Y-%m").to_string(),
+        status: run.status,
+        plan_version_id: run.plan_version_id,
+        plan_name: plan.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
+        plan_number: plan.as_ref().map_or(0, |p| p.number),
+        total_amount: run.total_amount,
+        created_at: run.created_at,
+        progress: progress(&items, run.month, Utc::now().date_naive()),
+        items: items.into_iter().map(Into::into).collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal::dec;
+
+    fn item(amount: Decimal, state: &str) -> monthly_run_items::Model {
+        monthly_run_items::Model {
+            id: Uuid::now_v7(),
+            run_id: Uuid::nil(),
+            plan_item_id: None,
+            label: "x".into(),
+            kind: "investment".into(),
+            category_id: None,
+            amount,
+            due_day: None,
+            state: state.into(),
+            source: "plan".into(),
+            transaction_id: None,
+            done_at: None,
+            sort: 0,
+        }
+    }
+
+    #[test]
+    fn progress_counts_done_against_planned() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let items =
+            [item(dec!(440), "done"), item(dec!(460), "done"), item(dec!(80), "todo"), item(dec!(20), "paused")];
+        let p = progress(&items, d(2026, 12, 1), d(2026, 12, 7));
+        assert_eq!(p.planned, dec!(1000));
+        assert_eq!(p.done, dec!(900));
+        assert_eq!(p.pct, dec!(90));
+        assert_eq!(p.items_done, 2);
+        assert_eq!(p.days_left, 24);
+        assert!(!p.completed);
+
+        let skipped = [item(dec!(100), "done"), item(dec!(50), "skipped")];
+        let p = progress(&skipped, d(2026, 11, 1), d(2026, 12, 7));
+        assert_eq!(p.pct, dec!(100));
+        assert!(p.completed);
+        assert_eq!(p.days_left, 0);
+    }
+}

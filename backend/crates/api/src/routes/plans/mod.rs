@@ -1,9 +1,305 @@
-//! Plan versions (targets + items), approvals, the monthly run and rebalancing.
+//! Plan versions (targets + items), approvals, the monthly run and rebalancing (docs/features/04-piani.md, D3).
+//!
+//! - A plan version is edited only while `draft`. Submitting collects one approval per holder of the account
+//!   (owner, co-owner, guardian); the submitter signs on submit. When every holder has approved, the version becomes
+//!   `active` (archiving the previous one) or `scheduled` when it starts in a future month.
+//! - Scheduled versions are promoted lazily: every plan read of the account first activates the versions whose
+//!   `effective_from` month has arrived (there is no background job yet).
+//! - Targets (stock) and items (monthly flows) are separate sets (D3).
+
+use std::collections::HashMap;
 
 use axum::Router;
+use chrono::{NaiveDate, Utc};
+use entity::{account_grants, persons, plan_items, plan_versions};
+use rust_decimal::Decimal;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
+    TransactionTrait,
+};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::json;
+use uuid::Uuid;
 
-use crate::state::AppState;
+use crate::{
+    authz::Role,
+    domain::{month, valuation::money},
+    error::{ApiError, ApiResult},
+    state::AppState,
+};
+
+mod lifecycle;
+mod monthly;
+mod rebalance;
+mod versions;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(versions::router())
+        .merge(lifecycle::router())
+        .merge(monthly::router())
+        .merge(rebalance::router())
+}
+
+pub const ITEM_KINDS: &[&str] = &["spending", "savings", "investment", "trading"];
+
+// ---------- shared DTOs ----------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSummary {
+    pub id: Uuid,
+    pub number: i32,
+    pub name: String,
+    pub note: Option<String>,
+    pub status: String,
+    pub monthly_amount: Decimal,
+    pub tolerance_pts: Decimal,
+    pub effective_from: Option<NaiveDate>,
+    pub effective_to: Option<NaiveDate>,
+    pub based_on_id: Option<Uuid>,
+    pub created_by: Option<Uuid>,
+    pub created_at: chrono::DateTime<chrono::FixedOffset>,
+}
+
+impl From<&plan_versions::Model> for PlanSummary {
+    fn from(p: &plan_versions::Model) -> Self {
+        Self {
+            id: p.id,
+            number: p.number,
+            name: p.name.clone(),
+            note: p.note.clone(),
+            status: p.status.clone(),
+            monthly_amount: p.monthly_amount,
+            tolerance_pts: p.tolerance_pts,
+            effective_from: p.effective_from,
+            effective_to: p.effective_to,
+            based_on_id: p.based_on_id,
+            created_by: p.created_by,
+            created_at: p.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemDto {
+    pub id: Uuid,
+    pub kind: String,
+    pub label: String,
+    pub category_id: Option<Uuid>,
+    pub instrument_id: Option<Uuid>,
+    pub platform_id: Option<Uuid>,
+    pub pct: Option<Decimal>,
+    pub amount: Option<Decimal>,
+    /// The monthly amount this item stands for: `amount`, or `monthlyAmount × pct / 100`.
+    pub resolved_amount: Decimal,
+    pub pac_day: Option<i32>,
+    pub sort: i32,
+}
+
+impl ItemDto {
+    pub fn new(item: &plan_items::Model, monthly_amount: Decimal) -> Self {
+        Self {
+            id: item.id,
+            kind: item.kind.clone(),
+            label: item.label.clone(),
+            category_id: item.category_id,
+            instrument_id: item.instrument_id,
+            platform_id: item.platform_id,
+            pct: item.pct,
+            amount: item.amount,
+            resolved_amount: resolved_amount(item.pct, item.amount, monthly_amount),
+            pac_day: item.pac_day,
+            sort: item.sort,
+        }
+    }
+}
+
+// ---------- shared helpers ----------
+
+/// `amount` when fixed, else `monthly × pct / 100`, rounded to cents.
+pub fn resolved_amount(pct: Option<Decimal>, amount: Option<Decimal>, monthly: Decimal) -> Decimal {
+    money(match (amount, pct) {
+        (Some(a), _) => a,
+        (None, Some(p)) => monthly * p / Decimal::ONE_HUNDRED,
+        (None, None) => Decimal::ZERO,
+    })
+}
+
+/// 422 with a `{ field: [{ code, message }] }` body, like `validator` produces.
+pub fn invalid(field: &str, message: impl Into<String>) -> ApiError {
+    let message = message.into();
+    ApiError::Validation(json!({ field: [{ "code": message, "message": message }] }))
+}
+
+/// Distinguish "absent" (`None`) from "null" (`Some(None)`) in PATCH bodies.
+pub fn double_option<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+
+/// A plan version of this account, or 404.
+pub async fn find_plan(db: &impl ConnectionTrait, account_id: Uuid, plan_id: Uuid) -> ApiResult<plan_versions::Model> {
+    plan_versions::Entity::find_by_id(plan_id)
+        .filter(plan_versions::Column::AccountId.eq(account_id))
+        .one(db)
+        .await?
+        .ok_or(ApiError::NotFound("plan"))
+}
+
+pub fn require_status(plan: &plan_versions::Model, status: &str) -> ApiResult<()> {
+    if plan.status == status {
+        Ok(())
+    } else {
+        Err(ApiError::Conflict(format!("plan is {}, expected {status}", plan.status)))
+    }
+}
+
+pub async fn active_plan(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<Option<plan_versions::Model>> {
+    Ok(plan_versions::Entity::find()
+        .filter(plan_versions::Column::AccountId.eq(account_id))
+        .filter(plan_versions::Column::Status.eq("active"))
+        .one(db)
+        .await?)
+}
+
+pub async fn load_items(db: &impl ConnectionTrait, plan_id: Uuid) -> ApiResult<Vec<plan_items::Model>> {
+    Ok(plan_items::Entity::find()
+        .filter(plan_items::Column::PlanVersionId.eq(plan_id))
+        .order_by_asc(plan_items::Column::Sort)
+        .order_by_asc(plan_items::Column::Id)
+        .all(db)
+        .await?)
+}
+
+/// The people who must approve a plan: persons with a live owner, co-owner or guardian grant on the account.
+pub async fn holders(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<Vec<persons::Model>> {
+    let now = Utc::now();
+    let ids: Vec<Uuid> = account_grants::Entity::find()
+        .filter(account_grants::Column::AccountId.eq(account_id))
+        .filter(account_grants::Column::Status.eq("active"))
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|g| g.expires_at.is_none_or(|at| at > now))
+        .filter(|g| Role::parse(&g.role).is_some_and(Role::is_holder))
+        .map(|g| g.person_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(persons::Entity::find()
+        .filter(persons::Column::Id.is_in(ids))
+        .order_by_asc(persons::Column::CreatedAt)
+        .all(db)
+        .await?)
+}
+
+pub async fn persons_by_id(db: &impl ConnectionTrait, ids: Vec<Uuid>) -> ApiResult<HashMap<Uuid, persons::Model>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(persons::Entity::find()
+        .filter(persons::Column::Id.is_in(ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|p| (p.id, p))
+        .collect())
+}
+
+/// Put an approved version into force: `scheduled` when it starts in a future month, else `active` now (the previous
+/// active version is archived). Any other scheduled version is superseded (archived): the latest decision wins.
+pub async fn put_in_force(db: &impl ConnectionTrait, plan: plan_versions::Model) -> ApiResult<plan_versions::Model> {
+    let current = month::current();
+    let from = plan.effective_from.map(month::start_of).unwrap_or(current);
+
+    let others = plan_versions::Entity::find()
+        .filter(plan_versions::Column::AccountId.eq(plan.account_id))
+        .filter(plan_versions::Column::Id.ne(plan.id))
+        .filter(plan_versions::Column::Status.is_in(["scheduled", "active"]))
+        .all(db)
+        .await?;
+    for other in others {
+        let is_active = other.status == "active";
+        if is_active && from > current {
+            continue;
+        }
+        let mut am = other.into_active_model();
+        am.status = Set("archived".into());
+        if is_active {
+            am.effective_to = Set(Some(Utc::now().date_naive()));
+        }
+        am.update(db).await?;
+    }
+
+    let mut am = plan.into_active_model();
+    am.status = Set(if from > current { "scheduled" } else { "active" }.into());
+    am.effective_from = Set(Some(from));
+    Ok(am.update(db).await?)
+}
+
+/// Activate scheduled versions whose start month has arrived (the newest one wins).
+pub async fn promote_due(state: &AppState, account_id: Uuid) -> ApiResult<()> {
+    let current = month::current();
+    let due = plan_versions::Entity::find()
+        .filter(plan_versions::Column::AccountId.eq(account_id))
+        .filter(plan_versions::Column::Status.eq("scheduled"))
+        .filter(plan_versions::Column::EffectiveFrom.lte(current))
+        .order_by_desc(plan_versions::Column::Number)
+        .all(&state.db)
+        .await?;
+    let Some((newest, older)) = due.split_first() else {
+        return Ok(());
+    };
+    let txn = state.db.begin().await?;
+    let from = newest.effective_from.unwrap_or(current);
+    if let Some(active) = active_plan(&txn, account_id).await? {
+        let mut am = active.into_active_model();
+        am.status = Set("archived".into());
+        am.effective_to = Set(from.pred_opt());
+        am.update(&txn).await?;
+    }
+    for plan in older {
+        let mut am = plan.clone().into_active_model();
+        am.status = Set("archived".into());
+        am.update(&txn).await?;
+    }
+    let mut am = newest.clone().into_active_model();
+    am.status = Set("active".into());
+    am.update(&txn).await?;
+    crate::audit::Event {
+        household_id: account_household(&txn, account_id).await?,
+        account_id: Some(account_id),
+        actor: crate::audit::Actor::System,
+        action: "plan.activated",
+        subject_id: Some(newest.id),
+        before: None,
+        after: Some(json!({ "number": newest.number, "effectiveFrom": from })),
+    }
+    .record(&txn)
+    .await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+async fn account_household(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<Uuid> {
+    Ok(entity::accounts::Entity::find_by_id(account_id)
+        .one(db)
+        .await?
+        .ok_or(ApiError::NotFound("account"))?
+        .household_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal::dec;
+
+    #[test]
+    fn item_amounts_resolve() {
+        assert_eq!(resolved_amount(Some(dec!(44)), None, dec!(1000)), dec!(440));
+        assert_eq!(resolved_amount(None, Some(dec!(25.5)), dec!(1000)), dec!(25.5));
+        assert_eq!(resolved_amount(Some(dec!(33.3333)), None, dec!(100)), dec!(33.33));
+    }
 }
