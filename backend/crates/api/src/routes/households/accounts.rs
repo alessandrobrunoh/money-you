@@ -1,0 +1,557 @@
+//! Accounts: list (8.1), create (8.3), detail, rename, close (8.4 "Chiudi o dividi"), child policy (8.6), audit.
+
+use std::collections::HashMap;
+
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use chrono::{DateTime, FixedOffset, Utc};
+use entity::{
+    accounts, audit_events, child_account_policies, guardianships, households, invitations, persons,
+};
+use rust_decimal::Decimal;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::Expr,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+use validator::Validate;
+
+use super::{
+    approvals::{self, ACTION_CLOSE, NewRequest},
+    shared::{
+        AccountDto, Outcome, PersonRef, account_dto, age_on, holders, household_name, invalid,
+        persons_by_id, user_persons, validate_color,
+    },
+};
+use crate::{
+    audit::Event,
+    auth::AuthUser,
+    authz::{self, Permission},
+    domain::setup,
+    error::{ApiError, ApiResult},
+    state::AppState,
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/accounts", get(list).post(create))
+        .route("/accounts/{account_id}", get(get_one).patch(update))
+        .route("/accounts/{account_id}/close", post(close))
+        .route(
+            "/accounts/{account_id}/child-policy",
+            get(get_policy).put(put_policy),
+        )
+        .route("/accounts/{account_id}/audit", get(audit_log))
+}
+
+const KINDS: &[&str] = &["personal", "joint", "child", "sandbox"];
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct NewAccountRequest {
+    #[validate(length(min = 1, max = 80))]
+    pub name: String,
+    /// `personal`, `joint`, `child` or `sandbox` ("in lettura" is not a kind: it is a viewer grant).
+    pub kind: String,
+    pub color: Option<String>,
+    /// Required for `child`: a minor of the household.
+    pub beneficiary_person_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountPatch {
+    #[validate(length(min = 1, max = 80))]
+    pub name: Option<String>,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct ChildPolicyDto {
+    /// Guardians that must sign a withdrawal ("due firme").
+    #[validate(range(min = 1, max = 5))]
+    pub withdraw_approvals: i32,
+    /// Age from which the child can see the account.
+    #[validate(range(min = 0, max = 18))]
+    pub beneficiary_view_age: i32,
+    /// Age at which the account passes to the child.
+    #[validate(range(min = 18, max = 30))]
+    pub transfer_age: i32,
+    /// Notice to the guardians before the transfer.
+    #[validate(range(min = 0, max = 365))]
+    pub transfer_notice_days: i32,
+    pub target_amount: Option<Decimal>,
+    pub monthly_contribution: Option<Decimal>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChildPolicyResponse {
+    #[serde(flatten)]
+    pub policy: ChildPolicyDto,
+    pub beneficiary: Option<PersonRef>,
+    pub beneficiary_age: Option<i32>,
+    pub guardians: Vec<PersonRef>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditQuery {
+    pub limit: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditEventDto {
+    pub id: Uuid,
+    pub action: String,
+    /// `person`, `agent` or `system`.
+    pub actor_kind: String,
+    pub actor: Option<PersonRef>,
+    pub subject_id: Option<Uuid>,
+    pub before: Option<Value>,
+    pub after: Option<Value>,
+    pub created_at: DateTime<FixedOffset>,
+}
+
+// ---------- list / create / detail ----------
+
+/// Every account the caller can see, in all the households they belong to.
+async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<AccountDto>>> {
+    let db = &state.db;
+    let persons = user_persons(db, user.user_id).await?;
+    let household_ids: Vec<Uuid> = persons.iter().map(|p| p.household_id).collect();
+    let names: HashMap<Uuid, String> = if household_ids.is_empty() {
+        HashMap::new()
+    } else {
+        households::Entity::find()
+            .filter(households::Column::Id.is_in(household_ids))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|h| (h.id, h.name))
+            .collect()
+    };
+    let mut rows = Vec::new();
+    for person in &persons {
+        rows.extend(authz::visible_accounts(db, person.id).await?);
+    }
+    rows.sort_by_key(|(a, _)| a.created_at);
+    let mut out = Vec::with_capacity(rows.len());
+    for (account, grant) in rows {
+        let name = names
+            .get(&account.household_id)
+            .cloned()
+            .unwrap_or_default();
+        out.push(account_dto(db, account, &grant, name).await?);
+    }
+    Ok(Json(out))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<NewAccountRequest>,
+) -> ApiResult<(StatusCode, Json<AccountDto>)> {
+    req.validate()?;
+    if !KINDS.contains(&req.kind.as_str()) {
+        return Err(invalid(
+            "kind",
+            "one_of",
+            "must be personal, joint, child or sandbox",
+        ));
+    }
+    let color = req.color.as_deref().unwrap_or(match req.kind.as_str() {
+        "joint" => "secondary",
+        "child" => "success",
+        "sandbox" => "neutral",
+        _ => "primary",
+    });
+    validate_color(color)?;
+    let ctx = authz::household(&state.db, &user).await?;
+    if ctx.person.household_role == "external" || ctx.person.kind == "minor" {
+        return Err(ApiError::forbidden("household.member"));
+    }
+
+    let beneficiary = match (req.kind.as_str(), req.beneficiary_person_id) {
+        ("child", Some(id)) => {
+            let person = persons::Entity::find_by_id(id)
+                .one(&state.db)
+                .await?
+                .filter(|p| p.household_id == ctx.household_id)
+                .ok_or_else(|| {
+                    invalid(
+                        "beneficiaryPersonId",
+                        "unknown_person",
+                        "not a person of the household",
+                    )
+                })?;
+            let is_minor = person.kind == "minor"
+                && person
+                    .birth_date
+                    .is_none_or(|b| age_on(b, Utc::now().date_naive()) < 18);
+            if !is_minor {
+                return Err(invalid(
+                    "beneficiaryPersonId",
+                    "not_minor",
+                    "the beneficiary must be a minor",
+                ));
+            }
+            Some(person.id)
+        }
+        ("child", None) => {
+            return Err(invalid(
+                "beneficiaryPersonId",
+                "required",
+                "required for a child account",
+            ));
+        }
+        (_, Some(_)) => {
+            return Err(invalid(
+                "beneficiaryPersonId",
+                "not_allowed",
+                "only child accounts have a beneficiary",
+            ));
+        }
+        (_, None) => None,
+    };
+
+    let txn = state.db.begin().await?;
+    let account = setup::account(
+        &txn,
+        setup::NewAccount {
+            household_id: ctx.household_id,
+            creator: &ctx.person,
+            name: req.name.trim(),
+            kind: &req.kind,
+            color,
+            beneficiary_person_id: beneficiary,
+        },
+    )
+    .await?;
+    if req.kind == "child" {
+        guardianships::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            account_id: Set(account.id),
+            guardian_person_id: Set(ctx.person.id),
+            since: Set(Utc::now().date_naive()),
+            until: Set(None),
+        }
+        .insert(&txn)
+        .await?;
+        let defaults = default_policy();
+        child_account_policies::ActiveModel {
+            account_id: Set(account.id),
+            withdraw_approvals: Set(defaults.withdraw_approvals),
+            beneficiary_view_age: Set(defaults.beneficiary_view_age),
+            transfer_age: Set(defaults.transfer_age),
+            transfer_notice_days: Set(defaults.transfer_notice_days),
+            target_amount: Set(None),
+            monthly_contribution: Set(None),
+        }
+        .insert(&txn)
+        .await?;
+    }
+    let account_ctx = authz::account(&txn, &user, account.id).await?;
+    Event::on(&account_ctx, "account.created", Some(account.id))
+        .after(serde_json::json!({ "name": account.name, "kind": account.kind }))
+        .record(&txn)
+        .await?;
+    let name = household_name(&txn, ctx.household_id).await?;
+    let dto = account_dto(&txn, account, &account_ctx.grant, name).await?;
+    txn.commit().await?;
+    Ok((StatusCode::CREATED, Json(dto)))
+}
+
+async fn get_one(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+) -> ApiResult<Json<AccountDto>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::AccountView)?;
+    let name = household_name(&state.db, ctx.household_id()).await?;
+    Ok(Json(
+        account_dto(&state.db, ctx.account, &ctx.grant, name).await?,
+    ))
+}
+
+async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+    Json(req): Json<AccountPatch>,
+) -> ApiResult<Json<AccountDto>> {
+    req.validate()?;
+    if let Some(color) = &req.color {
+        validate_color(color)?;
+    }
+    let txn = state.db.begin().await?;
+    let ctx = authz::account(&txn, &user, account_id).await?;
+    ctx.require(Permission::AccountManage)?;
+    ctx.require_writable()?;
+    let before = serde_json::json!({ "name": ctx.account.name, "color": ctx.account.color });
+    let mut active = ctx.account.clone().into_active_model();
+    if let Some(name) = &req.name {
+        active.name = Set(name.trim().to_owned());
+    }
+    if let Some(color) = &req.color {
+        active.color = Set(color.clone());
+    }
+    let account = active.update(&txn).await?;
+    Event::on(&ctx, "account.updated", Some(account_id))
+        .before(before)
+        .after(serde_json::json!({ "name": account.name, "color": account.color }))
+        .record(&txn)
+        .await?;
+    let name = household_name(&txn, ctx.household_id()).await?;
+    let dto = account_dto(&txn, account, &ctx.grant, name).await?;
+    txn.commit().await?;
+    Ok(Json(dto))
+}
+
+// ---------- close ----------
+
+/// A single holder closes at once (strong auth); with several holders every one of them must approve.
+async fn close(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+) -> ApiResult<Outcome<AccountDto>> {
+    let txn = state.db.begin().await?;
+    let ctx = authz::account(&txn, &user, account_id).await?;
+    ctx.require(Permission::AccountManage)?;
+    ctx.require_writable()?;
+    user.require_strong_auth()?;
+
+    let holders = holders(&txn, account_id).await?;
+    if holders.len() <= 1 {
+        close_account(&txn, &ctx).await?;
+        let account = accounts::Entity::find_by_id(account_id)
+            .one(&txn)
+            .await?
+            .ok_or(ApiError::NotFound("account"))?;
+        let name = household_name(&txn, ctx.household_id()).await?;
+        let dto = account_dto(&txn, account, &ctx.grant, name).await?;
+        txn.commit().await?;
+        return Ok(Outcome::Applied(dto));
+    }
+    let request = approvals::create(
+        &txn,
+        &ctx,
+        &user,
+        NewRequest {
+            action: ACTION_CLOSE,
+            subject_id: None,
+            payload: serde_json::json!({}),
+            approvers: holders.iter().map(|(_, p)| p.id).collect(),
+            summary: format!("Chiusura del conto {}", ctx.account.name),
+        },
+    )
+    .await?;
+    txn.commit().await?;
+    Ok(Outcome::pending(request))
+}
+
+/// Mark the account closed (read-only from now on) and drop its pending invitations.
+pub async fn close_account(db: &impl ConnectionTrait, ctx: &authz::AccountCtx) -> ApiResult<()> {
+    let account = accounts::Entity::find_by_id(ctx.account_id())
+        .one(db)
+        .await?
+        .ok_or(ApiError::NotFound("account"))?;
+    if !matches!(account.status.as_str(), "active" | "closing") {
+        return Err(ApiError::Conflict(format!("account is {}", account.status)));
+    }
+    let before = account.status.clone();
+    let mut active = account.into_active_model();
+    active.status = Set("closed".into());
+    active.update(db).await?;
+    invitations::Entity::update_many()
+        .col_expr(invitations::Column::Status, Expr::value("revoked"))
+        .filter(invitations::Column::AccountId.eq(ctx.account_id()))
+        .filter(invitations::Column::Status.eq("pending"))
+        .exec(db)
+        .await?;
+    Event::on(ctx, "account.closed", Some(ctx.account_id()))
+        .before(serde_json::json!({ "status": before }))
+        .after(serde_json::json!({ "status": "closed" }))
+        .record(db)
+        .await?;
+    Ok(())
+}
+
+// ---------- child policy ----------
+
+fn default_policy() -> ChildPolicyDto {
+    ChildPolicyDto {
+        withdraw_approvals: 2,
+        beneficiary_view_age: 14,
+        transfer_age: 18,
+        transfer_notice_days: 90,
+        target_amount: None,
+        monthly_contribution: None,
+    }
+}
+
+async fn policy_response(
+    db: &impl ConnectionTrait,
+    account: &accounts::Model,
+) -> ApiResult<ChildPolicyResponse> {
+    let policy = child_account_policies::Entity::find_by_id(account.id)
+        .one(db)
+        .await?
+        .map(|p| ChildPolicyDto {
+            withdraw_approvals: p.withdraw_approvals,
+            beneficiary_view_age: p.beneficiary_view_age,
+            transfer_age: p.transfer_age,
+            transfer_notice_days: p.transfer_notice_days,
+            target_amount: p.target_amount,
+            monthly_contribution: p.monthly_contribution,
+        })
+        .unwrap_or_else(default_policy);
+    let guardian_ids: Vec<Uuid> = guardianships::Entity::find()
+        .filter(guardianships::Column::AccountId.eq(account.id))
+        .filter(guardianships::Column::Until.is_null())
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|g| g.guardian_person_id)
+        .collect();
+    let people = persons_by_id(
+        db,
+        guardian_ids
+            .iter()
+            .copied()
+            .chain(account.beneficiary_person_id),
+    )
+    .await?;
+    let beneficiary = account.beneficiary_person_id.and_then(|id| people.get(&id));
+    Ok(ChildPolicyResponse {
+        policy,
+        beneficiary_age: beneficiary
+            .and_then(|p| p.birth_date)
+            .map(|b| age_on(b, Utc::now().date_naive())),
+        beneficiary: beneficiary.map(PersonRef::from),
+        guardians: guardian_ids
+            .iter()
+            .filter_map(|id| people.get(id))
+            .map(PersonRef::from)
+            .collect(),
+    })
+}
+
+async fn get_policy(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+) -> ApiResult<Json<ChildPolicyResponse>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::AccountView)?;
+    if ctx.account.kind != "child" {
+        return Err(ApiError::NotFound("child policy"));
+    }
+    Ok(Json(policy_response(&state.db, &ctx.account).await?))
+}
+
+async fn put_policy(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+    Json(req): Json<ChildPolicyDto>,
+) -> ApiResult<Json<ChildPolicyResponse>> {
+    req.validate()?;
+    if req.beneficiary_view_age > req.transfer_age {
+        return Err(invalid(
+            "beneficiaryViewAge",
+            "range",
+            "cannot be after the transfer age",
+        ));
+    }
+    for (field, v) in [
+        ("targetAmount", req.target_amount),
+        ("monthlyContribution", req.monthly_contribution),
+    ] {
+        if v.is_some_and(|v| v < Decimal::ZERO) {
+            return Err(invalid(field, "range", "must be zero or more"));
+        }
+    }
+    let txn = state.db.begin().await?;
+    let ctx = authz::account(&txn, &user, account_id).await?;
+    if ctx.account.kind != "child" {
+        return Err(ApiError::NotFound("child policy"));
+    }
+    ctx.require(Permission::AccountManage)?;
+    ctx.require_writable()?;
+
+    let existing = child_account_policies::Entity::find_by_id(account_id)
+        .one(&txn)
+        .await?;
+    let before = existing.clone();
+    let model = child_account_policies::ActiveModel {
+        account_id: Set(account_id),
+        withdraw_approvals: Set(req.withdraw_approvals),
+        beneficiary_view_age: Set(req.beneficiary_view_age),
+        transfer_age: Set(req.transfer_age),
+        transfer_notice_days: Set(req.transfer_notice_days),
+        target_amount: Set(req.target_amount),
+        monthly_contribution: Set(req.monthly_contribution),
+    };
+    if existing.is_some() {
+        model.update(&txn).await?
+    } else {
+        model.insert(&txn).await?
+    };
+    Event::on(&ctx, "child_policy.updated", Some(account_id))
+        .before(before)
+        .after(&req)
+        .record(&txn)
+        .await?;
+    let out = policy_response(&txn, &ctx.account).await?;
+    txn.commit().await?;
+    Ok(Json(out))
+}
+
+// ---------- audit ----------
+
+/// The account's history, newest first (`?limit=`, default 50, max 200).
+async fn audit_log(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+    Query(q): Query<AuditQuery>,
+) -> ApiResult<Json<Vec<AuditEventDto>>> {
+    let db = &state.db;
+    let ctx = authz::account(db, &user, account_id).await?;
+    ctx.require(Permission::AccountView)?;
+    let rows = audit_events::Entity::find()
+        .filter(audit_events::Column::AccountId.eq(account_id))
+        .order_by_desc(audit_events::Column::CreatedAt)
+        .order_by_desc(audit_events::Column::Id)
+        .limit(q.limit.unwrap_or(50).clamp(1, 200))
+        .all(db)
+        .await?;
+    let people = persons_by_id(db, rows.iter().filter_map(|e| e.actor_person_id)).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|e| AuditEventDto {
+                id: e.id,
+                actor: e
+                    .actor_person_id
+                    .and_then(|id| people.get(&id))
+                    .map(PersonRef::from),
+                action: e.action,
+                actor_kind: e.actor_kind,
+                subject_id: e.subject_id,
+                before: e.before,
+                after: e.after,
+                created_at: e.created_at,
+            })
+            .collect(),
+    ))
+}
