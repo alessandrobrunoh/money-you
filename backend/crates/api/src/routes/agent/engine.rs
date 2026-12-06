@@ -28,6 +28,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait AgentEngine: Send + Sync {
     /// Model label shown next to costs ("modello cloud anonimizzato").
     fn model_label(&self) -> String;
+    /// The model behind the engine, stored on each run (`agent_runs.model`): `mock` or the Claude model id.
+    fn model_id(&self) -> String;
     /// Cost estimate checked against the monthly budget before a run starts.
     fn estimate_run_cost(&self, req: &RunRequest) -> Decimal;
     /// Cost estimate checked against the monthly budget before a chat reply.
@@ -323,6 +325,10 @@ const CHAT_COST: Decimal = dec!(0.01);
 impl AgentEngine for MockEngine {
     fn model_label(&self) -> String {
         "mock deterministico".into()
+    }
+
+    fn model_id(&self) -> String {
+        "mock".into()
     }
 
     fn estimate_run_cost(&self, _req: &RunRequest) -> Decimal {
@@ -998,7 +1004,9 @@ mod tests {
     fn engine_selection_follows_provider_key_and_privacy_mode() {
         let mut config = Config::for_tests("postgres://unused");
         let label = |c: &Config, m: &str| select(c, PrivacyMode::parse(m)).model_label();
+        let id = |c: &Config, m: &str| select(c, PrivacyMode::parse(m)).model_id();
         assert_eq!(label(&config, "cloud_full"), "mock deterministico");
+        assert_eq!(id(&config, "cloud_full"), "mock");
 
         config.ai_provider = "anthropic".into();
         // No key: the mock, whatever the mode.
@@ -1007,6 +1015,8 @@ mod tests {
         config.anthropic_api_key = Some("sk-test".into());
         config.ai_model = "claude-sonnet-5-5".into();
         assert_eq!(label(&config, "cloud_full"), "claude-sonnet-5-5 · cloud completo");
+        assert_eq!(id(&config, "cloud_full"), "claude-sonnet-5-5");
+        assert_eq!(id(&config, "on_device"), "mock");
         assert_eq!(label(&config, "cloud_anonymized"), "claude-sonnet-5-5 · cloud anonimizzato");
         // Unknown modes are treated as anonymized, on_device never reaches the cloud.
         assert_eq!(label(&config, "something"), "claude-sonnet-5-5 · cloud anonimizzato");

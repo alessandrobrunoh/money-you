@@ -19,6 +19,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub status: String,
     pub created_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub skip_reason: Option<String>,
     #[sea_orm(has_many)]
     pub agent_runs: HasMany<super::agent_runs::Entity>,
     #[sea_orm(

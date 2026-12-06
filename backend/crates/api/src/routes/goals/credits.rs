@@ -3,9 +3,8 @@
 //!
 //! - Each goal gets the monthly amount its funding sources earmark on that plan item. When the sources earmark more
 //!   than the item's amount, the amount is split in proportion to the sources (cents preserved on the last goal).
-//! - The contribution carries `monthly_run_item_id`, so an item credits a goal at most once (unique index). That index
-//!   allows one row per item: when an item funds several goals the first row carries the link and the others are
-//!   tagged in their note with [`RUN_ITEM_TAG`] (stripped from the DTO).
+//! - Every contribution carries its `monthly_run_item_id`, so an item credits each goal at most once (unique index
+//!   on `(monthly_run_item_id, goal_id)`): done/undo/redo is idempotent even when two requests race.
 
 use std::collections::HashMap;
 
@@ -13,17 +12,14 @@ use chrono::{NaiveDate, Utc};
 use entity::{goal_contributions, goal_funding_sources, goals, monthly_run_items};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
+    QuerySelect, Set, sea_query::OnConflict,
 };
 use serde_json::json;
 use uuid::Uuid;
 
 use super::achieved_at;
 use crate::{audit, authz::AccountCtx, domain::valuation::money, error::ApiResult};
-
-/// Note tag linking extra contributions to their monthly run item: `[voce:<uuid>]`.
-pub const RUN_ITEM_TAG: &str = "[voce:";
 
 /// One goal's share of a done item.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,26 +63,6 @@ pub fn split_credit(item_amount: Decimal, sources: &[(Uuid, Decimal)]) -> Vec<Cr
     credits
 }
 
-fn tag(item_id: Uuid) -> String {
-    format!("{RUN_ITEM_TAG}{item_id}]")
-}
-
-/// The monthly run item a tagged note points to.
-pub fn tagged_item(note: Option<&str>) -> Option<Uuid> {
-    let start = note?.rfind(RUN_ITEM_TAG)? + RUN_ITEM_TAG.len();
-    let rest = &note?[start..];
-    rest.strip_suffix(']')?.parse().ok()
-}
-
-/// The note without its tag.
-pub fn visible_note(note: Option<String>) -> Option<String> {
-    let note = note?;
-    match note.rfind(RUN_ITEM_TAG) {
-        Some(i) => Some(note[..i].trim_end().to_owned()).filter(|n| !n.is_empty()),
-        None => Some(note),
-    }
-}
-
 /// Contributions created by a monthly run item on this account's goals.
 async fn contributions_of(
     db: &DatabaseTransaction,
@@ -105,11 +81,7 @@ async fn contributions_of(
     }
     Ok(goal_contributions::Entity::find()
         .filter(goal_contributions::Column::GoalId.is_in(goal_ids))
-        .filter(
-            Condition::any()
-                .add(goal_contributions::Column::MonthlyRunItemId.eq(item_id))
-                .add(goal_contributions::Column::Note.ends_with(tag(item_id))),
-        )
+        .filter(goal_contributions::Column::MonthlyRunItemId.eq(item_id))
         .order_by_asc(goal_contributions::Column::CreatedAt)
         .all(db)
         .await?)
@@ -153,24 +125,33 @@ pub async fn credit_run_item(
     let credits = split_credit(item.amount, &sources);
 
     let day = Utc::now().date_naive();
-    let base_note = format!("Piano del mese {} · {}", month.format("%m/%Y"), item.label);
+    let note = format!("Piano del mese {} · {}", month.format("%m/%Y"), item.label);
     let mut credited = Vec::with_capacity(credits.len());
-    for (i, credit) in credits.iter().enumerate() {
+    for credit in &credits {
         let goal = goals::Entity::find_by_id(credit.goal_id).lock_exclusive().one(db).await?;
         let Some(goal) = goal else { continue };
-        let note = if i == 0 { base_note.clone() } else { format!("{base_note} {}", tag(item.id)) };
-        goal_contributions::ActiveModel {
+        let inserted = goal_contributions::Entity::insert(goal_contributions::ActiveModel {
             id: Set(Uuid::now_v7()),
             goal_id: Set(goal.id),
             day: Set(day),
             amount: Set(credit.amount),
-            note: Set(Some(note)),
+            note: Set(Some(note.clone())),
             created_by: Set(Some(ctx.person_id())),
             created_at: Set(Utc::now().into()),
-            monthly_run_item_id: Set((i == 0).then_some(item.id)),
-        }
-        .insert(db)
+            monthly_run_item_id: Set(Some(item.id)),
+        })
+        .on_conflict(
+            OnConflict::columns([goal_contributions::Column::MonthlyRunItemId, goal_contributions::Column::GoalId])
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(db)
         .await?;
+        if inserted == 0 {
+            // A concurrent request credited this goal for the item first.
+            credited.push(goal.id);
+            continue;
+        }
         let saved = goal.saved_amount + credit.amount;
         let achieved = achieved_at(&goal, saved, goal.target_amount);
         let just_reached = goal.achieved_at.is_none() && achieved.is_some();
@@ -234,15 +215,5 @@ mod tests {
         assert_eq!(amounts, vec![dec!(33.33), dec!(33.33), dec!(33.34)]);
         assert!(split_credit(dec!(-50), &[(a, dec!(10))]).is_empty());
         assert!(split_credit(dec!(50), &[(a, dec!(0))]).is_empty());
-    }
-
-    #[test]
-    fn tags_round_trip_and_are_hidden() {
-        let id = Uuid::now_v7();
-        let note = format!("Piano del mese 12/2026 · ETF {}", tag(id));
-        assert_eq!(tagged_item(Some(&note)), Some(id));
-        assert_eq!(visible_note(Some(note)), Some("Piano del mese 12/2026 · ETF".into()));
-        assert_eq!(tagged_item(Some("nota")), None);
-        assert_eq!(visible_note(Some("nota".into())), Some("nota".into()));
     }
 }

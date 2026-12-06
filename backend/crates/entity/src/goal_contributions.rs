@@ -9,6 +9,7 @@ use serde::Serialize;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    #[sea_orm(unique_key = "goal_contributions_run_item_goal_key")]
     pub goal_id: Uuid,
     pub day: Date,
     #[sea_orm(column_type = "Decimal(Some((18, 4)))")]
@@ -17,6 +18,7 @@ pub struct Model {
     pub note: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
+    #[sea_orm(unique_key = "goal_contributions_run_item_goal_key")]
     pub monthly_run_item_id: Option<Uuid>,
     #[sea_orm(
         belongs_to,

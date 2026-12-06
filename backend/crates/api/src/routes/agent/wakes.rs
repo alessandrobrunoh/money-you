@@ -2,25 +2,29 @@
 //!
 //! Times are judged in the household's time zone (`agent_settings.timezone`, default `Europe/Rome`): with quiet
 //! hours 22:00–07:00 a wake at `2026-12-07T22:30:00Z` (23:30 in Rome) is refused, and "per day" means the local
-//! day there. Scheduled wakes of automations are created by [`super::jobs::run_due_wakes`].
+//! day there. Scheduled wakes of automations are created by [`super::jobs::run_due_wakes`]; an automation has at
+//! most one pending wake (unique partial index), so creating a second one answers 409.
+//!
+//! `PATCH /agent/wakes/{id}` moves a pending wake (`scheduledAt`, also accepted as `scheduledFor`) or renames it
+//! (`label`), with the same checks as creating one.
 
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{delete, get},
+    routing::get,
 };
 use chrono::{DateTime, Duration, FixedOffset, Utc};
-use entity::{automations, wakes};
+use entity::{agent_settings, automations, wakes};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
+    QueryOrder, Set, SqlErr, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use validator::Validate;
 
-use super::shared::{self, fmt_time, validation};
+use super::shared::{self, AgentScope, fmt_time, validation};
 use crate::{
     auth::AuthUser,
     error::{ApiError, ApiResult},
@@ -28,7 +32,9 @@ use crate::{
 };
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/agent/wakes", get(list).post(create)).route("/agent/wakes/{id}", delete(cancel))
+    Router::new()
+        .route("/agent/wakes", get(list).post(create))
+        .route("/agent/wakes/{id}", axum::routing::patch(update).delete(cancel))
 }
 
 #[derive(Debug, Serialize)]
@@ -41,6 +47,9 @@ pub struct WakeDto {
     pub label: String,
     pub scheduled_at: DateTime<FixedOffset>,
     pub status: String,
+    /// Why the scheduler did not run a `skipped` wake: `paused`, `quiet_hours`, `daily_limit`, `budget`, `missed`,
+    /// `automation_disabled`, `invalid_rule`, `no_person`, `no_access`, `stale` or `error`.
+    pub skip_reason: Option<String>,
     pub created_at: DateTime<FixedOffset>,
 }
 
@@ -53,6 +62,7 @@ impl From<wakes::Model> for WakeDto {
             label: w.label,
             scheduled_at: w.scheduled_at,
             status: w.status,
+            skip_reason: w.skip_reason,
             created_at: w.created_at,
         }
     }
@@ -73,6 +83,15 @@ pub struct CreateWake {
     /// `manual` (default) or `scheduled` (needs `automationId`).
     pub kind: Option<String>,
     pub automation_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateWake {
+    #[validate(length(min = 1, max = 120))]
+    pub label: Option<String>,
+    #[serde(alias = "scheduledFor")]
+    pub scheduled_at: Option<DateTime<FixedOffset>>,
 }
 
 /// Wakes in `[from, to)`; default from now for 7 days.
@@ -121,21 +140,142 @@ async fn create(
         }
         _ => return Err(validation("kind", "must be `manual` or `scheduled`")),
     }
-    if req.scheduled_at <= Utc::now() {
-        return Err(validation("scheduledAt", "must be in the future"));
-    }
+    ensure_future(req.scheduled_at)?;
     let scope = shared::scope(&state.db, &user).await?;
     if let Some(aid) = req.automation_id {
-        automations::Entity::find_by_id(aid)
-            .filter(automations::Column::HouseholdId.eq(scope.household_id()))
-            .one(&state.db)
-            .await?
-            .filter(|a| scope.sees(a.account_id))
-            .ok_or(ApiError::NotFound("automation"))?;
+        ensure_automation_visible(&state.db, &scope, aid).await?;
     }
     let settings = shared::load_settings(&state.db, scope.household_id()).await?;
-    let tz = shared::household_tz(&settings);
     let at = req.scheduled_at.with_timezone(&Utc);
+    ensure_not_quiet(&settings, at)?;
+
+    let txn = state.db.begin().await?;
+    ensure_day_has_room(&txn, &scope, &settings, at, None).await?;
+    let wake = wakes::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        household_id: Set(scope.household_id()),
+        automation_id: Set(req.automation_id),
+        kind: Set(kind.into()),
+        label: Set(req.label.trim().to_owned()),
+        scheduled_at: Set(req.scheduled_at),
+        status: Set("pending".into()),
+        created_at: Set(Utc::now().into()),
+        skip_reason: Set(None),
+    }
+    .insert(&txn)
+    .await
+    .map_err(pending_conflict)?;
+    let dto = WakeDto::from(wake);
+    shared::audit_household(&txn, &scope, None, "agent.wake_created", Some(dto.id), serde_json::to_value(&dto).ok())
+        .await?;
+    txn.commit().await?;
+    Ok((StatusCode::CREATED, Json(dto)))
+}
+
+/// Move or rename a pending wake. A wake that already ran, was skipped or cancelled is history: 409.
+async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(req): Json<UpdateWake>,
+) -> ApiResult<Json<WakeDto>> {
+    req.validate()?;
+    let label = req.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
+    if req.label.is_some() && label.is_none() {
+        return Err(validation("label", "non può essere vuota"));
+    }
+    if label.is_none() && req.scheduled_at.is_none() {
+        return Err(ApiError::BadRequest("indica almeno `label` o `scheduledAt`".into()));
+    }
+    let scope = shared::scope(&state.db, &user).await?;
+    let wake = find_wake(&state.db, &scope, id).await?;
+    if let Some(aid) = wake.automation_id {
+        ensure_automation_visible(&state.db, &scope, aid).await?;
+    }
+    ensure_pending(&wake)?;
+
+    let txn = state.db.begin().await?;
+    let mut update =
+        wakes::Entity::update_many().filter(wakes::Column::Id.eq(wake.id)).filter(wakes::Column::Status.eq("pending"));
+    if let Some(at) = req.scheduled_at {
+        ensure_future(at)?;
+        let settings = shared::load_settings(&txn, scope.household_id()).await?;
+        let utc = at.with_timezone(&Utc);
+        ensure_not_quiet(&settings, utc)?;
+        ensure_day_has_room(&txn, &scope, &settings, utc, Some(wake.id)).await?;
+        update = update.col_expr(wakes::Column::ScheduledAt, Expr::value(at));
+    }
+    if let Some(label) = label {
+        update = update.col_expr(wakes::Column::Label, Expr::value(label.to_owned()));
+    }
+    // Guarded on `pending`: the scheduler may have claimed the wake since it was read.
+    if update.exec(&txn).await?.rows_affected != 1 {
+        return Err(ApiError::Conflict("la sveglia è già partita".into()));
+    }
+    let saved = wakes::Entity::find_by_id(wake.id).one(&txn).await?.ok_or(ApiError::NotFound("wake"))?;
+    let before = WakeDto::from(wake);
+    let dto = WakeDto::from(saved);
+    shared::audit_household(
+        &txn,
+        &scope,
+        None,
+        "agent.wake_updated",
+        Some(dto.id),
+        Some(serde_json::json!({
+            "before": { "label": before.label, "scheduledAt": before.scheduled_at },
+            "after": { "label": dto.label, "scheduledAt": dto.scheduled_at },
+        })),
+    )
+    .await?;
+    txn.commit().await?;
+    Ok(Json(dto))
+}
+
+/// Cancel a pending wake. Wakes that already ran (or were skipped) are history: 409.
+async fn cancel(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let scope = shared::scope(&state.db, &user).await?;
+    let wake = find_wake(&state.db, &scope, id).await?;
+    ensure_pending(&wake)?;
+    let mut am = wake.into_active_model();
+    am.status = Set("cancelled".into());
+    let txn = state.db.begin().await?;
+    let saved = am.update(&txn).await?;
+    shared::audit_household(&txn, &scope, None, "agent.wake_cancelled", Some(saved.id), None).await?;
+    txn.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- checks shared by create and update ----------
+
+async fn find_wake(db: &impl ConnectionTrait, scope: &AgentScope, id: Uuid) -> ApiResult<wakes::Model> {
+    wakes::Entity::find_by_id(id)
+        .filter(wakes::Column::HouseholdId.eq(scope.household_id()))
+        .one(db)
+        .await?
+        .ok_or(ApiError::NotFound("wake"))
+}
+
+fn ensure_pending(wake: &wakes::Model) -> ApiResult<()> {
+    if wake.status == "pending" { Ok(()) } else { Err(ApiError::Conflict(format!("wake is {}", wake.status))) }
+}
+
+fn ensure_future(at: DateTime<FixedOffset>) -> ApiResult<()> {
+    if at <= Utc::now() { Err(validation("scheduledAt", "must be in the future")) } else { Ok(()) }
+}
+
+/// The automation exists in the household and the caller may use the agent on its account; 404 otherwise.
+async fn ensure_automation_visible(db: &impl ConnectionTrait, scope: &AgentScope, id: Uuid) -> ApiResult<()> {
+    automations::Entity::find_by_id(id)
+        .filter(automations::Column::HouseholdId.eq(scope.household_id()))
+        .one(db)
+        .await?
+        .filter(|a| scope.sees(a.account_id))
+        .ok_or(ApiError::NotFound("automation"))?;
+    Ok(())
+}
+
+fn ensure_not_quiet(settings: &agent_settings::Model, at: DateTime<Utc>) -> ApiResult<()> {
+    let tz = shared::household_tz(settings);
     if shared::in_quiet_hours(at.with_timezone(&tz).time(), settings.quiet_from, settings.quiet_to) {
         return Err(validation(
             "scheduledAt",
@@ -147,54 +287,38 @@ async fn create(
             ),
         ));
     }
+    Ok(())
+}
 
-    let txn = state.db.begin().await?;
-    let (day_start, day_end) = shared::local_day_bounds(at, tz);
-    let that_day = wakes::Entity::find()
+/// The local day of `at` still has room under `max_wakes_per_day` (not counting `except`, the wake being moved).
+async fn ensure_day_has_room(
+    db: &impl ConnectionTrait,
+    scope: &AgentScope,
+    settings: &agent_settings::Model,
+    at: DateTime<Utc>,
+    except: Option<Uuid>,
+) -> ApiResult<()> {
+    let (day_start, day_end) = shared::local_day_bounds(at, shared::household_tz(settings));
+    let mut query = wakes::Entity::find()
         .filter(wakes::Column::HouseholdId.eq(scope.household_id()))
         .filter(wakes::Column::Status.is_in(["pending", "running", "done"]))
         .filter(wakes::Column::ScheduledAt.gte(day_start))
-        .filter(wakes::Column::ScheduledAt.lt(day_end))
-        .count(&txn)
-        .await?;
-    if that_day >= settings.max_wakes_per_day.max(0) as u64 {
+        .filter(wakes::Column::ScheduledAt.lt(day_end));
+    if let Some(id) = except {
+        query = query.filter(wakes::Column::Id.ne(id));
+    }
+    if query.count(db).await? >= settings.max_wakes_per_day.max(0) as u64 {
         return Err(ApiError::Conflict(format!("max {} wakes per day already reached", settings.max_wakes_per_day)));
     }
-    let wake = wakes::ActiveModel {
-        id: Set(Uuid::now_v7()),
-        household_id: Set(scope.household_id()),
-        automation_id: Set(req.automation_id),
-        kind: Set(kind.into()),
-        label: Set(req.label.trim().to_owned()),
-        scheduled_at: Set(req.scheduled_at),
-        status: Set("pending".into()),
-        created_at: Set(Utc::now().into()),
-    }
-    .insert(&txn)
-    .await?;
-    let dto = WakeDto::from(wake);
-    shared::audit_household(&txn, &scope, None, "agent.wake_created", Some(dto.id), serde_json::to_value(&dto).ok())
-        .await?;
-    txn.commit().await?;
-    Ok((StatusCode::CREATED, Json(dto)))
+    Ok(())
 }
 
-/// Cancel a pending wake. Wakes that already ran (or were skipped) are history: 409.
-async fn cancel(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    let scope = shared::scope(&state.db, &user).await?;
-    let wake = wakes::Entity::find_by_id(id)
-        .filter(wakes::Column::HouseholdId.eq(scope.household_id()))
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound("wake"))?;
-    if wake.status != "pending" {
-        return Err(ApiError::Conflict(format!("wake is {}", wake.status)));
+/// A second pending wake for the same automation hits `wakes_one_pending_per_automation_key`: 409.
+fn pending_conflict(e: DbErr) -> ApiError {
+    match e.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(_)) => {
+            ApiError::Conflict("questa automazione ha già una sveglia in programma".into())
+        }
+        _ => e.into(),
     }
-    let mut am = wake.into_active_model();
-    am.status = Set("cancelled".into());
-    let txn = state.db.begin().await?;
-    let saved = am.update(&txn).await?;
-    shared::audit_household(&txn, &scope, None, "agent.wake_cancelled", Some(saved.id), None).await?;
-    txn.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
 }

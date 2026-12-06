@@ -2,20 +2,22 @@
 //!
 //! Personal entries (`person_id` = caller) belong to the caller. Household-wide entries have no person; their
 //! author is `created_by`. Rows written before that column existed carry the author in `source` as
-//! `user:<person id>` and are still honoured. The caller may delete their own entries and the household-wide ones
-//! they created; household admins may also delete any household-wide entry.
+//! `user:<person id>` and are still honoured. The caller may edit (`PATCH`: `text`, `kind`) and delete their own
+//! entries and the household-wide ones they created; household admins may also edit and delete any household-wide
+//! entry.
 
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{delete, get},
+    routing::{get, patch},
 };
 use chrono::{DateTime, FixedOffset, Utc};
 use entity::memory_entries;
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait, sea_query::Condition,
+    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set, TransactionTrait,
+    sea_query::Condition,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -29,7 +31,9 @@ use crate::{
 };
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/agent/memory", get(list).post(create)).route("/agent/memory/{id}", delete(remove))
+    Router::new()
+        .route("/agent/memory", get(list).post(create))
+        .route("/agent/memory/{id}", patch(update).delete(remove))
 }
 
 #[derive(Debug, Serialize)]
@@ -59,11 +63,28 @@ pub struct CreateMemory {
     pub scope: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateMemory {
+    pub kind: Option<String>,
+    #[validate(length(min = 1, max = 500))]
+    pub text: Option<String>,
+}
+
+fn validate_kind(kind: &str) -> ApiResult<()> {
+    if matches!(kind, "preference" | "pattern" | "fact") {
+        Ok(())
+    } else {
+        Err(validation("kind", "must be preference, pattern or fact"))
+    }
+}
+
 /// How rows written before `created_by` existed named their author.
 fn legacy_author_tag(person_id: Uuid) -> String {
     format!("user:{person_id}")
 }
 
+/// Who may edit or delete an entry: its owner (personal), its author or a household admin (household-wide).
 fn can_delete(scope: &AgentScope, m: &memory_entries::Model) -> bool {
     match m.person_id {
         Some(p) => p == scope.person_id(),
@@ -114,9 +135,7 @@ async fn create(
     Json(req): Json<CreateMemory>,
 ) -> ApiResult<(StatusCode, Json<MemoryDto>)> {
     req.validate()?;
-    if !matches!(req.kind.as_str(), "preference" | "pattern" | "fact") {
-        return Err(validation("kind", "must be preference, pattern or fact"));
-    }
+    validate_kind(&req.kind)?;
     let household_wide = match req.scope.as_deref() {
         None | Some("personal") => false,
         Some("household") => true,
@@ -142,8 +161,9 @@ async fn create(
     Ok((StatusCode::CREATED, Json(to_dto(&scope, saved))))
 }
 
-async fn remove(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    let scope = shared::scope(&state.db, &user).await?;
+/// An entry the caller may change; 404 for another person's personal entry, 403 when only its author or an admin
+/// may.
+async fn editable_entry(state: &AppState, scope: &AgentScope, id: Uuid) -> ApiResult<memory_entries::Model> {
     let entry = memory_entries::Entity::find_by_id(id)
         .filter(memory_entries::Column::HouseholdId.eq(scope.household_id()))
         .one(&state.db)
@@ -151,9 +171,50 @@ async fn remove(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uu
         // Another person's personal memory is not even visible.
         .filter(|m| m.person_id.is_none_or(|p| p == scope.person_id()))
         .ok_or(ApiError::NotFound("memory entry"))?;
-    if !can_delete(&scope, &entry) {
+    if !can_delete(scope, &entry) {
         return Err(ApiError::forbidden("memory.author"));
     }
+    Ok(entry)
+}
+
+/// Correct an entry in place (`text`, `kind`); its scope, source and author stay.
+async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(req): Json<UpdateMemory>,
+) -> ApiResult<Json<MemoryDto>> {
+    req.validate()?;
+    if let Some(kind) = &req.kind {
+        validate_kind(kind)?;
+    }
+    let text = req.text.as_deref().map(str::trim);
+    if text.is_some_and(str::is_empty) {
+        return Err(validation("text", "non può essere vuoto"));
+    }
+    if text.is_none() && req.kind.is_none() {
+        return Err(ApiError::BadRequest("indica almeno `text` o `kind`".into()));
+    }
+    let scope = shared::scope(&state.db, &user).await?;
+    let entry = editable_entry(&state, &scope, id).await?;
+    let mut am = entry.into_active_model();
+    if let Some(kind) = req.kind {
+        am.kind = Set(kind);
+    }
+    if let Some(text) = text {
+        am.text = Set(text.to_owned());
+    }
+    let txn = state.db.begin().await?;
+    let saved = am.update(&txn).await?;
+    // Like deletion, the text stays out of the audit trail.
+    shared::audit_household(&txn, &scope, None, "agent.memory_updated", Some(saved.id), None).await?;
+    txn.commit().await?;
+    Ok(Json(to_dto(&scope, saved)))
+}
+
+async fn remove(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let scope = shared::scope(&state.db, &user).await?;
+    let entry = editable_entry(&state, &scope, id).await?;
     let txn = state.db.begin().await?;
     memory_entries::Entity::delete_by_id(entry.id).exec(&txn).await?;
     // The text is not copied into the audit trail: forgetting must really forget.

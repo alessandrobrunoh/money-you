@@ -289,6 +289,7 @@ async fn wakes(
             scheduled_at: Set(ts(day, h, m)),
             status: Set(status.into()),
             created_at: Set(ts(day.pred_opt().unwrap_or(day), 22, 0)),
+            ..Default::default()
         }
         .insert(db)
         .await?;
