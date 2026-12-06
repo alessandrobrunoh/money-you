@@ -167,6 +167,23 @@ export class MarketDetailPage {
     }
   }
 
+  /** Id of the alert being deleted. */
+  protected readonly deleting = signal<string | null>(null);
+
+  protected async deleteAlert(id: string): Promise<void> {
+    if (this.deleting()) return;
+    this.alertError.set('');
+    this.deleting.set(id);
+    try {
+      await this.market.deleteAlert(id);
+      this.status.set('Avviso eliminato');
+    } catch (err) {
+      this.alertError.set(errorMessage(err));
+    } finally {
+      this.deleting.set(null);
+    }
+  }
+
   // ----- New alert sheet -----
   protected readonly sheetOpen = signal(false);
   protected readonly newKind = signal<'below' | 'above'>('below');

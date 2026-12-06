@@ -85,6 +85,11 @@ export class MarketDetailApi {
     this.alertsRes.reload();
   }
 
+  async deleteAlert(id: string): Promise<void> {
+    await this.client.delete(`/accounts/${this.accountId()}/alerts/${id}`);
+    this.alertsRes.reload();
+  }
+
   reloadAlerts(): void {
     this.alertsRes.reload();
   }

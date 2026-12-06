@@ -64,6 +64,16 @@
         @for (al of alertRows(); track al.trackKey) {
           <mu-list-item [headline]="al.headline" [supporting]="al.note">
             <mu-list-icon leading [icon]="al.icon" [shape]="al.shape" [tone]="al.tone" />
+            @if (market.canWrite()) {
+              <button
+                trailing
+                mu-icon-button
+                icon="delete"
+                [label]="'Elimina avviso ' + al.headline"
+                [disabled]="deleting() === al.id"
+                (click)="deleteAlert(al.id)"
+              ></button>
+            }
             <mu-switch trailing [label]="al.headline" [checked]="al.enabled" [disabled]="!market.canWrite()"
                        (checkedChange)="toggleAlert(al.id, $event)" />
           </mu-list-item>
