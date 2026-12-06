@@ -1,4 +1,80 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">4.6</p>
-  <h1 class="mu-headline-m">Ribilancia</h1>
-</section>
+<mu-top-app-bar
+  variant="large"
+  titleSize="m"
+  title="Ribilancia il patrimonio"
+  subtitle="Versamento di dicembre · invece del piano standard"
+/>
+
+<mu-page>
+  <mu-card tone="primary" [radius]="36" [padding]="22" class="hero">
+    <mu-amount [value]="amount" size="xl" />
+
+    <mu-button-group label="Come ribilanciare" tone="glass" [options]="modeOptions" [(value)]="mode" />
+
+    <div class="scores">
+      <div class="score">
+        <mu-progress-ring
+          [value]="scoreNow"
+          [size]="80"
+          color="var(--mu-outline)"
+          trackColor="var(--mu-surface-container-lowest)"
+          ariaLabel="Aderenza ora"
+        >
+          <span class="score-now">{{ scoreNow }}</span>
+        </mu-progress-ring>
+        <span class="mu-label-m">Ora</span>
+      </div>
+      <mu-list-icon icon="arrow_forward" tone="primary" filled [size]="40" aria-hidden="true" />
+      <div class="score">
+        <mu-progress-ring
+          [value]="scenario().after"
+          [size]="96"
+          color="var(--mu-success)"
+          trackColor="var(--mu-surface-container-lowest)"
+          ariaLabel="Aderenza dopo il ribilanciamento"
+        >
+          <span class="score-after">{{ scenario().after }}</span>
+        </mu-progress-ring>
+        <span class="mu-label-m">Dopo</span>
+      </div>
+    </div>
+  </mu-card>
+
+  <mu-callout tone="primary" icon="stars">{{ scenario().note }}</mu-callout>
+
+  <mu-section-header title="Cosa fare, piattaforma per piattaforma" />
+
+  @for (p of platforms(); track p.id) {
+    <mu-card [radius]="28" [gap]="10">
+      <div class="platform-head">
+        <mu-avatar [initials]="p.initials" [label]="p.name" [shape]="p.shape" [tone]="p.tone" filled [size]="36" />
+        <h2 class="mu-title-m">{{ p.name }}</h2>
+        <span class="platform-total">{{ p.total | euro }}</span>
+      </div>
+      <mu-list surface="lowest" [radius]="16">
+        @for (a of p.actions; track a.id) {
+          <mu-list-item
+            [headline]="a.label"
+            headlineStyle="dense"
+            [value]="(a.amount < 0 ? -a.amount : a.amount) | euro"
+            [valueTone]="a.amount < 0 ? 'error' : 'default'"
+            valueSize="s"
+          >
+            <mu-checkbox
+              trailing
+              [label]="a.label"
+              [checked]="executed().has(a.id)"
+              (checkedChange)="setExecuted(a.id, $event)"
+            />
+          </mu-list-item>
+        }
+      </mu-list>
+    </mu-card>
+  }
+</mu-page>
+
+<mu-bottom-actions>
+  <button mu-button size="l" full [icon]="allExecuted() ? 'event_available' : 'done_all'" (click)="markAll()">
+    {{ allExecuted() ? 'Fatto · torna al piano del mese' : 'Segna tutto come eseguito' }}
+  </button>
+</mu-bottom-actions>

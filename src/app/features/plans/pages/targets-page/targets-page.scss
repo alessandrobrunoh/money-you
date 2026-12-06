@@ -1,9 +1,108 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
+.summary {
+  color: var(--mu-on-primary-container);
+}
+
+.legend {
+  flex: 1 1 0;
+}
+
+.donut-value {
+  font-size: 16px;
+  line-height: normal;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-surface);
+
+  &.off {
+    color: var(--mu-error);
+  }
+}
+
+.donut-label {
+  font-size: 12px;
+  line-height: normal;
+  letter-spacing: 0.3px;
+  color: var(--mu-on-surface-variant);
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 4px;
+
+  h2 {
+    flex: 1 1 0;
+    margin: 0;
+    line-height: normal;
+  }
+}
+
+.group-pct {
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--mu-surface-container-lowest);
+  font-size: 14px;
+  line-height: normal;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+
+.target {
+  display: flex;
+  flex-direction: column;
+
+  mu-slider {
+    padding-block: 4px;
+  }
+}
+
+.target-row {
+  display: flex;
+  justify-content: space-between;
   gap: 8px;
+  font-size: 14px;
+  line-height: normal;
+  letter-spacing: 0.2px;
+}
+
+.target-value {
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-primary);
+}
+
+/* 4.5 Trading slider is drawn in secondary */
+.secondary-slider mu-slider {
+  --mu-primary: var(--mu-secondary);
+}
+
+.tolerance-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.tolerance-text {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  h2,
+  span {
+    margin: 0;
+    line-height: normal;
+  }
+}
+
+.tolerance-value {
+  font-size: 22px;
+  line-height: normal;
+  font-weight: 700;
 }

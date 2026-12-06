@@ -1,4 +1,69 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">4.3</p>
-  <h1 class="mu-headline-m">Approva piano</h1>
-</section>
+<mu-top-app-bar variant="large" titleSize="m" eyebrow="PASSO 3 DI 3" title="Approva il nuovo piano" />
+
+<mu-page>
+  <div class="compare">
+    <div class="version current">
+      <span class="mu-label-m">V3 ATTIVO</span>
+      <span class="mu-title-m version-name">Crescita 2026</span>
+    </div>
+    <mu-list-icon icon="arrow_forward" [size]="40" aria-hidden="true" />
+    <div class="version next">
+      <span class="mu-label-m version-eyebrow">V4 NUOVO</span>
+      <span class="mu-title-m version-name">Globale + Nasdaq</span>
+    </div>
+  </div>
+
+  <mu-section-header title="Cosa cambia" />
+
+  <mu-list>
+    @for (c of changes; track c.label) {
+      <mu-list-item [headline]="c.label" headlineStyle="dense" [value]="c.pct | pct: { decimals: 0 }" valueSize="s">
+        <mu-badge trailing [tone]="c.delta > 0 ? 'success' : 'error'" class="delta">
+          {{ c.delta | num: { signed: true } }}
+        </mu-badge>
+      </mu-list-item>
+    }
+  </mu-list>
+
+  <mu-section-header title="Effetti stimati" />
+
+  <mu-stat-grid>
+    @for (e of effects; track e.label) {
+      <mu-stat-tile tone="success" [label]="e.label" [sub]="e.was">
+        <span value class="effect-value">{{ e.value }}</span>
+      </mu-stat-tile>
+    }
+  </mu-stat-grid>
+
+  <mu-list class="notes">
+    @for (n of notes; track n.icon) {
+      <mu-list-item [headline]="n.text" headlineStyle="dense">
+        <mu-list-icon leading [icon]="n.icon" [size]="32" />
+      </mu-list-item>
+    }
+  </mu-list>
+
+  <mu-section-header title="Approvazioni" [count]="approvedCount" />
+
+  <mu-list>
+    @for (a of approvers; track a.name) {
+      <mu-list-item
+        [headline]="a.name"
+        [supporting]="a.note"
+        [supportingTone]="a.approved ? 'success' : 'variant'"
+      >
+        <mu-avatar leading [initials]="a.initials" [label]="a.name" [shape]="a.shape" [tone]="a.tone" filled />
+        @if (a.approved) {
+          <mu-badge trailing tone="success" class="status" aria-label="Approvato">✓</mu-badge>
+        } @else {
+          <mu-badge trailing tone="warning" class="status">In attesa</mu-badge>
+        }
+      </mu-list-item>
+    }
+  </mu-list>
+</mu-page>
+
+<mu-bottom-actions>
+  <a mu-button size="l" full icon="pin" routerLink="/unlock">Approva con PIN</a>
+  <a mu-button="text" size="m" full routerLink="/plans/new">Torna alla bozza</a>
+</mu-bottom-actions>

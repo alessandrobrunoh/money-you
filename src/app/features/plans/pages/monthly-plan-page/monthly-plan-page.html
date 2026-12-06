@@ -1,4 +1,71 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">4.4</p>
-  <h1 class="mu-headline-m">Piano mensile</h1>
-</section>
+<mu-top-app-bar variant="large" [title]="plan.title" [subtitle]="plan.subtitle">
+  <button mu-icon-button icon="more_vert" label="Altre opzioni" (click)="menu.toggle()"></button>
+  <mu-menu #menu [items]="menuItems" align="end" label="Altre opzioni" (itemSelect)="go($event.value)" />
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="primary" [radius]="36" [padding]="22" direction="row" align="center" [gap]="18" class="hero">
+    <mu-progress-ring
+      [value]="progress()"
+      [size]="128"
+      [thickness]="12.8"
+      trackColor="var(--mu-surface-container-lowest)"
+      ariaLabel="Piano del mese completato"
+    >
+      <span class="ring-value">{{ progress() }}%</span>
+      <span class="ring-label">fatto</span>
+    </mu-progress-ring>
+
+    <dl class="stats">
+      <div>
+        <dt>Messi da parte</dt>
+        <dd>{{ doneAmount() | euro: { symbol: 'none' } }} / {{ planned | euro: { symbol: 'suffix' } }}</dd>
+      </div>
+      <div>
+        <dt>Voci fatte</dt>
+        <dd>{{ doneCount() }} su {{ itemCount }}</dd>
+      </div>
+      <div>
+        <dt>Mancano</dt>
+        <dd>{{ plan.daysLeft }} giorni</dd>
+      </div>
+    </dl>
+  </mu-card>
+
+  <mu-callout tone="secondary" icon="info">
+    Esegui il piano attivo «{{ plan.planName }}» · {{ plan.planVersion }}. Per cambiarlo crea una nuova versione da I
+    miei piani.
+  </mu-callout>
+
+  @for (section of sections; track section.id) {
+    <mu-section-header [title]="section.title" [count]="section.total" />
+    <mu-list>
+      @for (item of section.items; track item.id) {
+        @let state = states()[item.id];
+        <button
+          mu-list-item
+          type="button"
+          role="checkbox"
+          [attr.aria-checked]="state === 'done'"
+          [headline]="item.name"
+          [supporting]="item.detail"
+          [supportingTone]="state === 'paused' ? 'warning' : 'variant'"
+          [value]="item.amount | euro: { symbol: 'suffix' }"
+          valueSize="s"
+          [tone]="state === 'done' ? 'default' : 'lowest'"
+          (click)="toggle(item)"
+        >
+          <mu-list-icon leading [icon]="icons[state].icon" [tone]="icons[state].tone" />
+        </button>
+      }
+    </mu-list>
+  }
+
+  <mu-card [radius]="28" [gap]="12">
+    <div class="history-head">
+      <h2 class="mu-title-m">Ultimi 12 mesi</h2>
+      <span class="mu-label-l mu-text-primary">{{ completedMonths() }} su 12 completi</span>
+    </div>
+    <mu-dot-timeline [items]="timeline()" ariaLabel="Ultimi 12 mesi" />
+  </mu-card>
+</mu-page>

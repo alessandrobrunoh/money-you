@@ -1,4 +1,74 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">4.5</p>
-  <h1 class="mu-headline-m">Target</h1>
-</section>
+<mu-top-app-bar variant="large" title="Target" subtitle="Piano mensile · Patrimonio">
+  <button mu-icon-button icon="restart_alt" label="Ripristina i target" (click)="reset()"></button>
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="primary" [radius]="36" [padding]="20" direction="row" align="center" [gap]="16" class="summary">
+    <mu-donut-chart [size]="110" [thickness]="16.5" [gap]="3" [segments]="segments()">
+      <span class="donut-value" [class.off]="!balanced()">{{ pctLabel(total()) }}</span>
+      <span class="donut-label">totale</span>
+    </mu-donut-chart>
+    <mu-plan-legend class="legend" [items]="legend()" [gap]="6" />
+  </mu-card>
+
+  <a mu-button="tonal" size="m" full icon="stars" routerLink="/agent/chat">Chiedi all'agente di rivedere i target</a>
+
+  @for (g of groups; track g.category) {
+    <mu-card [radius]="28" [gap]="6" [class.secondary-slider]="g.category === 'trading'">
+      <div class="group-head">
+        <mu-shape [shape]="g.shape" [size]="28" [color]="g.color" aria-hidden="true" />
+        <h2 class="mu-title-m">{{ g.label }}</h2>
+        <span class="group-pct">{{ pctLabel(groupPct()[g.category]) }}</span>
+      </div>
+
+      @for (item of g.items; track item.id) {
+        @let value = values()[item.id];
+        <div class="target">
+          <div class="target-row">
+            <span [id]="'t-' + item.id">{{ item.label }}</span>
+            <span class="target-value">{{ item.format(value) }}</span>
+          </div>
+          <mu-slider
+            compact
+            [labelledby]="'t-' + item.id"
+            [min]="0"
+            [max]="item.max"
+            [step]="item.step"
+            [format]="item.format"
+            [value]="value"
+            (valueChange)="setValue(item.id, $event)"
+          />
+        </div>
+      }
+    </mu-card>
+  }
+
+  <mu-card tone="secondary" [radius]="28" [gap]="6">
+    <div class="tolerance-head">
+      <div class="tolerance-text">
+        <h2 class="mu-title-m" id="t-tolerance">Soglia di tolleranza</h2>
+        <span class="mu-body-s">Avvisami oltre questa deviazione</span>
+      </div>
+      <span class="tolerance-value">{{ toleranceLabel(tolerance()) }}</span>
+    </div>
+    <mu-slider
+      compact
+      labelledby="t-tolerance"
+      [min]="0"
+      [max]="toleranceConfig.max"
+      [step]="toleranceConfig.step"
+      [format]="toleranceLabel"
+      [(value)]="tolerance"
+    />
+  </mu-card>
+</mu-page>
+
+<mu-bottom-actions>
+  <button mu-button size="l" full [disabled]="!balanced()" (click)="save()">
+    @if (balanced()) {
+      Salva target
+    } @else {
+      Totale {{ pctLabel(total()) }} · porta a 100%
+    }
+  </button>
+</mu-bottom-actions>

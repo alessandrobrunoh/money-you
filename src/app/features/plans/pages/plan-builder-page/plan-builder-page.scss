@@ -1,9 +1,91 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.stepper {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.amount-card {
+  color: var(--mu-on-primary-container);
+}
+
+.amount-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.amount-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.caption {
+  font-size: 12px;
+  line-height: normal;
+  letter-spacing: 0.3px;
+}
+
+.ring-value {
+  font-size: 14px;
+  line-height: normal;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-surface);
+}
+
+.ring-label {
+  font-size: 12px;
+  line-height: normal;
+  letter-spacing: 0.3px;
+  color: var(--mu-on-surface-variant);
+}
+
+.bar {
+  flex-shrink: 0;
+  width: 12px;
+  height: 40px;
+  border-radius: 5px;
+}
+
+.row-bar {
+  width: 190px;
+  max-width: 100%;
+}
+
+.add {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 24px;
+  background: var(--mu-surface);
+  outline: 1px solid var(--mu-outline-variant);
+  outline-offset: -0.5px;
+  color: var(--mu-primary);
+  font-size: 14px;
+  line-height: normal;
+  letter-spacing: 0.2px;
+  text-decoration: none;
+  transition: background-color var(--mu-dur-short) linear;
+
+  &:hover {
+    background: color-mix(in srgb, var(--mu-primary) 8%, var(--mu-surface));
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mu-primary);
+    outline-offset: 2px;
+  }
+
+  span {
+    flex: 1 1 0;
+  }
 }
