@@ -1,11 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
+import { SessionService } from '../../../../core/auth/session';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
-import { CategoryId } from '../../../../core/models/finance';
 import { DonutChart } from '../../../../shared/charts';
-import { formatNumber, formatPercent } from '../../../../shared/format';
+import { formatNumber } from '../../../../shared/format';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { Button } from '../../../../shared/ui/button/button';
+import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { Page } from '../../../../shared/ui/page/page';
@@ -13,15 +15,19 @@ import { Shape } from '../../../../shared/ui/shape/shape';
 import { Slider } from '../../../../shared/ui/slider/slider';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlanLegend, PlanLegendItem } from '../../components/plan-legend/plan-legend';
-import { TARGET_GROUPS, TARGET_TOLERANCE, TargetItem } from '../../data/targets.mock';
+import { StrongAuthSheet, withStrongAuth } from '../../components/strong-auth-sheet/strong-auth-sheet';
+import { categoryColor, categoryShape, pctLabel, targetsSumming100 } from '../../data/plan-view';
+import { PlansApi } from '../../data/plans-api';
 
-/** Percent with decimals only when needed: 38 → "38%", 0.6 → "0,6%". */
-function pctLabel(v: number): string {
-  const rounded = Math.round(v * 10) / 10;
-  return formatPercent(rounded, { decimals: Number.isInteger(rounded) ? 0 : 1 });
-}
+/** Tolerance slider range ("± 2 pt"); the server accepts up to 20. */
+const TOLERANCE = { max: 5, step: 0.5 };
 
-/** 4.5 Target — per-instrument target sliders; the donut, group totals and the store update live. */
+/**
+ * 4.5 Target — portfolio targets per category (D3: the stock, not the monthly flows) and the drift tolerance.
+ * Targets live on plan versions and only drafts can be edited, so saving creates a new version from the active one
+ * with the new targets and submits it: it is in force at once on a single-holder account, otherwise it waits for the
+ * other holders' signatures (4.3).
+ */
 @Component({
   selector: 'mu-targets-page',
   imports: [
@@ -29,6 +35,7 @@ function pctLabel(v: number): string {
     DonutChart,
     BottomActions,
     Button,
+    Callout,
     Card,
     IconButton,
     Page,
@@ -36,6 +43,7 @@ function pctLabel(v: number): string {
     Slider,
     TopAppBar,
     PlanLegend,
+    StrongAuthSheet,
   ],
   templateUrl: './targets-page.html',
   styleUrl: './targets-page.scss',
@@ -44,76 +52,99 @@ function pctLabel(v: number): string {
 export class TargetsPage {
   private readonly store = inject(PortfolioStore);
   private readonly router = inject(Router);
+  private readonly session = inject(SessionService);
+  private readonly api = inject(PlansApi);
+  private readonly auth = viewChild.required(StrongAuthSheet);
 
-  private readonly initialValues = Object.fromEntries(
-    TARGET_GROUPS.flatMap((g) => g.items).map((i) => [i.id, i.value]),
+  private readonly summary = computed(() => this.store.summary());
+  private readonly activePlanId = computed(() => this.summary()?.activePlan?.id ?? null);
+  protected readonly canEdit = computed(() => this.session.can('plan.edit'));
+
+  /** One card per portfolio category, with its slider. */
+  protected readonly groups = computed(() =>
+    (this.summary()?.allocation.categories ?? []).map((c, i) => ({
+      id: c.categoryId,
+      key: c.key,
+      label: c.label,
+      shape: categoryShape(c.key, i),
+      color: categoryColor(c.color),
+      sliderLabel: `Oggi ${pctLabel(c.weightPct)} del patrimonio`,
+    })),
   );
 
-  /** Slider values by item id. */
-  protected readonly values = signal<Record<string, number>>({ ...this.initialValues });
-  protected readonly tolerance = signal(TARGET_TOLERANCE.value);
-  protected readonly toleranceConfig = TARGET_TOLERANCE;
+  private readonly initialValues = computed<Record<string, number>>(() =>
+    Object.fromEntries((this.summary()?.allocation.categories ?? []).map((c) => [c.categoryId, c.targetPct ?? 0])),
+  );
+  private readonly initialTolerance = computed(
+    () => this.summary()?.activePlan?.tolerancePts ?? this.summary()?.allocation.tolerancePts ?? 2,
+  );
 
-  protected readonly groups = TARGET_GROUPS.map((g) => {
-    const cat = this.store.category(g.category);
-    return {
-      ...g,
-      label: g.label ?? cat?.label ?? g.category,
-      color: cat?.color ?? 'var(--mu-primary)',
-      items: g.items.map((i) => ({ ...i, format: (v: number) => this.itemLabel(i, v) })),
-    };
-  });
+  /** Slider values by category id; reset when the active account's portfolio reloads. */
+  protected readonly values = linkedSignal(() => ({ ...this.initialValues() }));
+  protected readonly tolerance = linkedSignal(() => this.initialTolerance());
+  protected readonly toleranceMax = computed(() => Math.max(TOLERANCE.max, this.initialTolerance()));
+  protected readonly toleranceStep = TOLERANCE.step;
 
-  /** Portfolio percent per category from the sliders. */
-  protected readonly groupPct = computed(() => {
-    const v = this.values();
-    const out = {} as Record<CategoryId, number>;
-    for (const g of this.groups) {
-      out[g.category] = g.items.reduce((sum, i) => sum + this.itemPct(i, v[i.id]), 0);
-    }
-    return out;
-  });
-
-  protected readonly total = computed(() =>
-    Math.round(Object.values(this.groupPct()).reduce((a, b) => a + b, 0) * 10) / 10,
+  protected readonly total = computed(
+    () => Math.round(Object.values(this.values()).reduce((a, b) => a + b, 0) * 10) / 10,
   );
   protected readonly balanced = computed(() => Math.abs(this.total() - 100) < 0.05);
 
   protected readonly segments = computed(() =>
-    this.groups.map((g) => ({ value: this.groupPct()[g.category], color: g.color, label: g.label })),
+    this.groups().map((g) => ({ value: this.values()[g.id] ?? 0, color: g.color, label: g.label })),
   );
 
   protected readonly legend = computed<PlanLegendItem[]>(() =>
-    this.groups.map((g) => ({
-      label: g.label,
-      value: pctLabel(this.groupPct()[g.category]),
-      color: g.color,
-    })),
+    this.groups().map((g) => ({ label: g.label, value: pctLabel(this.values()[g.id] ?? 0), color: g.color })),
   );
 
   protected readonly pctLabel = pctLabel;
   protected readonly toleranceLabel = (v: number) => `± ${formatNumber(v, { decimals: Number.isInteger(v) ? 0 : 1 })} pt`;
 
-  protected itemLabel(item: TargetItem, value: number): string {
-    return item.unit === 'months' ? `${value} m` : pctLabel(value);
-  }
+  protected readonly busy = signal(false);
+  protected readonly error = signal<string | null>(null);
+  /** Draft created by a save that did not complete (reused on retry). */
+  private draftId: string | null = null;
 
   protected setValue(id: string, value: number): void {
     this.values.update((v) => ({ ...v, [id]: value }));
   }
 
   protected reset(): void {
-    this.values.set({ ...this.initialValues });
-    this.tolerance.set(TARGET_TOLERANCE.value);
+    this.values.set({ ...this.initialValues() });
+    this.tolerance.set(this.initialTolerance());
   }
 
-  protected save(): void {
-    if (!this.balanced()) return;
-    // Targets are now computed by the server from the active plan; saving them goes through the plans API.
-    void this.router.navigateByUrl('/plans');
-  }
-
-  private itemPct(item: TargetItem, value: number): number {
-    return item.unit === 'months' ? value * (item.pctPerUnit ?? 0) : value;
+  protected async save(): Promise<void> {
+    const account = this.session.activeAccountId();
+    const activeId = this.activePlanId();
+    if (!this.balanced() || this.busy() || !account) return;
+    if (!activeId) {
+      this.error.set('Serve un piano attivo: creane uno da I miei piani.');
+      return;
+    }
+    const targets = targetsSumming100(this.groups().map((g) => ({ categoryId: g.id, targetPct: this.values()[g.id] ?? 0 })));
+    if (!targets) return;
+    this.busy.set(true);
+    this.error.set(null);
+    try {
+      const draftId =
+        this.draftId ?? (await this.api.createDraft(account, { basedOnId: activeId, tolerancePts: this.tolerance() })).id;
+      this.draftId = draftId;
+      await this.api.putTargets(account, draftId, targets);
+      const result = await withStrongAuth(this.auth(), () => this.api.submit(account, draftId));
+      this.draftId = null;
+      if (!result || result.status === 'pending_approval') {
+        // Password step cancelled, or other holders must sign: continue on the approval screen.
+        void this.router.navigate(['/plans/approve'], { queryParams: { id: draftId } });
+        return;
+      }
+      this.store.reload();
+      void this.router.navigateByUrl('/plans');
+    } catch (err) {
+      this.error.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
   }
 }

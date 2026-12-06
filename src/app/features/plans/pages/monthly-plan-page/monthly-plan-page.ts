@@ -1,5 +1,8 @@
+import { formatDate } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
+import { SessionService } from '../../../../core/auth/session';
 import { DotTimeline, ProgressRing, TimelineItem } from '../../../../shared/charts';
 import { EuroPipe, formatEuro } from '../../../../shared/format';
 import { Callout } from '../../../../shared/ui/callout/callout';
@@ -12,22 +15,39 @@ import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { currentMonth, monthName, pctLabel } from '../../data/plan-view';
 import {
-  COMPLETED_MONTHS_BEFORE,
-  MONTHLY_PLAN,
-  MONTHLY_SECTIONS,
-  MonthlyItemState,
-  MonthlyPlanItem,
-  PAST_MONTHS,
-} from '../../data/monthly-plan.mock';
+  PlansApi,
+  currentRunResource,
+  isNoActivePlan,
+  planDetailResource,
+  platformsResource,
+  runHistoryResource,
+} from '../../data/plans-api';
+import { RunItemDto, RunItemState } from '../../data/plans.dto';
 
-const ITEM_ICON: Record<MonthlyItemState, { icon: string; tone: 'success' | 'neutral' | 'warning' }> = {
+const ITEM_ICON: Record<RunItemState, { icon: string; tone: 'success' | 'neutral' | 'warning' }> = {
   done: { icon: 'check', tone: 'success' },
   todo: { icon: 'radio_button_unchecked', tone: 'neutral' },
   paused: { icon: 'pause', tone: 'warning' },
+  skipped: { icon: 'block', tone: 'neutral' },
 };
 
-/** 4.4 Piano di dicembre — checklist of the month; checking items updates totals, ring and timeline. */
+const SECTIONS: { id: string; title: string; kinds: RunItemDto['kind'][] }[] = [
+  { id: 'budget', title: 'Budget', kinds: ['spending'] },
+  { id: 'risparmio', title: 'Risparmio', kinds: ['savings'] },
+  { id: 'investimenti', title: 'Investimenti', kinds: ['investment', 'trading'] },
+  { id: 'ribilancia', title: 'Ribilanciamento', kinds: ['rebalance'] },
+];
+
+interface MonthlyItem {
+  id: string;
+  name: string;
+  detail: string;
+  amount: number;
+}
+
+/** 4.4 Piano del mese — checklist of this month's run; checking an item saves it and updates totals and ring. */
 @Component({
   selector: 'mu-monthly-plan-page',
   imports: [
@@ -51,46 +71,111 @@ const ITEM_ICON: Record<MonthlyItemState, { icon: string; tone: 'success' | 'neu
 })
 export class MonthlyPlanPage {
   private readonly router = inject(Router);
+  private readonly session = inject(SessionService);
+  private readonly api = inject(PlansApi);
 
-  protected readonly plan = MONTHLY_PLAN;
+  private readonly runRes = currentRunResource();
+  private readonly historyRes = runHistoryResource();
+  private readonly platformsRes = platformsResource();
+
+  protected readonly run = computed(() => (this.runRes.hasValue() ? this.runRes.value() : null));
+  private readonly planRes = planDetailResource(() => this.run()?.planVersionId);
+
   protected readonly icons = ITEM_ICON;
+  protected readonly canEdit = computed(() => this.session.can('plan.edit'));
 
-  private readonly initialStates = new Map(
-    MONTHLY_SECTIONS.flatMap((s) => s.items).map((i) => [i.id, i.state] as const),
+  protected readonly noPlan = computed(() => isNoActivePlan(this.runRes.error()));
+  protected readonly loadError = computed(() => {
+    const err = this.runRes.error();
+    return err && !this.noPlan() ? errorMessage(err) : null;
+  });
+
+  private readonly month = computed(() => this.run()?.month ?? currentMonth());
+  protected readonly title = computed(() => `Piano di ${monthName(this.month())}`);
+  protected readonly subtitle = computed(() =>
+    [this.session.me()?.household.name, this.session.activeAccount()?.name].filter(Boolean).join(' · '),
   );
 
-  /** Current state per item id. */
-  protected readonly states = signal<Record<string, MonthlyItemState>>(Object.fromEntries(this.initialStates));
+  /** State each item had when first loaded: unchecking a done item goes back to it (e.g. paused). */
+  private readonly initialStates = new Map<string, RunItemState>();
+  /** Optimistic states while a change is being saved. */
+  private readonly pending = signal<Record<string, RunItemState>>({});
 
-  private readonly items = MONTHLY_SECTIONS.flatMap((s) => s.items);
-
-  protected readonly sections = MONTHLY_SECTIONS.map((s) => ({
-    ...s,
-    total: formatEuro(s.budget, { symbol: 'suffix' }),
-  }));
-
-  protected readonly planned = this.items.reduce((sum, i) => sum + i.amount, 0);
-  protected readonly itemCount = this.items.length;
-
-  protected readonly doneAmount = computed(() => {
-    const st = this.states();
-    return this.items.reduce((sum, i) => sum + (st[i.id] === 'done' ? i.amount : 0), 0);
+  protected readonly states = computed<Record<string, RunItemState>>(() => {
+    const out: Record<string, RunItemState> = {};
+    for (const i of this.run()?.items ?? []) {
+      if (!this.initialStates.has(i.id)) this.initialStates.set(i.id, i.state);
+      out[i.id] = i.state;
+    }
+    return { ...out, ...this.pending() };
   });
-  protected readonly doneCount = computed(() => {
-    const st = this.states();
-    return this.items.filter((i) => st[i.id] === 'done').length;
-  });
-  protected readonly progress = computed(() => Math.round((this.doneAmount() / this.planned) * 100));
 
-  protected readonly timeline = computed<TimelineItem[]>(() => [
-    ...PAST_MONTHS,
-    this.progress() >= 100
-      ? { label: 'D', name: 'dicembre', state: 'done' }
-      : { label: 'D', name: 'dicembre', state: 'current', progress: this.progress() },
-  ]);
-  protected readonly completedMonths = computed(
-    () => COMPLETED_MONTHS_BEFORE + (this.progress() >= 100 ? 1 : 0),
-  );
+  protected readonly sections = computed(() => {
+    const run = this.run();
+    if (!run) return [];
+    const plan = this.planRes.hasValue() ? this.planRes.value() : null;
+    const planItems = new Map((plan?.items ?? []).map((i) => [i.id, i]));
+    const platforms = new Map((this.platformsRes.hasValue() ? this.platformsRes.value() : []).map((p) => [p.id, p.name]));
+    const monthShort = formatDate(`${run.month}-01`, 'MMM', 'it-IT');
+    const detail = (item: RunItemDto): string => {
+      const pi = item.planItemId ? planItems.get(item.planItemId) : undefined;
+      const parts: string[] = [];
+      if (item.kind === 'spending') parts.push('tetto da Budget mensile');
+      else if (pi?.pct) parts.push(pctLabel(pi.pct));
+      else if (item.source === 'rebalance') parts.push('ribilanciamento');
+      else if (item.source === 'manual') parts.push('solo questo mese');
+      const platform = pi?.platformId ? platforms.get(pi.platformId) : undefined;
+      if (platform) parts.push(platform);
+      if (pi?.pacDay) parts.push(`PAC ${pi.pacDay} ${monthShort}`);
+      if (item.state === 'paused') parts.push('in pausa');
+      if (item.state === 'skipped') parts.push('saltata');
+      return parts.join(' · ');
+    };
+    return SECTIONS.map((s) => {
+      const items = run.items.filter((i) => s.kinds.includes(i.kind));
+      const total = items.filter((i) => i.state !== 'skipped').reduce((sum, i) => sum + Math.abs(i.amount), 0);
+      return {
+        id: s.id,
+        title: s.title,
+        total: formatEuro(total, { symbol: 'suffix' }),
+        items: items.map<MonthlyItem>((i) => ({ id: i.id, name: i.label, detail: detail(i), amount: Math.abs(i.amount) })),
+      };
+    }).filter((s) => s.items.length > 0);
+  });
+
+  protected readonly planned = computed(() => this.run()?.progress.planned ?? 0);
+  protected readonly doneAmount = computed(() => this.run()?.progress.done ?? 0);
+  protected readonly doneCount = computed(() => this.run()?.progress.itemsDone ?? 0);
+  protected readonly itemCount = computed(() => this.run()?.progress.itemsTotal ?? 0);
+  protected readonly progress = computed(() => this.run()?.progress.pct ?? 0);
+  protected readonly daysLeft = computed(() => this.run()?.progress.daysLeft ?? 0);
+  protected readonly planName = computed(() => this.run()?.planName ?? '');
+  protected readonly planVersion = computed(() => (this.run() ? `v${this.run()?.planNumber}` : ''));
+
+  /** The last 12 months ending with this one; months without a run are left empty. */
+  private readonly months = computed(() => {
+    const [y, m] = this.month().split('-').map(Number);
+    return Array.from({ length: 12 }, (_, i) => {
+      const d = new Date(y, m - 1 - (11 - i), 1);
+      return formatDate(d, 'yyyy-MM', 'it-IT');
+    });
+  });
+
+  protected readonly timeline = computed<TimelineItem[]>(() => {
+    const runs = new Map((this.historyRes.hasValue() ? this.historyRes.value() : []).map((r) => [r.month, r]));
+    const current = this.month();
+    return this.months().map((month) => {
+      const name = monthName(month);
+      const label = name.charAt(0).toUpperCase();
+      if (month === current) {
+        return this.progress() >= 100 ? { label, name, state: 'done' } : { label, name, state: 'current', progress: this.progress() };
+      }
+      const r = runs.get(month);
+      if (!r) return { label, name, state: 'todo' };
+      return { label, name, state: r.progress.completed ? 'done' : 'missed' };
+    });
+  });
+  protected readonly completedMonths = computed(() => this.timeline().filter((t) => t.state === 'done').length);
 
   protected readonly menuItems: MenuItem[] = [
     { value: '/plans', label: 'I miei piani', icon: 'flag' },
@@ -98,16 +183,26 @@ export class MonthlyPlanPage {
     { value: '/plans/rebalance', label: 'Ribilancia', icon: 'balance' },
   ];
 
-  protected isDone(item: MonthlyPlanItem): boolean {
-    return this.states()[item.id] === 'done';
-  }
+  protected readonly error = signal<string | null>(null);
 
-  protected toggle(item: MonthlyPlanItem): void {
-    this.states.update((st) => {
-      const original = this.initialStates.get(item.id) ?? 'todo';
-      const next: MonthlyItemState = st[item.id] === 'done' ? (original === 'done' ? 'todo' : original) : 'done';
-      return { ...st, [item.id]: next };
-    });
+  protected async toggle(item: MonthlyItem): Promise<void> {
+    const account = this.session.activeAccountId();
+    const run = this.run();
+    if (!account || !run || !this.canEdit() || this.pending()[item.id]) return;
+    const current = this.states()[item.id];
+    const original = this.initialStates.get(item.id) ?? 'todo';
+    const next: RunItemState = current === 'done' ? (original === 'done' ? 'todo' : original) : 'done';
+    this.pending.update((p) => ({ ...p, [item.id]: next }));
+    this.error.set(null);
+    try {
+      const updated = await this.api.setRunItemState(account, run.id, item.id, next);
+      this.runRes.set(updated);
+      this.historyRes.reload();
+    } catch (err) {
+      this.error.set(errorMessage(err));
+    } finally {
+      this.pending.update(({ [item.id]: _done, ...rest }) => rest);
+    }
   }
 
   protected go(url: string): void {
