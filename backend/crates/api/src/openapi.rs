@@ -24,6 +24,7 @@ pub const BEARER: &str = "bearer";
                        Errori: `{ \"error\": { \"code\", \"message\", \"details?\" } }`.",
     ),
     servers((url = "/api/v1")),
+    components(schemas(ErrorResponse)),
     modifiers(&BearerScheme),
     tags(
         (name = "health", description = "Stato del servizio"),
@@ -38,6 +39,29 @@ pub const BEARER: &str = "bearer";
     )
 )]
 struct ApiDoc;
+
+/// Body of every error response (documentation mirror of the private type in [`crate::error`]). Handlers reference
+/// it as `body = crate::openapi::ErrorResponse` for their 4xx responses.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub struct ErrorResponse {
+    error: ErrorPayload,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+struct ErrorPayload {
+    /// Stable machine code: `bad_request`, `validation_failed`, `unauthorized`, `forbidden`, `not_found`,
+    /// `conflict`, `internal`.
+    #[schema(example = "not_found")]
+    code: String,
+    /// Italian message, ready to show.
+    #[schema(example = "Conto non trovato")]
+    message: String,
+    /// Validation only: `{ field: [{ code, message }] }` or `{ field: ["message"] }`.
+    #[schema(value_type = Option<Object>)]
+    details: Option<serde_json::Value>,
+}
 
 struct BearerScheme;
 
