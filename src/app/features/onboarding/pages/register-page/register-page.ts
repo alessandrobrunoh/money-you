@@ -1,4 +1,14 @@
-import { afterNextRender, ChangeDetectionStrategy, Component, computed, inject, signal, viewChild } from '@angular/core';
+import {
+  afterNextRender,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  input,
+  linkedSignal,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { SessionService } from '../../../../core/auth/session';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
@@ -15,7 +25,8 @@ import { DeviceProfiles } from '../../data/device-profiles';
 /**
  * Crea account — name, email, password (with the 1.4 strength meter) and the family's name. Calls
  * `POST /auth/register` (which also creates the household and a personal account and emails a verification link),
- * then starts the setup at 1.2 (`/onboarding/plan`).
+ * then starts the setup at 1.2 (`/onboarding/plan`). Opened from an invitation, `?email=` prefills the invited
+ * address and `?returnUrl=` leads back to the invitation instead of the setup.
  */
 @Component({
   selector: 'mu-register-page',
@@ -30,9 +41,23 @@ export class RegisterPage {
   private readonly profiles = inject(DeviceProfiles);
   private readonly nameField = viewChild.required<TextField>('name');
 
+  /** `?email=` (router input binding). */
+  readonly emailParam = input<string | undefined>(undefined, { alias: 'email' });
+  /** `?returnUrl=`: where to go once the account exists (an invitation link). */
+  readonly returnUrl = input<string>();
+
   protected readonly minPassword = MIN_PASSWORD;
   protected readonly displayName = signal('');
-  protected readonly email = signal('');
+  protected readonly email = linkedSignal(() => this.emailParam() ?? '');
+  /** Query of "Ho già un account": same way back and address. */
+  protected readonly loginQuery = computed(() => {
+    const query: Record<string, string> = {};
+    const returnUrl = this.returnUrl();
+    const email = this.emailParam();
+    if (returnUrl) query['returnUrl'] = returnUrl;
+    if (email) query['email'] = email;
+    return query;
+  });
   protected readonly password = signal('');
   protected readonly householdName = signal('');
   protected readonly submitted = signal(false);
@@ -72,7 +97,7 @@ export class RegisterPage {
         householdName: this.householdName().trim() || undefined,
       });
       this.profiles.remember(this.session.me());
-      await this.router.navigateByUrl('/onboarding/plan');
+      await this.router.navigateByUrl(this.returnUrl() || '/onboarding/plan');
     } catch (err) {
       this.serverError.set(authErrorMessage(err, 'register'));
     } finally {

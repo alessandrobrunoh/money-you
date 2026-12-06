@@ -60,6 +60,6 @@
 
   <mu-bottom-actions>
     <button mu-button size="l" full type="submit" [disabled]="busy()">{{ busy() ? 'Creazione…' : 'Crea account' }}</button>
-    <a mu-button="text" size="m" full routerLink="/login">Ho già un account</a>
+    <a mu-button="text" size="m" full routerLink="/login" [queryParams]="loginQuery()">Ho già un account</a>
   </mu-bottom-actions>
 </form>
