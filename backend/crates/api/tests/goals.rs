@@ -4,9 +4,11 @@ use std::collections::HashMap;
 
 use api::domain::month;
 use axum::http::StatusCode;
+use chrono::{NaiveDate, TimeZone, Utc};
 use common::{Client, TestApp};
-use entity::asset_categories;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use entity::{asset_categories, goal_funding_sources, goals};
+use rust_decimal::dec;
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -140,22 +142,87 @@ async fn goal_projection_funding_and_contributions() {
     assert_eq!(mac["projection"]["monthlyFunding"], 40.0);
     assert_eq!(mac["projection"]["requiredMonthly"], 275.0);
 
-    // Two goals earmarking the same 180 € item trigger a coherence warning.
+    // Another goal cannot book what Giappone already takes from the 180 € item.
     let (_, fondo) = c
         .post(&c.acct("/goals"), json!({ "name": "Fondo emergenza", "kind": "emergency_fund", "targetAmount": 7200 }))
         .await;
     let fondo_id = fondo["id"].as_str().unwrap().to_owned();
-    let (_, fondo) = c
+    let (status, err) = c
         .put(
             &c.acct(&format!("/goals/{fondo_id}/funding")),
             json!({ "sources": [{ "planItemId": risparmio, "monthlyAmount": 100 }] }),
         )
         .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err["error"]["details"]["monthlyAmount"][0]["code"], "exceeds_item");
+    assert_eq!(
+        err["error"]["details"]["monthlyAmount"][0]["message"],
+        "Da «Risparmio Revolut» restano liberi 0 €/mese"
+    );
+    // Giappone's own booking does not count against itself, but two of its sources on one item add up.
+    let (status, err) = c
+        .put(
+            &c.acct(&format!("/goals/{goal_id}/funding")),
+            json!({ "sources": [
+                { "planItemId": risparmio, "monthlyAmount": 100 },
+                { "planItemId": risparmio, "label": "Extra", "monthlyAmount": 100 }
+            ]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        err["error"]["details"]["monthlyAmount"][0]["message"],
+        "Da «Risparmio Revolut» restano liberi 180 €/mese"
+    );
+    // Lowering Giappone to 140 leaves 40 € for the fund.
+    let (status, _) = c
+        .put(
+            &c.acct(&format!("/goals/{goal_id}/funding")),
+            json!({ "sources": [{ "planItemId": risparmio, "monthlyAmount": 140 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, err) = c
+        .put(
+            &c.acct(&format!("/goals/{fondo_id}/funding")),
+            json!({ "sources": [{ "planItemId": risparmio, "monthlyAmount": 50 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        err["error"]["details"]["monthlyAmount"][0]["message"],
+        "Da «Risparmio Revolut» restano liberi 40 €/mese"
+    );
+    let (status, _) = c
+        .put(
+            &c.acct(&format!("/goals/{goal_id}/funding")),
+            json!({ "sources": [{ "planItemId": risparmio, "monthlyAmount": 180 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Funding booked before the plan changed can still exceed an item: the coherence check flags it, in Italian
+    // amounts.
+    goal_funding_sources::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        goal_id: Set(fondo_id.parse().unwrap()),
+        plan_item_id: Set(Some(risparmio.parse().unwrap())),
+        label: Set("Risparmio Revolut".into()),
+        monthly_amount: Set(dec!(100)),
+    }
+    .insert(&app.db)
+    .await
+    .unwrap();
+    let (_, fondo) = c.get(&c.acct(&format!("/goals/{fondo_id}"))).await;
     let warnings = fondo["coherence"]["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0]["code"], "funding_exceeds_item");
     assert_eq!(warnings[0]["planItemId"], risparmio.as_str());
     assert_eq!(warnings[0]["excess"], 100.0);
+    assert_eq!(
+        warnings[0]["message"],
+        "Gli obiettivi prenotano 280 €/mese da «Risparmio Revolut», che vale 180 €/mese"
+    );
 
     // List: summary and coherence.
     let (status, list) = c.get(&c.acct("/goals")).await;
@@ -201,6 +268,37 @@ async fn goal_projection_funding_and_contributions() {
     let (status, hh) = c.get("/goals").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(hh["accounts"][0]["goals"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn reached_goal_is_not_late() {
+    let app = TestApp::new().await;
+    let c = app.register("Raggiunto").await;
+    let (_, goal) =
+        c.post(&c.acct("/goals"), json!({ "name": "Bici", "targetAmount": 900, "deadline": months_ahead(2) })).await;
+    let goal_id = goal["id"].as_str().unwrap().to_owned();
+    let (status, res) = c.post(&c.acct(&format!("/goals/{goal_id}/contributions")), json!({ "amount": 900 })).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let p = &res["goal"]["projection"];
+    assert_eq!(p["status"], "reached");
+    assert_eq!(p["monthsLate"], 0);
+    assert_eq!(p["projectedCompletion"], format!("{}-01", months_ahead(0)));
+
+    // Reached in October 2025, deadline September 2025 long gone: still reached, on track, 0 months late, completed
+    // in the month it was reached (not "now").
+    let row = goals::Entity::find_by_id(goal_id.parse::<Uuid>().unwrap()).one(&app.db).await.unwrap().unwrap();
+    let mut am = row.into_active_model();
+    am.deadline = Set(NaiveDate::from_ymd_opt(2025, 9, 1));
+    am.achieved_at = Set(Some(Utc.with_ymd_and_hms(2025, 10, 17, 10, 0, 0).unwrap().into()));
+    am.update(&app.db).await.unwrap();
+    let (status, goal) = c.get(&c.acct(&format!("/goals/{goal_id}"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let p = &goal["projection"];
+    assert_eq!(p["status"], "reached");
+    assert_eq!(p["onTrack"], true);
+    assert_eq!(p["monthsLate"], 0);
+    assert_eq!(p["projectedCompletion"], "2025-10-01");
+    assert_eq!(p["requiredMonthly"], 0.0);
 }
 
 #[tokio::test]

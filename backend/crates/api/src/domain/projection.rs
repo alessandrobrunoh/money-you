@@ -40,11 +40,12 @@ pub struct Projection {
     pub missing: Decimal,
     /// Months from the current month to reach the target; `None` = never (within 100 years).
     pub months_to_target: Option<u32>,
+    /// Month the target is projected to be reached; for a reached goal, the month it was reached (`None` if unknown).
     pub projected_completion: Option<NaiveDate>,
     pub months_to_deadline: Option<u32>,
     /// `Some(true)` when the projected completion is not after the deadline.
     pub on_track: Option<bool>,
-    /// Months between deadline and projected completion when late.
+    /// Months between deadline and projected completion when late (0 for a reached goal with a deadline).
     pub months_late: Option<u32>,
     /// Monthly amount that reaches the target by the deadline (0 when already covered).
     pub required_monthly: Option<Decimal>,
@@ -58,6 +59,8 @@ pub struct GoalInput {
     pub monthly: Decimal,
     pub expected_return_pct: Decimal,
     pub deadline: Option<NaiveDate>,
+    /// When the target was reached (`goals.achieved_at`), shown as the completion of a reached goal.
+    pub achieved_on: Option<NaiveDate>,
 }
 
 fn monthly_rate(annual_pct: Decimal) -> Decimal {
@@ -117,11 +120,14 @@ pub fn project(goal: &GoalInput, today: NaiveDate) -> Projection {
     let today = month::start_of(today);
     let reached = goal.saved >= goal.target;
     let months = months_to_target(goal.saved, goal.target, goal.monthly, goal.expected_return_pct);
-    let completion = months.map(|n| month::add(today, n as i32));
+    // A reached goal is done: its completion is when it was reached, and it is never late.
+    let completion =
+        if reached { goal.achieved_on.map(month::start_of) } else { months.map(|n| month::add(today, n as i32)) };
     let deadline = goal.deadline.map(month::start_of);
     let months_to_deadline = deadline.map(|d| month::between(today, d));
     let on_track = deadline.map(|d| reached || completion.is_some_and(|c| c <= d));
     let months_late = match (deadline, completion) {
+        (Some(_), _) if reached => Some(0),
         (Some(d), Some(c)) if c > d => Some(month::between(d, c)),
         _ => None,
     };
@@ -212,6 +218,7 @@ mod tests {
                 monthly: dec!(180),
                 expected_return_pct: dec!(0),
                 deadline: Some(d(2027, 8)),
+                achieved_on: None,
             },
             today,
         );
@@ -231,6 +238,7 @@ mod tests {
                 monthly: dec!(40),
                 expected_return_pct: dec!(0),
                 deadline: Some(d(2027, 6)),
+                achieved_on: None,
             },
             today,
         );
@@ -248,11 +256,32 @@ mod tests {
                 monthly: dec!(0),
                 expected_return_pct: dec!(0),
                 deadline: None,
+                achieved_on: None,
             },
             today,
         );
         assert_eq!(reached.status, GoalStatus::Reached);
         assert_eq!(reached.progress_pct, dec!(100));
+        assert_eq!(reached.months_late, None);
+        assert_eq!(reached.projected_completion, None);
+
+        // Reached in October 2025 with a deadline that has since passed: on track, not late, done in October.
+        let reached_late_deadline = project(
+            &GoalInput {
+                saved: dec!(3000),
+                target: dec!(3000),
+                monthly: dec!(0),
+                expected_return_pct: dec!(0),
+                deadline: Some(d(2025, 10)),
+                achieved_on: Some(NaiveDate::from_ymd_opt(2025, 10, 17).unwrap()),
+            },
+            today,
+        );
+        assert_eq!(reached_late_deadline.status, GoalStatus::Reached);
+        assert_eq!(reached_late_deadline.on_track, Some(true));
+        assert_eq!(reached_late_deadline.months_late, Some(0));
+        assert_eq!(reached_late_deadline.projected_completion, Some(d(2025, 10)));
+        assert_eq!(reached_late_deadline.required_monthly, Some(dec!(0)));
 
         let unfunded = project(
             &GoalInput {
@@ -261,6 +290,7 @@ mod tests {
                 monthly: dec!(0),
                 expected_return_pct: dec!(0),
                 deadline: Some(d(2027, 1)),
+                achieved_on: None,
             },
             today,
         );
