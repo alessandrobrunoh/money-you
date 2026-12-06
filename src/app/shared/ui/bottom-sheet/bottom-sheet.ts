@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   DOCUMENT,
   ElementRef,
   effect,
@@ -96,6 +97,8 @@ export class BottomSheet {
         el.close();
       }
     });
+    // Release the scroll lock if the sheet is destroyed while open (e.g. navigating away).
+    inject(DestroyRef).onDestroy(() => (this.document.documentElement.style.overflow = ''));
   }
 
   /** Close the sheet programmatically. */

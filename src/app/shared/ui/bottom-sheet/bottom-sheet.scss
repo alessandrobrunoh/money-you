@@ -72,6 +72,11 @@
   padding-top: 14px;
   cursor: grab;
   touch-action: none;
+
+  /* The dialog focuses the handle on open; only show a ring for keyboard focus. */
+  &:focus:not(:focus-visible) {
+    outline: none;
+  }
 }
 
 .handle {
