@@ -1,0 +1,164 @@
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, model, signal, untracked } from '@angular/core';
+import { errorMessage } from '../../../../core/api/api-error';
+import { formatEuro } from '../../../../shared/format';
+import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
+import { Button } from '../../../../shared/ui/button/button';
+import { Chip } from '../../../../shared/ui/chip/chip';
+import { List } from '../../../../shared/ui/list/list';
+import { ListItem } from '../../../../shared/ui/list/list-item';
+import { MenuItem } from '../../../../shared/ui/menu/menu';
+import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { Select } from '../../../../shared/ui/select/select';
+import { Switch } from '../../../../shared/ui/switch/switch';
+import { TextField } from '../../../../shared/ui/text-field/text-field';
+import { BudgetApi } from '../../data/budget-api';
+import { CostFrequencyDto, CostGroup, DUE_MONTH_COUNT, RecurringCostDto, RecurringCostInput } from '../../data/budget.dto';
+import { COST_GROUP_LABEL, FREQUENCY_LABEL, monthShort, parseItNumber } from '../../data/budget-format';
+
+/** Groups offered in the form; loan instalments are created from the loan itself. */
+const GROUP_OPTIONS: MenuItem<CostGroup>[] = (
+  ['home', 'utilities', 'subscriptions', 'insurance', 'taxes', 'investing', 'other'] as CostGroup[]
+).map((value) => ({ value, label: COST_GROUP_LABEL[value] }));
+
+const FREQUENCY_OPTIONS: MenuItem<CostFrequencyDto>[] = (Object.keys(FREQUENCY_LABEL) as CostFrequencyDto[]).map((value) => ({
+  value,
+  label: FREQUENCY_LABEL[value],
+}));
+
+const MONTHS = Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: monthShort(i + 1) }));
+
+/** 5.2 "Nuovo costo" / edit sheet: creates, updates or deletes a recurring cost through the API. */
+@Component({
+  selector: 'mu-recurring-cost-sheet',
+  imports: [BottomSheet, Button, Chip, List, ListItem, SectionHeader, Select, Switch, TextField],
+  templateUrl: './recurring-cost-sheet.html',
+  styleUrl: './recurring-cost-sheet.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class RecurringCostSheet {
+  private readonly data = inject(BudgetApi);
+
+  readonly open = model(false);
+  /** The cost to edit, or `null` for a new one. Read when the sheet opens. */
+  readonly cost = input<RecurringCostDto | null>(null);
+
+  protected readonly groupOptions = GROUP_OPTIONS;
+  protected readonly frequencyOptions = FREQUENCY_OPTIONS;
+  protected readonly months = MONTHS;
+
+  protected readonly label = signal('');
+  protected readonly amount = signal('');
+  protected readonly group = signal<CostGroup>('home');
+  protected readonly frequency = signal<CostFrequencyDto>('monthly');
+  protected readonly dueMonths = signal<ReadonlySet<number>>(new Set());
+  protected readonly dueDay = signal('');
+  protected readonly isEstimate = signal(false);
+  protected readonly investmentRelated = signal(false);
+  protected readonly active = signal(true);
+
+  protected readonly busy = signal(false);
+  protected readonly error = signal('');
+  protected readonly confirmDelete = signal(false);
+
+  protected readonly isEdit = computed(() => this.cost() !== null);
+  protected readonly neededMonths = computed(() => DUE_MONTH_COUNT[this.frequency()]);
+  protected readonly monthsHint = computed(() => {
+    const n = this.neededMonths();
+    return n === 1 ? 'Scegli il mese della scadenza' : `Scegli ${n} mesi di scadenza`;
+  });
+
+  constructor() {
+    // Fill the form every time the sheet opens (after the `cost` input has been updated).
+    effect(() => {
+      if (this.open()) untracked(() => this.reset());
+    });
+  }
+
+  /** Fill the form from the cost being edited, or defaults for a new one. */
+  private reset(): void {
+    const c = this.cost();
+    this.label.set(c?.label ?? '');
+    this.amount.set(c ? formatEuro(c.amount, { symbol: 'none', decimals: 'auto' }) : '');
+    this.group.set(c && c.costGroup !== 'loans' ? c.costGroup : 'home');
+    this.frequency.set(c?.frequency ?? 'monthly');
+    this.dueMonths.set(new Set(c?.dueMonths ?? []));
+    this.dueDay.set(c?.dueDay ? String(c.dueDay) : '');
+    this.isEstimate.set(c?.isEstimate ?? false);
+    this.investmentRelated.set(c?.investmentRelated ?? false);
+    this.active.set(c?.active ?? true);
+    this.error.set('');
+    this.confirmDelete.set(false);
+  }
+
+  protected toggleMonth(month: number, on: boolean): void {
+    this.dueMonths.update((set) => {
+      const next = new Set(set);
+      if (on) next.add(month);
+      else next.delete(month);
+      return next;
+    });
+  }
+
+  protected async save(): Promise<void> {
+    const input = this.validate();
+    if (!input) return;
+    const c = this.cost();
+    await this.run(async () => {
+      if (c) await this.data.updateRecurring(c.id, input);
+      else await this.data.createRecurring(input);
+      this.open.set(false);
+    });
+  }
+
+  protected async remove(): Promise<void> {
+    const c = this.cost();
+    if (!c) return;
+    if (!this.confirmDelete()) {
+      this.confirmDelete.set(true);
+      return;
+    }
+    await this.run(async () => {
+      await this.data.deleteRecurring(c.id);
+      this.open.set(false);
+    });
+  }
+
+  private validate(): RecurringCostInput | null {
+    const label = this.label().trim();
+    const amount = parseItNumber(this.amount());
+    const dayText = this.dueDay().trim();
+    const day = dayText ? parseItNumber(dayText) : null;
+    const frequency = this.frequency();
+    const dueMonths = frequency === 'monthly' ? [] : [...this.dueMonths()].sort((a, b) => a - b);
+    let message = '';
+    if (!label) message = 'Dai un nome al costo.';
+    else if (amount === null || amount < 0) message = 'Inserisci un importo valido.';
+    else if (dayText && (day === null || !Number.isInteger(day) || day < 1 || day > 31)) message = 'Il giorno va da 1 a 31.';
+    else if (dueMonths.length !== DUE_MONTH_COUNT[frequency]) message = `${this.monthsHint()}.`;
+    this.error.set(message);
+    if (message || amount === null) return null;
+    return {
+      label,
+      amount,
+      costGroup: this.cost()?.costGroup === 'loans' ? 'loans' : this.group(),
+      frequency,
+      dueMonths,
+      dueDay: day,
+      isEstimate: this.isEstimate(),
+      investmentRelated: this.investmentRelated(),
+      active: this.active(),
+    };
+  }
+
+  private async run(action: () => Promise<void>): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      await action();
+    } catch (err) {
+      this.error.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+}

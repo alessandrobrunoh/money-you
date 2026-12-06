@@ -1,8 +1,14 @@
-<mu-top-app-bar variant="large" [title]="'Budget di ' + month.monthName" subtitle="Entrate, spese e limiti">
-  <button mu-icon-button icon="edit" label="Modifica budget"></button>
+<mu-top-app-bar variant="large" [title]="'Budget di ' + monthName()" subtitle="Entrate, spese e limiti">
+  @if (canEdit()) {
+    <button mu-icon-button icon="edit" label="Modifica budget" (click)="openMonthSheet()"></button>
+  }
 </mu-top-app-bar>
 
 <mu-page>
+  @if (loadError()) {
+    <mu-callout tone="error" icon="error">{{ loadError() }}</mu-callout>
+  }
+
   <mu-card tone="primary" [radius]="36" [padding]="22">
     <div class="hero-row">
       <div class="hero-text">
@@ -16,9 +22,9 @@
         [thickness]="7.68"
         trackColor="#fff"
         ariaLabel="Budget variabile speso"
-        [valueText]="(spent() | euro) + ' su ' + (variableBudget() | euro) + ', ' + month.daysPassed + ' giorni passati'"
+        [valueText]="(spent() | euro) + ' su ' + (variableBudget() | euro) + ', ' + daysPassed() + ' giorni passati'"
       >
-        <span class="ring-value">{{ month.daysPassed }}</span>
+        <span class="ring-value">{{ daysPassed() }}</span>
         <span class="mu-body-s mu-text-variant">giorni</span>
       </mu-progress-ring>
     </div>
@@ -28,23 +34,23 @@
       trackColor="#fff"
       ariaLabel="Budget variabile speso"
     />
-    <span class="mu-body-s">Speso {{ spent() | euro }} · {{ month.daysPassed }} giorni passati su {{ month.daysInMonth }}</span>
+    <span class="mu-body-s">Speso {{ spent() | euro }} · {{ daysPassed() }} giorni passati su {{ daysInMonth() }}</span>
   </mu-card>
 
   <mu-section-header title="Il mese in breve" />
   <mu-list>
     <mu-list-item
       headline="Entrate previste"
-      supporting="Stipendio + affitto box"
-      [value]="month.income | euro"
+      [supporting]="incomeNote()"
+      [value]="income() | euro"
       valueTone="success"
     >
       <mu-list-icon leading icon="south_west" tone="success" />
     </mu-list-item>
     <mu-list-item
       headline="Costi fissi"
-      supporting="Affitto, bollette, rate, tasse"
-      [value]="-month.fixedCosts | euro"
+      [supporting]="fixedCostsNote()"
+      [value]="-fixedCosts() | euro"
     >
       <mu-list-icon leading icon="home" shape="square" />
     </mu-list-item>
@@ -66,24 +72,38 @@
   </mu-list>
 
   @if (alertText()) {
-    @if (capCut() > 0) {
+    @if (capCut()) {
       <mu-callout tone="success" icon="check_circle">
         {{ alertText() }}
+        @if (capError()) {
+          <span class="action-error">{{ capError() }}</span>
+        }
         <ng-container actions>
-          <button mu-button="text" (click)="resetCaps()">Annulla</button>
+          @if (canEdit()) {
+            <button mu-button="text" [disabled]="capBusy()" (click)="resetCaps()">Annulla</button>
+          }
         </ng-container>
       </mu-callout>
     } @else {
       <mu-callout tone="error" icon="error">
         {{ alertText() }}
+        @if (capError()) {
+          <span class="action-error">{{ capError() }}</span>
+        }
         <ng-container actions>
-          <button mu-button (click)="reduceCaps()">Riduci tetti</button>
+          @if (canEdit()) {
+            <button mu-button [disabled]="capBusy()" (click)="reduceCaps()">Riduci tetti</button>
+          }
         </ng-container>
       </mu-callout>
     }
   }
 
-  <mu-section-header title="Categorie · tetto in €" action="Modifica" />
+  @if (canEdit()) {
+    <mu-section-header title="Categorie · tetto in €" action="Modifica" (actionClick)="openCapsSheet()" />
+  } @else {
+    <mu-section-header title="Categorie · tetto in €" />
+  }
   <mu-list>
     @for (c of rows(); track c.id) {
       <mu-list-item
@@ -102,11 +122,51 @@
           [ariaLabel]="c.label + ': ' + (c.spent | euro) + ' di ' + (c.cap | euro)"
         />
       </mu-list-item>
+    } @empty {
+      <mu-list-item headline="Nessuna categoria" supporting="Aggiungi le categorie per tenere d'occhio le spese">
+        <mu-list-icon leading icon="category" />
+      </mu-list-item>
     }
   </mu-list>
 
-  <mu-callout tone="secondary" icon="trending_up">
-    Costi fissi +{{ month.fixedCostsTrendPct }}% rispetto a 6 mesi fa. Obiettivo: non oltre il
-    {{ month.fixedCostsTargetPct }}% delle entrate.
-  </mu-callout>
+  @if (summary()) {
+    <mu-callout [tone]="fixedCostsPct() > fixedCostsTargetPct ? 'warning' : 'secondary'" icon="trending_up">
+      Costi fissi al {{ fixedCostsPct() | pct }} delle entrate. Obiettivo: non oltre il {{ fixedCostsTargetPct }}% delle
+      entrate.
+    </mu-callout>
+  }
 </mu-page>
+
+<mu-bottom-sheet [(open)]="monthSheetOpen" title="Modifica budget">
+  <p class="mu-body-m mu-text-variant sheet-intro">
+    Entrate e budget variabile di {{ monthName() }}. I mesi successivi senza valori propri li riprendono.
+  </p>
+  <mu-text-field label="Entrate previste" inputmode="decimal" prefix="€" strong [(value)]="incomeText" />
+  <mu-text-field label="Budget variabile" inputmode="decimal" prefix="€" strong [(value)]="budgetText" />
+  @if (monthError()) {
+    <span class="action-error">{{ monthError() }}</span>
+  }
+  <ng-container actions>
+    <button mu-button="text" (click)="monthSheetOpen.set(false)">Annulla</button>
+    <button mu-button size="m" [disabled]="monthBusy()" (click)="saveMonth()">Salva</button>
+  </ng-container>
+</mu-bottom-sheet>
+
+<mu-bottom-sheet [(open)]="capsSheetOpen" title="Tetti delle categorie">
+  @for (c of rows(); track c.id) {
+    <mu-text-field
+      [label]="c.label"
+      inputmode="decimal"
+      prefix="€"
+      [value]="capTexts()[c.id] ?? ''"
+      (valueChange)="setCapText(c.id, $event)"
+    />
+  }
+  @if (capsError()) {
+    <span class="action-error">{{ capsError() }}</span>
+  }
+  <ng-container actions>
+    <button mu-button="text" (click)="capsSheetOpen.set(false)">Annulla</button>
+    <button mu-button size="m" [disabled]="capsBusy()" (click)="saveCapsSheet()">Salva</button>
+  </ng-container>
+</mu-bottom-sheet>

@@ -44,7 +44,7 @@
 
   <mu-section-header title="Costi inclusi" />
   <mu-list>
-    @for (c of costs; track c.id) {
+    @for (c of costs(); track c.id) {
       <mu-list-item [headline]="c.label" headlineStyle="dense" [value]="c.valueLabel" valueSize="s">
         <mu-checkbox
           trailing
@@ -56,20 +56,22 @@
     }
   </mu-list>
 
-  <mu-section-header title="Se cambi qualcosa" />
-  <mu-list>
-    @for (s of scenarios; track s.id) {
-      <mu-list-item
-        [headline]="s.label"
-        [supporting]="s.detail"
-        [value]="scenarioGainLabel(s.id)"
-        [valueTone]="r.scenarioGains[s.id] > 0 ? 'success' : 'variant'"
-      >
-        <mu-list-icon leading [icon]="s.icon" [shape]="s.shape" tone="success" />
-        <mu-switch trailing [label]="s.label" [checked]="active().has(s.id)" (checkedChange)="setActive(s.id, $event)" />
-      </mu-list-item>
-    }
-  </mu-list>
+  @if (scenarios().length) {
+    <mu-section-header title="Se cambi qualcosa" />
+    <mu-list>
+      @for (s of scenarios(); track s.id) {
+        <mu-list-item
+          [headline]="s.label"
+          [supporting]="s.detail"
+          [value]="scenarioGainLabel(s.id)"
+          [valueTone]="(r.scenarioGains[s.id] ?? 0) > 0 ? 'success' : 'variant'"
+        >
+          <mu-list-icon leading [icon]="s.icon" [shape]="s.shape" tone="success" />
+          <mu-switch trailing [label]="s.label" [checked]="active().has(s.id)" (checkedChange)="setActive(s.id, $event)" />
+        </mu-list-item>
+      }
+    </mu-list>
+  }
 </mu-page>
 
 <mu-bottom-actions>
