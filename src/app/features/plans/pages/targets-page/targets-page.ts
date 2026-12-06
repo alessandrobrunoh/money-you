@@ -109,10 +109,7 @@ export class TargetsPage {
 
   protected save(): void {
     if (!this.balanced()) return;
-    const pct = this.groupPct();
-    this.store.categories.update((cats) =>
-      cats.map((c) => (c.id in pct ? { ...c, targetPct: Math.round(pct[c.id] * 10) / 10 } : c)),
-    );
+    // Targets are now computed by the server from the active plan; saving them goes through the plans API.
     void this.router.navigateByUrl('/plans');
   }
 

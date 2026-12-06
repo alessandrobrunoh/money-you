@@ -1,34 +1,93 @@
-import { Injectable, computed, signal } from '@angular/core';
+import { httpResource } from '@angular/common/http';
+import { Injectable, computed, inject } from '@angular/core';
+import { api } from '../api/api-client';
+import { SessionService } from '../auth/session';
 import { AssetCategory, CategoryId } from '../models/finance';
+import { HistoryDto, HoldingDto, PortfolioSummaryDto } from './portfolio.models';
 
 /**
- * Mock portfolio of the active account (values from mockups 2.1 / 2.2).
- * Shared by Home, allocation detail, plans, targets and rebalance screens.
+ * Portfolio of the active account from the API (`/accounts/{id}/portfolio`, `/holdings`, `/portfolio/history`).
+ * Shared by Home, allocation detail, stats, plans, targets and rebalance screens. Everything is computed by the
+ * server from holdings (D4); this store only reshapes it. It reloads when the active account changes.
  */
 @Injectable({ providedIn: 'root' })
 export class PortfolioStore {
-  readonly totalValue = signal(12480.35);
-  readonly monthDelta = signal(312);
-  /** Plan adherence score 0–100 ("94 aderenza"). */
-  readonly adherence = signal(94);
+  private readonly session = inject(SessionService);
+  private readonly accountId = computed(() => (this.session.me() ? this.session.activeAccountId() : null));
 
-  readonly categories = signal<AssetCategory[]>([
-    { id: 'liquidita', label: 'Liquidità', color: 'var(--mu-cat-cash)', value: 4630, actualPct: 37.1, targetPct: 37.6, positions: 3 },
-    { id: 'etf-core', label: 'ETF core', color: 'var(--mu-cat-etf)', value: 5142, actualPct: 41.2, targetPct: 43.6, positions: 2 },
-    { id: 'tematici', label: 'Tematici', color: 'var(--mu-cat-thematic)', value: 1548, actualPct: 12.4, targetPct: 11.6, positions: 4 },
-    { id: 'crypto', label: 'Crypto', color: 'var(--mu-cat-crypto)', value: 736, actualPct: 5.9, targetPct: 3.6, positions: 4 },
-    { id: 'trading', label: 'Trading', color: 'var(--mu-cat-trading)', value: 175, actualPct: 1.4, targetPct: 1.6, positions: 1 },
-  ]);
+  private readonly summaryRes = httpResource<PortfolioSummaryDto>(() => {
+    const id = this.accountId();
+    return id ? api(`/accounts/${id}/portfolio`) : undefined;
+  });
+  private readonly holdingsRes = httpResource<HoldingDto[]>(() => {
+    const id = this.accountId();
+    return id ? api(`/accounts/${id}/holdings`) : undefined;
+  });
+  private readonly historyRes = httpResource<HistoryDto>(() => {
+    const id = this.accountId();
+    return id ? api(`/accounts/${id}/portfolio/history?range=1y`) : undefined;
+  });
 
-  /** Net worth over the last 12 months (hero sparkline on Home). */
-  readonly history = signal<number[]>([10120, 10380, 10290, 10840, 10960, 10780, 11240, 11390, 11310, 11720, 11980, 12480]);
+  readonly loading = computed(() => this.summaryRes.isLoading());
+  readonly error = computed(() => this.summaryRes.error() ?? null);
+
+  /** Raw API data, for screens that need more than the shared shapes. */
+  readonly summary = computed(() => (this.summaryRes.hasValue() ? this.summaryRes.value() : null));
+  readonly holdings = computed(() => (this.holdingsRes.hasValue() ? this.holdingsRes.value() : []));
+  readonly historyData = computed(() => (this.historyRes.hasValue() ? this.historyRes.value() : null));
+
+  readonly totalValue = computed(() => this.summary()?.total ?? 0);
+
+  /** Change over the last ~30 days, from the history series. */
+  readonly monthDelta = computed(() => {
+    const points = this.historyData()?.points ?? [];
+    if (points.length < 2) return 0;
+    const last = points[points.length - 1];
+    const cutoff = new Date(last.day);
+    cutoff.setDate(cutoff.getDate() - 30);
+    const base = [...points].reverse().find((p) => new Date(p.day) <= cutoff) ?? points[0];
+    return Math.round((last.totalValue - base.totalValue) * 100) / 100;
+  });
+
+  /** Plan adherence score 0–100 ("94 aderenza"); 0 when there is no active plan. */
+  readonly adherence = computed(() => this.summary()?.adherencePct ?? 0);
+
+  readonly categories = computed<AssetCategory[]>(() => {
+    const counts = new Map<string, number>();
+    for (const h of this.holdings()) counts.set(h.categoryId, (counts.get(h.categoryId) ?? 0) + 1);
+    return (this.summary()?.allocation.categories ?? []).map((c) => ({
+      id: c.key as CategoryId,
+      label: c.label,
+      color: `var(--mu-cat-${c.color})`,
+      value: c.value,
+      actualPct: c.weightPct,
+      targetPct: c.targetPct ?? 0,
+      positions: counts.get(c.categoryId) ?? 0,
+    }));
+  });
+
+  /** Net worth at the end of each of the last 12 months (hero sparkline on Home). */
+  readonly history = computed<number[]>(() => {
+    const byMonth = new Map<string, number>();
+    for (const p of this.historyData()?.points ?? []) byMonth.set(p.day.slice(0, 7), p.totalValue);
+    return [...byMonth.values()].slice(-12);
+  });
 
   category(id: CategoryId | string): AssetCategory | undefined {
     return this.categories().find((c) => c.id === id);
   }
 
-  /** Categories whose drift from target exceeds the tolerance (±2 pt by default). */
-  readonly outOfTarget = computed(() =>
-    this.categories().filter((c) => Math.abs(c.actualPct - c.targetPct) >= 2),
-  );
+  /** Categories whose drift from target reaches the plan tolerance (±2 pt by default). */
+  readonly outOfTarget = computed(() => {
+    const flagged = new Set(
+      (this.summary()?.allocation.categories ?? []).filter((c) => c.offTarget).map((c) => c.key as string),
+    );
+    return this.categories().filter((c) => flagged.has(c.id));
+  });
+
+  reload(): void {
+    this.summaryRes.reload();
+    this.holdingsRes.reload();
+    this.historyRes.reload();
+  }
 }

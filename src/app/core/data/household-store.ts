@@ -1,44 +1,143 @@
-import { Injectable, computed, signal } from '@angular/core';
-import { Account, Person } from '../models/finance';
+import { httpResource } from '@angular/common/http';
+import { Injectable, computed, inject, linkedSignal } from '@angular/core';
+import { ApiClient, api } from '../api/api-client';
+import { AccountDto, HouseholdDetail, PersonDto, PreferencesDto, ROLE_LABEL } from '../api/models';
+import { SessionService } from '../auth/session';
+import { Account, Person, Tone } from '../models/finance';
+
+const TONES: readonly Tone[] = ['primary', 'secondary', 'tertiary', 'success', 'warning', 'error', 'neutral'];
+
+function tone(color: string | null | undefined): Tone {
+  return TONES.includes(color as Tone) ? (color as Tone) : 'neutral';
+}
+
+function initials(name: string): string {
+  const letters = name
+    .split(/[\s·]+/)
+    .filter((w) => /\p{L}/u.test(w))
+    .map((w) => w[0])
+    .slice(0, 2)
+    .join('');
+  return (letters || '?').toUpperCase();
+}
+
+function personRole(p: PersonDto): string {
+  if (p.kind === 'minor') return p.age !== null ? `${p.age} anni` : 'Minore';
+  if (p.householdRole === 'admin') return 'Amministratore';
+  if (p.householdRole === 'external') return 'Esterno';
+  return 'Membro';
+}
+
+function toPerson(p: PersonDto): Person {
+  return { id: p.id, name: p.displayName, initials: p.initials, tone: tone(p.color), role: personRole(p) };
+}
+
+function caption(a: AccountDto): string {
+  if (a.isSimulated || a.kind === 'sandbox') return 'simulazione';
+  if (a.role === 'viewer' || a.role === 'beneficiary') return 'sola lettura';
+  switch (a.kind) {
+    case 'joint':
+      return 'cointestato';
+    case 'child':
+      return 'conto figlio';
+    default:
+      return 'solo tu';
+  }
+}
+
+function toAccount(a: AccountDto): Account {
+  const kindLabel = { personal: 'Personale', joint: 'Cointestato', child: 'Conto figlio', sandbox: 'Simulazione' }[a.kind];
+  return {
+    id: a.id,
+    name: a.name,
+    initials: initials(a.name),
+    kind: a.kind,
+    value: a.totalValue ?? 0,
+    caption: caption(a),
+    detail: `${kindLabel} · ${ROLE_LABEL[a.role]}`,
+    owners: [],
+    tone: tone(a.color),
+  };
+}
 
 /**
- * Mock household: people, accounts, the active account and the "hide amounts" privacy toggle.
- * Shared by Home (2.1), account switcher (8.1), family (8.2) and member screens (8.x).
+ * The household from the API: people, accounts the user can see, the active account and the "hide amounts" toggle.
+ * Shared by Home (2.1), account switcher (8.1), family (8.2) and member screens (8.x). Data reloads when the
+ * session changes; call `reload()` after a mutation that changes accounts or people.
  */
 @Injectable({ providedIn: 'root' })
 export class HouseholdStore {
-  readonly me = signal<Person>({ id: 'papa', name: 'Papà', initials: 'P', tone: 'primary', role: 'Proprietario' });
+  private readonly session = inject(SessionService);
+  private readonly client = inject(ApiClient);
 
-  readonly people = signal<Person[]>([
-    { id: 'papa', name: 'Papà', initials: 'P', tone: 'primary', role: 'Proprietario' },
-    { id: 'mamma', name: 'Mamma', initials: 'M', tone: 'tertiary', role: 'Co-titolare' },
-    { id: 'ethan', name: 'Ethan', initials: 'E', tone: 'success', role: 'Figlio · 6 anni' },
-    { id: 'carol', name: 'Carol', initials: 'C', tone: 'warning', role: 'Figlia' },
-  ]);
+  private readonly householdRes = httpResource<HouseholdDetail>(() => (this.session.me() ? api('/household') : undefined));
+  private readonly accountsRes = httpResource<AccountDto[]>(() => (this.session.me() ? api('/accounts') : undefined));
+  private readonly prefsRes = httpResource<PreferencesDto>(() => (this.session.me() ? api('/me/preferences') : undefined));
 
-  readonly accounts = signal<Account[]>([
-    { id: 'personale', name: 'Personale', initials: 'P', kind: 'personal', value: 12480, caption: 'solo tu', detail: 'Fineco · Binance · Illimity', owners: ['papa'], tone: 'primary' },
-    { id: 'cointestato', name: 'Cointestato', initials: 'PM', kind: 'joint', value: 8210, caption: 'tu e Mamma', detail: 'Con Mamma · co-titolari', owners: ['papa', 'mamma'], tone: 'secondary' },
-    { id: 'ethan', name: 'Conto Ethan', initials: 'E', kind: 'child', value: 3150, caption: '6 anni · PAC', detail: 'Sei tutore', owners: ['ethan'], tone: 'tertiary' },
-    { id: 'mamma', name: 'Mamma', initials: 'M', kind: 'personal', value: 6000, caption: 'sola lettura', detail: 'Personale · sola lettura', owners: ['mamma'], tone: 'tertiary' },
-    { id: 'carol', name: 'Conto Carol', initials: 'C', kind: 'child', value: 1240, caption: 'Figlia', detail: 'Figlia', owners: ['carol'], tone: 'warning' },
-    { id: 'prova', name: 'Prova · Casa 2030', initials: 'P', kind: 'sandbox', value: 0, caption: 'simulazione', detail: 'Simulazione, nessun soldo vero', owners: ['papa'], tone: 'neutral' },
-  ]);
+  readonly loading = computed(() => this.householdRes.isLoading() || this.accountsRes.isLoading());
+  readonly error = computed(() => this.householdRes.error() ?? this.accountsRes.error() ?? null);
 
-  readonly activeAccountId = signal('personale');
-  readonly activeAccount = computed(() => this.accounts().find((a) => a.id === this.activeAccountId()) ?? this.accounts()[0]);
+  /** Raw API rows, for screens that need fields beyond the shared `Account` model. */
+  readonly accountRows = computed(() => (this.accountsRes.hasValue() ? this.accountsRes.value() : []));
+  readonly personRows = computed(() => (this.householdRes.hasValue() ? this.householdRes.value().persons : []));
+  readonly householdName = computed(() => this.session.me()?.household.name ?? '');
 
-  /** Total shown as "Famiglia € 29.840" in the mockups. */
-  readonly familyTotal = signal(29840);
+  readonly me = computed<Person>(() => {
+    const me = this.session.me();
+    const account = this.session.activeAccount();
+    return {
+      id: me?.person.id ?? '',
+      name: me?.person.displayName ?? '',
+      initials: me?.person.initials ?? '',
+      tone: tone(me?.person.color),
+      role: account ? ROLE_LABEL[account.role] : '',
+    };
+  });
 
-  /** Eye toggle in Home's top bar: masks amounts. */
-  readonly hideAmounts = signal(false);
+  readonly people = computed<Person[]>(() => this.personRows().map(toPerson));
+  readonly accounts = computed<Account[]>(() => this.accountRows().map(toAccount));
+
+  readonly activeAccountId = computed(() => this.session.activeAccountId() ?? this.accounts()[0]?.id ?? '');
+  readonly activeAccount = computed(
+    () => this.accounts().find((a) => a.id === this.activeAccountId()) ?? this.accounts()[0] ?? EMPTY_ACCOUNT,
+  );
+
+  /** Real money across the active household's accounts (simulations excluded). */
+  readonly familyTotal = computed(() => {
+    const householdId = this.session.me()?.household.id;
+    return this.accountRows()
+      .filter((a) => a.householdId === householdId && !a.isSimulated)
+      .reduce((sum, a) => sum + (a.totalValue ?? 0), 0);
+  });
+
+  /** Eye toggle in Home's top bar: masks amounts. Persisted in `/me/preferences`. */
+  readonly hideAmounts = linkedSignal(() => (this.prefsRes.hasValue() ? this.prefsRes.value().hideAmounts : false));
 
   switchTo(accountId: string): void {
-    this.activeAccountId.set(accountId);
+    void this.session.switchAccount(accountId);
   }
 
   toggleHideAmounts(): void {
-    this.hideAmounts.update((v) => !v);
+    const next = !this.hideAmounts();
+    this.hideAmounts.set(next);
+    void this.client.patch('/me/preferences', { hideAmounts: next }).catch(() => this.hideAmounts.set(!next));
+  }
+
+  reload(): void {
+    this.householdRes.reload();
+    this.accountsRes.reload();
+    void this.session.loadMe();
   }
 }
+
+const EMPTY_ACCOUNT: Account = {
+  id: '',
+  name: '',
+  initials: '',
+  kind: 'personal',
+  value: 0,
+  caption: '',
+  detail: '',
+  owners: [],
+  tone: 'neutral',
+};

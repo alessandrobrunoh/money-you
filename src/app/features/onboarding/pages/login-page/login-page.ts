@@ -1,5 +1,7 @@
 import { afterNextRender, ChangeDetectionStrategy, Component, computed, inject, signal, viewChild } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
+import { SessionService } from '../../../../core/auth/session';
 import { ProgressBar } from '../../../../shared/charts';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { Button } from '../../../../shared/ui/button/button';
@@ -26,12 +28,16 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 })
 export class LoginPage {
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  private readonly session = inject(SessionService);
   private readonly passwordField = viewChild.required<TextField>('pwd');
 
-  // Mock: the mockup shows the form already filled in, with the password field focused.
-  protected readonly email = signal('papa@email.it');
-  protected readonly password = signal('Montagna#2025!');
+  // The mockup shows the form already filled in; we prefill the demo account so the seeded data is one tap away.
+  protected readonly email = signal('papa@demo.money-you.app');
+  protected readonly password = signal('demo-password');
   protected readonly submitted = signal(false);
+  protected readonly busy = signal(false);
+  protected readonly serverError = signal<string | null>(null);
 
   protected readonly strength = computed(() => passwordStrength(this.password()));
 
@@ -46,9 +52,23 @@ export class LoginPage {
     afterNextRender(() => this.passwordField().focus());
   }
 
-  protected submit(): void {
+  protected async submit(): Promise<void> {
     this.submitted.set(true);
-    if (this.emailError() || this.passwordError()) return;
-    void this.router.navigateByUrl('/login/2fa');
+    this.serverError.set(null);
+    if (this.emailError() || this.passwordError() || this.busy()) return;
+    this.busy.set(true);
+    const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl') ?? '/home';
+    try {
+      const result = await this.session.login(this.email().trim(), this.password());
+      if (result.kind === 'mfa') {
+        await this.router.navigate(['/login/2fa'], { queryParams: { returnUrl }, state: { mfaToken: result.mfaToken } });
+      } else {
+        await this.router.navigateByUrl(returnUrl);
+      }
+    } catch (err) {
+      this.serverError.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
   }
 }

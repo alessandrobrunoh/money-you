@@ -25,7 +25,7 @@
       name="password"
       autocomplete="current-password"
       leadingIcon="lock"
-      [error]="passwordError()"
+      [error]="passwordError() ?? serverError()"
       [(value)]="password"
     />
 
@@ -51,7 +51,7 @@
   </mu-page>
 
   <mu-bottom-actions>
-    <button mu-button size="l" full type="submit">Continua</button>
+    <button mu-button size="l" full type="submit" [disabled]="busy()">{{ busy() ? 'Accesso…' : 'Continua' }}</button>
     <a mu-button="tonal" size="m" full icon="key" routerLink="/profiles">Usa chiave di sicurezza</a>
   </mu-bottom-actions>
 </form>
