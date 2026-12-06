@@ -7,31 +7,38 @@ e le decisioni D1–D10. Avvio e comandi: [`backend/README.md`](../backend/READM
 
 - **Rust** (edition 2024), **Axum 0.8**, **Tokio**, **tower-http** (CORS, trace, request id, timeout).
 - **SeaORM 2** su **PostgreSQL 17**; entità generate dallo schema con `sea-orm-cli` (formato dense).
-- Auth: **Argon2id** per le password, **JWT HS256** per gli access token, refresh token opachi (SHA-256 in DB).
+- Auth: **Argon2id** per le password, **JWT HS256** per gli access token, refresh token opachi (SHA-256 in DB),
+  **TOTP** (RFC 6238, implementato con `hmac` + `sha1`).
 - `rust_decimal` per gli importi, `validator` per gli input, `thiserror`/`anyhow` per gli errori.
+- `reqwest` per le chiamate esterne (Claude, feed dei prezzi), `lettre` per l'SMTP, `csv` per gli import.
 
 ## Struttura
 
 ```
 backend/crates/
-├── migration/   sql/NNN_contesto.{up,down}.sql  → schema in SQL puro, una migrazione per contesto
-├── entity/      60 entità SeaORM generate (non si modificano a mano)
+├── migration/   sql/NNN_nome.{up,down}.sql  → schema in SQL puro
+├── entity/      entità SeaORM generate (non si modificano a mano)
 └── api/
-    ├── auth/        password, token, estrattore AuthUser
+    ├── config.rs    configurazione dalle variabili d'ambiente
+    ├── auth/        password, token (accesso, refresh, MFA), TOTP e codici di recupero, estrattore AuthUser
     ├── authz.rs     ruoli, permessi, AccountCtx / HouseholdCtx
     ├── audit.rs     registro delle modifiche (audit_events)
     ├── domain/      regole pure condivise: valuation, position, tax, rebalance, projection, loan, month, setup
+    ├── jobs/        scheduler dei job in background (job_runs)
+    ├── mail/        outbox delle email (outbox_emails), invio SMTP o solo log, testi in italiano
+    ├── prices/      feed dei prezzi: demo, CoinGecko, Yahoo Finance
     ├── routes/      un modulo per contesto (vedi sotto)
     └── seed/        catalogo e famiglia demo
 ```
 
 Ogni modulo di `routes/` dichiara i propri path completi e ne è l'unico proprietario (tabella in
-`routes/mod.rs`), così i router si uniscono senza sovrapposizioni.
+`routes/mod.rs`), così i router si uniscono senza sovrapposizioni. I job in background stanno in un `jobs.rs`
+accanto alle route del modulo che possiede i dati.
 
 ## Schema
 
-Otto migrazioni, una per contesto: `001_identity`, `002_household`, `003_catalog`, `004_portfolio`, `005_plans`,
-`006_budget`, `007_goals`, `008_agent`. Convenzioni:
+Dieci migrazioni: le prime otto una per contesto (`001_identity`, `002_household`, `003_catalog`, `004_portfolio`,
+`005_plans`, `006_budget`, `007_goals`, `008_agent`), le successive aggiungono tabelle e colonne trasversali. Convenzioni:
 
 - chiavi `uuid` (generate dall'app come UUID v7), date e ore `timestamptz`;
 - importi `NUMERIC(18,4)` in euro, percentuali `NUMERIC(7,4)` in punti, mesi come `DATE` al giorno 1 (D10);
@@ -46,13 +53,22 @@ Per cambiare lo schema si aggiunge una migrazione SQL e si rigenerano le entità
 | Elemento | Come funziona |
 |---|---|
 | Password | Argon2id; al login un utente inesistente viene verificato contro un hash fittizio (tempi uguali) |
-| Access token | JWT di 15 minuti con `sub` (utente) e `sid` (sessione) |
-| Sessione | Una per dispositivo ("Dispositivi connessi"); ogni richiesta rilegge la sessione, quindi la revoca è immediata |
-| Refresh token | 32 byte casuali, salvati solo come SHA-256, **ruotati a ogni uso** |
-| Strong auth | `POST /auth/strong-auth` con la password: vale 5 minuti ed è richiesta per approvazioni, chiusure, quote. Anche il login la imposta |
+| Access token | JWT di 15 minuti (`ACCESS_TOKEN_TTL_MINUTES`) con `sub` (utente) e `sid` (sessione) |
+| Sessione | Una per dispositivo ("Dispositivi connessi"), dura `REFRESH_TOKEN_TTL_DAYS` (30 giorni); ogni richiesta rilegge la sessione, quindi la revoca è immediata |
+| Refresh token | 32 byte casuali, salvati solo come SHA-256, **ruotati a ogni uso**. L'hash precedente resta sulla sessione: ripresentare il token vecchio entro 10 secondi dalla rotazione è una gara tra schede e viene solo rifiutato, dopo vuol dire che il token è stato copiato e **la sessione viene revocata** |
+| Verifica in due passaggi | TOTP RFC 6238 (HMAC-SHA1, 6 cifre, passi di 30 s, tolleranza di un passo). `POST /auth/totp/setup` (strong auth) dà segreto e URI `otpauth://`; `POST /auth/totp/confirm` con il primo codice la attiva e restituisce 10 codici di recupero `xxxx-xxxx`, mostrati una volta e salvati come SHA-256, monouso. Un codice TOTP vale una volta sola. Disattivarla chiede strong auth più un codice o la password |
+| Login con 2FA | Con il TOTP attivo la password non apre la sessione: `POST /auth/login` risponde `{ mfaRequired: true, mfaToken, expiresIn: 300, methods: ["totp", "recovery_code"] }`. Il token MFA (audience `money-you:mfa`, 5 minuti) non vale come access token; `POST /auth/login/mfa` con `code` o `recoveryCode` lo scambia con i token normali. Senza 2FA la risposta del login è quella di sempre |
+| Verifica email | La registrazione mette in coda un link `{PUBLIC_APP_URL}/verify-email?token=…` valido 48 ore; `POST /auth/verify-email/resend` ne manda uno nuovo (uno al minuto, 409 se l'indirizzo è già verificato). `GET /auth/me` espone `emailVerified`; per ora un indirizzo non verificato non limita nessuna funzione |
+| Reset password | `POST /auth/password/forgot` risponde sempre 202, che l'email esista o no, e manda un link `{PUBLIC_APP_URL}/reset-password?token=…` valido 1 ora e monouso (uno al minuto; i precedenti smettono di valere). `POST /auth/password/reset` imposta la password, chiude tutte le sessioni, azzera il blocco, conta come verifica dell'email e manda un avviso |
+| Token via email | Verifica e reset usano token monouso salvati solo come hash in `auth_tokens` |
+| Blocco e limiti | Per account (in DB): 5 errori consecutivi di password o secondo fattore bloccano 15 minuti, ogni 5 errori successivi il doppio, fino a 24 ore; un accesso completo o un reset lo azzerano. Per IP (in memoria, per processo): 20 tentativi ogni 5 minuti per gruppo (`login` per i due passaggi, `forgot-password`, `verify-resend`), con l'IP preso dall'ultimo `X-Forwarded-For` o dal peer. Per utente: 10 codici TOTP o di recupero sbagliati in 5 minuti. Risposta **429** `too_many_requests` con `details.retryAfter` e header `Retry-After` |
+| Strong auth | `POST /auth/strong-auth` con `{ password }` o `{ code }` (TOTP): vale 5 minuti ed è richiesta per approvazioni (piani e richieste a più firme), chiusure, quote, restrizione di un cotitolare, applicazione di un suggerimento dell'agente, impostazione e disattivazione del TOTP, rigenerazione dei codici di recupero. Anche il login la imposta |
 | PIN | Resta sul dispositivo e non arriva mai al server (D8) |
 
-Eventi di sicurezza (registrazione, login, tentativi falliti, revoche, cambio password) vanno in `security_events`.
+Eventi di sicurezza (registrazione, login, tentativi falliti, blocco dell'account, riuso di un refresh token, revoche,
+cambio e reset password, verifica email, attivazione e disattivazione del TOTP, codici di recupero) vanno in
+`security_events` e si leggono con `GET /auth/security-events`. Usare un codice di recupero e disattivare il TOTP
+mandano anche un'email di avviso.
 
 ## Autorizzazione (D7)
 
@@ -71,8 +87,10 @@ Eventi di sicurezza (registrazione, login, tentativi falliti, revoche, cambio pa
 
 - `permission_overrides` sul grant (`{"plan.edit": false}`) aggiunge o toglie permessi; `account.view` non si toglie.
 - **Proprietà ≠ accesso**: le quote (`ownership_shares`, in basis point) servono al fisco e non danno permessi.
-- **Decisioni a più firme**: chiusura di un cointestato, modifica quote e restrizione di un cotitolare creano una
-  `approval_request` che si applica quando tutti i titolari approvano; i piani hanno il loro flusso con
+- **Decisioni a più firme**: chiusura di un cointestato (`account.close`), modifica quote (`shares.update`),
+  restrizione di un cotitolare (`grant.restrict`) e modifica delle regole di un conto figlio con più tutori
+  (`child_policy.update`) creano una `approval_request` che si applica, nella stessa transazione, quando tutti i
+  titolari approvano; un rifiuto la respinge e dopo 14 giorni scade. I piani hanno il loro flusso con
   `plan_approvals`. Chi propone firma automaticamente.
 
 ## Convenzioni dell'API
@@ -80,7 +98,8 @@ Eventi di sicurezza (registrazione, login, tentativi falliti, revoche, cambio pa
 - Tutto sotto `/api/v1`. JSON in camelCase. Importi come numeri JSON (esatti in DB e nei calcoli).
 - Errori: `{ "error": { "code", "message", "details?" } }` con 400 `bad_request`, 401 `unauthorized`,
   403 `forbidden` (il messaggio è la chiave del permesso mancante, es. `plan.approve`, oppure
-  `strong_auth_required`), 404 `not_found`, 409 `conflict` (stato non valido), 422 `validation_failed`.
+  `strong_auth_required`), 404 `not_found`, 409 `conflict` (stato non valido), 422 `validation_failed`,
+  429 `too_many_requests` (solo auth, vedi sopra).
 - Una scrittura applicata subito risponde 200/201; se servono altre firme risponde **202** con la richiesta di approvazione.
 - Ogni modifica rilevante per la famiglia scrive un evento in `audit_events` (persona, agente o sistema).
 
@@ -92,24 +111,90 @@ Nulla di derivato viene salvato a mano:
   fuori tolleranza, `aderenza = clamp(100 − Σ|scostamento|)`.
 - **Posizioni** (`domain/position.rs`): quantità, prezzo medio, saldo e valore manuale si ricalcolano dall'intero
   registro delle transazioni (append-only, con storni), quindi date retroattive e storni restano esatti.
-- **Tasse** (`domain/tax.rs`): bollo 0,20%, plusvalenze realizzate 26% / 12,5% titoli di Stato / 33% crypto dal 2026,
-  costi TER; stimate a richiesta, mai salvate.
+- **Tasse** (`domain/tax.rs`, regole 2026): bollo 0,20% pro rata sui giorni di detenzione (anche crypto, come
+  "IC-CRIPTO"); imposta fissa di 34,20 € sui conti bancari con giacenza media annua sopra 5.000 €, pro rata sui giorni
+  di apertura; plusvalenze realizzate al costo medio con aliquota 26% / 12,5% titoli di Stato (quota imponibile
+  48,08%) / 33% crypto dal 2026; i guadagni su ETF e fondi sono redditi di capitale, il resto redditi diversi, e le
+  minusvalenze compensano i redditi diversi dell'anno e si riportano per quattro anni; stima "se vendessi tutto oggi";
+  costi TER. Stimate a richiesta, mai salvate.
 - **Ribilanciamento** (`domain/rebalance.rs`): "solo versamenti" (riempie prima le categorie più sottopesate, non
   vende mai) o "completo" (arriva esattamente ai target); gli arrotondamenti preservano la somma.
 - **Obiettivi** (`domain/projection.rs`): mesi al traguardo con rendimento atteso, puntualità rispetto alla scadenza,
-  rata necessaria; avvisi di coerenza se i finanziamenti superano il piano (D6).
+  rata necessaria; avvisi di coerenza se i finanziamenti superano il piano o la singola voce (D6).
 - **Budget** (D5): `reddito − costi fissi del mese − budget variabile = disponibile per il piano`, confrontato con
   l'importo mensile del piano attivo.
 - **Prestiti** (`domain/loan.rs`): ammortamento alla francese.
+
+## Servizi in background
+
+**Scheduler** (`crate::jobs`): con `JOBS_ENABLED=true` il processo API controlla ogni 15 secondi quali job sono dovuti.
+Ogni job è idempotente, gira sotto un advisory lock PostgreSQL (`pg_try_advisory_lock(hashtext(nome))`, quindi una sola
+istanza alla volta) e registra l'esito in `job_runs` (`last_run_at`, `last_status`, `last_error`, `last_count`). I job
+giornalieri recuperano una volta dopo un'interruzione e, se falliscono, riprovano ogni 15 minuti.
+
+| Job | Quando | Cosa fa |
+|---|---|---|
+| `agent-wakes` | ogni 60 s | esegue le sveglie dovute dell'agente e crea la successiva delle automazioni a orario |
+| `mail-outbox` | ogni 60 s | consegna le email in coda |
+| `quotes` | ogni 15 min nei giorni feriali 09:00–22:00 (Roma), ogni ora altrimenti | aggiorna `quotes` e `price_bars` dal feed configurato |
+| `price-alerts` | ogni 5 min | valuta gli alert e notifica chi vede il conto |
+| `expirations` | ogni ora | fa scadere richieste di approvazione, inviti e grant a tempo |
+| `portfolio-snapshots` | ogni giorno alle 23:30 (Roma) | snapshot di ogni conto attivo con posizioni |
+| `plan-promotion` | ogni giorno alle 00:05 (Roma) | attiva i piani `scheduled` il cui mese è arrivato |
+
+**Email** (`crate::mail`): gli handler chiamano `mail::enqueue` dentro la propria transazione (l'email esiste solo se
+la modifica è stata salvata), poi `deliver_pending` invia le righe di `outbox_emails` via SMTP (`SMTP_URL`) oppure,
+senza SMTP, le scrive solo nel log e le segna `logged`. La consegna parte subito in background dopo la richiesta e
+comunque dal job `mail-outbox`; le righe si prendono con `FOR UPDATE SKIP LOCKED`, gli errori temporanei si riprovano
+fino a 5 volte, quelli permanenti (indirizzo non valido, SMTP 5xx) chiudono subito la riga come `failed`. I testi
+sono in italiano (`mail/templates.rs` per verifica email, reset password e conferma, avvisi 2FA).
+
+**Prezzi** (`crate::prices`, `PRICE_PROVIDER`): tutti i prezzi sono in euro.
+
+| `PRICE_PROVIDER` | Sorgente |
+|---|---|
+| `none` (default) | nessun feed: le quotazioni cambiano solo con il seed |
+| `demo` | passeggiata deterministica giornaliera, senza rete (crypto ogni giorno, il resto nei feriali) |
+| `live` | CoinGecko per le crypto e Yahoo Finance per i titoli quotati, secondo `instruments.price_source` / `price_source_id` (`bitcoin`, `VWCE.DE`) |
+| `coingecko`, `yahoo` | solo quel feed |
+
+Yahoo converte in euro con il cambio `EUR{valuta}=X` (la variazione giornaliera include il cambio); un errore su uno
+strumento viene registrato e non ferma gli altri.
+
+### Configurazione
+
+| Variabile | Default | Uso |
+|---|---|---|
+| `APP_ADDR` | `127.0.0.1:8080` | indirizzo del server |
+| `DATABASE_URL`, `JWT_SECRET` | obbligatorie | connessione PostgreSQL; segreto JWT di almeno 32 byte |
+| `ACCESS_TOKEN_TTL_MINUTES`, `REFRESH_TOKEN_TTL_DAYS` | 15, 30 | durata di access token e sessioni |
+| `CORS_ORIGINS` | `http://localhost:4200` | origini ammesse, separate da virgola |
+| `RUN_MIGRATIONS`, `SEED_DEMO` | `true`, `false` | migrazioni all'avvio; dati demo |
+| `PUBLIC_APP_URL` | `http://localhost:4200` | base dei link nelle email |
+| `JOBS_ENABLED` | `true` | scheduler nel processo |
+| `PRICE_PROVIDER` | `none` | feed dei prezzi (tabella sopra) |
+| `AI_PROVIDER`, `ANTHROPIC_API_KEY`, `AI_MODEL` | `mock`, —, `claude-sonnet-5-5` | motore dell'agente |
+| `SMTP_URL`, `MAIL_FROM` | —, `Money You <no-reply@money-you.app>` | invio email; senza `SMTP_URL` solo log |
 
 ## Endpoint
 
 Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 
 ### Auth
-`POST /auth/register` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/logout` · `GET /auth/me` ·
-`GET /auth/sessions` · `DELETE /auth/sessions/{id}` · `POST /auth/sessions/revoke-others` ·
-`POST /auth/strong-auth` · `POST /auth/password` · `GET /health`
+| Path | Metodi |
+|---|---|
+| `/auth/register`, `/auth/login`, `/auth/login/mfa` | POST, POST, POST |
+| `/auth/refresh`, `/auth/logout` | POST, POST |
+| `/auth/me`, `/auth/security-events?limit=` | GET, GET |
+| `/auth/sessions`, `/auth/sessions/{id}`, `/auth/sessions/revoke-others` | GET, DELETE, POST |
+| `/auth/strong-auth`, `/auth/password` | POST, POST |
+| `/auth/password/forgot`, `/auth/password/reset` | POST (pubblico), POST (pubblico) |
+| `/auth/verify-email`, `/auth/verify-email/resend` | POST (pubblico), POST |
+| `/auth/totp/setup`, `/auth/totp/confirm`, `/auth/totp/disable` | POST, POST, POST |
+| `/auth/recovery-codes/regenerate` | POST |
+| `/health` | GET |
+
+`GET /auth/me` restituisce utente (`emailVerified`, `totpEnabled`, `recoveryCodesRemaining`), persona, famiglia e conti.
 
 ### Famiglia e conti
 | Path | Metodi |
@@ -121,10 +206,17 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `/accounts/{a}/invitations`, `/accounts/{a}/invitations/{id}` | GET POST, DELETE |
 | `/invitations/{token}`, `.../accept`, `.../decline` | GET (pubblico), POST, POST |
 | `/accounts/{a}/child-policy` | GET PUT |
-| `/approvals`, `/approvals/{id}`, `/approvals/{id}/decide` | GET, GET, POST |
+| `/approvals?scope=`, `/approvals/{id}`, `/approvals/{id}/decide` | GET, GET, POST |
 | `/accounts/{a}/audit` | GET |
 | `/me/preferences` | GET PATCH |
 | `/notifications`, `/notifications/{id}/read`, `/notifications/read-all` | GET, POST, POST |
+
+- Creare un invito (`POST /accounts/{a}/invitations`) mette in coda un'email in italiano con il link
+  `{PUBLIC_APP_URL}/invitations/{token}` e, se l'invitato ha già un account, gli manda anche una notifica in app.
+- `PUT /accounts/{a}/child-policy` con un solo tutore si applica subito (200); con più tutori risponde 202 con una
+  richiesta `child_policy.update` che si applica quando firmano tutti. `GET` mostra la richiesta in attesa.
+- `GET /approvals?scope=mine|created|all`: `mine` (default) sono le richieste in attesa della decisione di chi chiama,
+  `created` quelle aperte da lui ancora in attesa, `all` entrambe senza doppioni.
 
 ### Catalogo
 `GET /platforms` · `GET /instruments?q=&kind=` · `GET /instruments/{id}` · `GET /instruments/{id}/prices?from=&to=`
@@ -139,8 +231,23 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `transactions`, `transactions/{id}/reverse` | GET POST, POST |
 | `recurring-investments`, `recurring-investments/{id}` | GET POST, PATCH DELETE |
 | `alerts`, `alerts/{id}` | GET POST, PATCH DELETE |
-| `imports`, `imports/{id}`, `imports/{id}/confirm`, `imports/{id}/reject` | GET POST, GET, POST, POST |
+| `imports`, `imports/csv`, `imports/{id}`, `imports/{id}/confirm`, `imports/{id}/reject` | GET POST, POST, GET, POST, POST |
 | `taxes?year=` | GET |
+
+- `portfolio/history?range=` accetta `1m`, `3m`, `1y` (default), `ytd` (dal 1° gennaio dell'anno in corso,
+  Europe/Rome) e `all`.
+- `POST transactions` e `POST transactions/{id}/reverse` rispondono 201 con `{ transaction, holding }`: la transazione
+  e lo stato ricalcolato della posizione (quantità, prezzo medio, saldo, valore manuale).
+- **Import CSV** (`POST imports/csv` con `{ fileName, platformId?, content }`, al massimo 2 MB e 500 righe): il parser
+  riconosce separatore `;` o `,`, decimali con virgola o punto, date nei formati italiani e ISO, intestazioni in
+  italiano e inglese (saltando le righe prima dell'intestazione) e il tipo di operazione (acquisto, vendita,
+  dividendo, cedola, commissioni…; se manca vale `buy`, segnato come dedotto). Ogni riga è abbinata al catalogo per
+  ISIN, ticker o nome con una confidenza che scende per abbinamenti deboli, campi dedotti e avvisi; le righe sotto 0,9
+  si confermano solo con una quantità corretta. Ogni riga riceve un `external_id` stabile, quindi importare due volte
+  lo stesso file non duplica le transazioni. `POST imports` resta per le righe già lette dal client (AI sul
+  dispositivo); la revisione e la conferma sono le stesse.
+- **Tasse** (`taxes?year=`): bollo pro rata, imposta fissa sui conti bancari, plusvalenze e minusvalenze con riporto,
+  stima "se vendessi tutto oggi" e costi dei fondi, calcolati a ogni lettura (vedi `domain/tax.rs`).
 
 ### Piani e ribilanciamento (`/accounts/{a}/…`)
 | Path | Metodi |
@@ -153,9 +260,27 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `monthly-runs/{run}/items`, `monthly-runs/{run}/items/{id}`, `monthly-runs/{run}/close` | POST, PATCH, POST |
 | `rebalance/preview`, `rebalance/apply` | POST, POST |
 
+L'invio registra chi ha inviato (`submitted_by`/`submitted_at`) e solo lui può ritirare la versione.
+
+**Piano del mese**: `PATCH monthly-runs/{run}/items/{id}` con `{ state, holdingId?, recordTransaction? }`. Segnare una
+voce `done` con una posizione registra l'operazione su quella posizione (titoli: `pac` se la voce ha un giorno PAC,
+altrimenti `buy`, con quantità = importo / ultima quotazione, 409 senza quotazione; liquidità, depositi e valori
+manuali: `deposit`; importi negativi: `sell` / `withdrawal`) e accredita gli obiettivi finanziati dalla voce del piano,
+tutto nella stessa transazione. Se le fonti degli obiettivi superano l'importo della voce, l'accredito si divide in
+proporzione. Togliere `done` storna la transazione (se nessuno l'ha già stornata a mano) e riprende gli accrediti. La
+voce espone la transazione e la posizione collegate, e l'obiettivo quando ne finanzia uno solo; ogni voce accredita un
+obiettivo al massimo una volta.
+
 ### Obiettivi
-`GET /goals` (tutta la famiglia) · `/accounts/{a}/goals` GET POST · `/accounts/{a}/goals/{id}` GET PATCH ·
-`.../archive` POST · `.../funding` PUT · `.../contributions` GET POST
+| Path | Metodi |
+|---|---|
+| `/goals` (tutta la famiglia) | GET |
+| `/accounts/{a}/goals`, `/accounts/{a}/goals/{id}` | GET POST, GET PATCH |
+| `/accounts/{a}/goals/{id}/archive`, `.../funding`, `.../contributions` | POST, PUT, GET POST |
+
+`PUT .../funding` accetta solo voci del piano attivo o in bozza del conto e rifiuta con 422 una fonte che, sommata a
+quelle degli altri obiettivi attivi, prenoterebbe più dell'importo mensile della voce ("Da «X» restano liberi N €/mese").
+I versamenti nati dal piano del mese portano il riferimento alla voce.
 
 ### Budget (`/accounts/{a}/…`)
 | Path | Metodi |
@@ -170,7 +295,8 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | Path | Metodi |
 |---|---|
 | `hub`, `usage`, `settings`, `pause`, `resume` | GET, GET, GET PUT, POST, POST |
-| `automations`, `automations/{id}`, `automations/{id}/toggle`, `automations/{id}/run` | GET POST, GET PATCH DELETE, POST, POST |
+| `automations`, `automations/parse` | GET POST, POST |
+| `automations/{id}`, `automations/{id}/toggle`, `automations/{id}/run` | GET PATCH DELETE, POST, POST |
 | `wakes`, `wakes/{id}` | GET POST, DELETE |
 | `runs`, `runs/{id}` | GET POST, GET |
 | `reports`, `reports/{id}`, `reports/{id}/read` | GET, GET, POST |
@@ -183,9 +309,29 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 **L'agente (D9)** legge solo i conti dove la persona ha `agent.use`; senza `balance.view` risponde in percentuali.
 Le automazioni accettano solo forme note (trigger `schedule|price|weight_drift|news`, azioni
 `report|suggest_rebalance|notify`): qualsiasi azione che muove denaro è rifiutata con 422. "Applica" su un
-suggerimento registra la decisione e dice cosa fare, non esegue nulla. In v1 il ragionamento è un `MockEngine`
-deterministico (risposte in italiano costruite dai dati reali) dietro il trait `AgentEngine`, sostituibile con un
-modello vero senza toccare gli handler.
+suggerimento registra la decisione e dice cosa fare, non esegue nulla. Ognuno vede le esecuzioni fatte per lui, quelle di
+famiglia e quelle legate a un conto dove ha `agent.use`; le conversazioni restano private a chi le ha aperte.
+
+- **Motore** (trait `AgentEngine`, scelto a ogni chiamata da `engine::select`): `MockEngine` deterministico (risposte
+  in italiano costruite dai dati reali) oppure `AnthropicEngine`, che chiama Claude con la Messages API quando
+  `AI_PROVIDER=anthropic` e c'è `ANTHROPIC_API_KEY`. Con `ai_mode = on_device` si usa sempre il mock. Il prompt di
+  sistema è stabile e in cache, la risposta è un JSON vincolato e validato, e numeri, fonti e payload vengono sempre
+  dal server; timeout 30 s, un nuovo tentativo su 429/5xx, e un errore diventa una risposta di cortesia o
+  un'esecuzione fallita, mai un 500. Il costo si calcola dall'`usage` della risposta e conta nel budget mensile
+  (409 quando la chiamata lo supererebbe).
+- **Privacy** (`privacy.rs`, preferenza `ai_mode` dell'utente, default `cloud_anonymized`): con `cloud_full` il
+  contesto parte così com'è; con `cloud_anonymized` le persone diventano il loro ruolo ("titolare",
+  "cointestatario"), i nomi dei conti spariscono, ogni importo assoluto diventa una percentuale del totale del conto,
+  email e id vengono tolti. La mappatura per rimettere i valori reali nella risposta non lascia il server. Senza
+  `balance.view` gli importi non partono mai, qualunque sia la modalità.
+- **`POST automations/parse`** (`{ text, accountId? }`): trasforma una frase in italiano in una bozza validata
+  (`name`, `trigger`, `action`, `notify`, riepilogo QUANDO / FA / AVVISA, costo) senza salvare nulla; la persona la
+  rivede e la salva con `POST automations`. Se il modello non risponde o la sua bozza non è valida, regole a parole
+  chiave riconoscono prezzi ("scende del 5%", "sotto 80 €"), pesi di categoria, orari e notizie; una frase non
+  capita è un 422.
+- **Sveglie**: ore di silenzio e limiti giornalieri si valutano nel fuso della famiglia (`agent_settings.timezone`,
+  default Europe/Rome). Il job `agent-wakes` le esegue; una sveglia non eseguita diventa `skipped` e il motivo
+  (pausa, ore di silenzio, limite, budget, …) va nel registro come `agent.wake_skipped`.
 
 ## Dati demo
 
@@ -208,24 +354,25 @@ D1–D10 e rende i dati coerenti. Le scelte principali:
 - reddito 3.800 € perché la formula del budget lasci ~1.009 € al piano;
 - la doppia firma è sul piano del cointestato "Famiglia 2027"; date spostate al calendario 2026.
 
-`seed_catalog` riscrive le quotazioni a ogni avvio con `SEED_DEMO=true`: è un catalogo dimostrativo, non un feed di prezzi.
+`seed_catalog` imposta anche `price_source` / `price_source_id` degli strumenti. A ogni avvio con `SEED_DEMO=true`
+riscrive le quotazioni dimostrative solo se mancano o non sono più recenti di quelle del seed; con
+`PRICE_PROVIDER=live` scrive solo quelle mancanti. Una quotazione arrivata da un feed non viene sostituita dai dati demo.
 
 ## Test
 
-`cargo test -p api` esegue 84 test unitari (regole di dominio, permessi, token) e 61 test di integrazione che
-chiamano il router vero su PostgreSQL. Ogni test registra utenti nuovi, cioè una famiglia nuova, quindi i test non
-si disturbano e il database non va azzerato. Ogni modulo ha almeno un test di accesso negato (estraneo → 404,
-viewer → 403).
+`cargo test -p api` esegue 160 test unitari (regole di dominio, permessi, token, TOTP, parser CSV, privacy, schedule)
+e 108 test di integrazione che chiamano il router vero su PostgreSQL (auth e sicurezza, email, job, prezzi, agente con
+Claude, collegamenti tra moduli). Ogni test registra utenti nuovi, cioè una famiglia nuova, quindi i test non si
+disturbano e il database non va azzerato. Ogni modulo ha almeno un test di accesso negato (estraneo → 404,
+viewer → 403). Le chiamate esterne non escono dalla macchina: i test dell'agente puntano `ANTHROPIC_BASE_URL` a un
+server finto locale e le email restano nel log.
 
 ## Limiti noti e prossimi passi
 
 | Area | Cosa manca |
 |---|---|
-| Job in background | Nessuno scheduler: le sveglie dell'agente non partono da sole, i piani `scheduled` si attivano solo quando qualcuno apre piani/mese/ribilanciamento, gli snapshot vanno chiamati (`POST portfolio/snapshots`) |
-| Integrazioni | Nessun collegamento reale a banche/broker (PSD2, API key), nessun parsing di CSV o screenshot, nessun feed di prezzi |
-| AI | Motore mock; manca un provider vero e la modalità anonimizzata |
-| Auth | TOTP e codici di recupero (tabelle pronte, endpoint assenti), verifica email, rilevamento del riuso dei refresh token, rate limiting |
-| Schema | `agent_runs.account_id` (condividere le esecuzioni con chi vede il conto), `memory_entries.created_by`, fuso orario della famiglia per ore di silenzio e limiti giornalieri, `plan_versions.submitted_by`, `suggestions.ignored_until` |
-| Collegamenti tra moduli | Segnare "fatto" una voce del mese non crea la transazione né il versamento sull'obiettivo; le politiche del conto figlio non richiedono l'approvazione degli altri tutori |
-| Frontend | L'app Angular usa ancora i mock: il prossimo passo è un client HTTP che sostituisca gli store |
-| Altro | Bollo senza pro rata e senza imposta fissa sui conti; minusvalenze pregresse non gestite; nessuna OpenAPI generata |
+| Job in background | Nessuna route di amministrazione: lo stato dei job (`jobs::job_status`) e l'esecuzione immediata (`jobs::run_job_now`) esistono solo nel codice, pronti per un futuro `GET /admin/jobs` |
+| Integrazioni | Nessun collegamento reale a banche/broker (PSD2, API key): `connections/{id}/sync` segna solo il tentativo. Gli screenshot vengono letti sul dispositivo, non dal server. I feed `live` usano le API pubbliche di CoinGecko e Yahoo Finance, senza chiave né garanzie di servizio |
+| AI | Con `on_device` il server usa il motore mock: il modello sul dispositivo è compito del client |
+| Auth | Il segreto TOTP è in chiaro in `totp_factors.secret` e va cifrato con una chiave in KMS prima della produzione; la protezione dal riuso dei codici TOTP e i limiti per IP sono in memoria, quindi valgono per singolo processo; la verifica dell'email non limita ancora nessuna funzione |
+| Altro | Bollo e imposta sui conti sono stime (valore di fine anno = quantità × quotazione di oggi, giacenza media dalle transazioni registrate, non dall'estratto conto); nessuna OpenAPI generata |
