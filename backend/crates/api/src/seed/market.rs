@@ -36,6 +36,8 @@ pub struct InstrumentSpec {
     pub yearly_return_pct: f64,
     /// Daily volatility (standard deviation of daily log returns).
     pub daily_vol: f64,
+    /// Live feed and symbol (`instruments.price_source` / `price_source_id`), see [`price_source`].
+    pub price_source: Option<(&'static str, &'static str)>,
 }
 
 impl InstrumentSpec {
@@ -77,6 +79,50 @@ fn spec(
         day_change_pct,
         yearly_return_pct,
         daily_vol,
+        price_source: price_source(ticker),
+    }
+}
+
+/// Where `PRICE_PROVIDER=live` reads each instrument (see `crate::prices`): CoinGecko coin ids for crypto, Yahoo
+/// Finance symbols on a EUR listing for ETFs/ETCs (Xetra `.DE`, Borsa Italiana `.MI`, Euronext `.PA`/`.AS`) and on
+/// the home exchange for stocks (US stocks are converted from USD). Italian government bonds have no free feed and
+/// keep their last quote.
+pub fn price_source(ticker: &str) -> Option<(&'static str, &'static str)> {
+    let yahoo = |symbol| Some(("yahoo", symbol));
+    let coingecko = |id| Some(("coingecko", id));
+    match ticker {
+        "VWCE" => yahoo("VWCE.DE"),
+        "SWDA" => yahoo("SWDA.MI"),
+        "XDWD" => yahoo("XDWD.DE"),
+        "CW8" => yahoo("CW8.PA"),
+        "SPYI" => yahoo("SPYI.DE"),
+        "IWRD" => yahoo("IWRD.AS"),
+        "VWRL" => yahoo("VWRL.MI"),
+        "SXR8" => yahoo("SXR8.DE"),
+        // iShares Nasdaq 100 trades as CNDX in London (USD) and SXRV on Xetra (EUR).
+        "CNDX" => yahoo("SXRV.DE"),
+        "EIMI" => yahoo("EIMI.MI"),
+        "AGGH" => yahoo("AGGH.MI"),
+        "XEON" => yahoo("XEON.DE"),
+        "ISPY" => yahoo("ISPY.MI"),
+        "GRID" => yahoo("GRID.MI"),
+        "SMH" => yahoo("SMH.MI"),
+        "UFO" => yahoo("UFO.L"),
+        "INRG" => yahoo("INRG.MI"),
+        "RBOT" => yahoo("RBOT.MI"),
+        "IGLN" => yahoo("IGLN.MI"),
+        "SGLD" => yahoo("SGLD.MI"),
+        "PHAG" => yahoo("PHAG.MI"),
+        "ABTC" => yahoo("ABTC.SW"),
+        "NVDA" => yahoo("NVDA"),
+        "AAPL" => yahoo("AAPL"),
+        "ENEL" => yahoo("ENEL.MI"),
+        "BTC" => coingecko("bitcoin"),
+        "ETH" => coingecko("ethereum"),
+        "SOL" => coingecko("solana"),
+        "LINK" => coingecko("chainlink"),
+        "USDC" => coingecko("usd-coin"),
+        _ => None,
     }
 }
 
@@ -584,6 +630,21 @@ mod tests {
         let change = (friday / thursday - Decimal::ONE) * Decimal::ONE_HUNDRED;
         assert!((change - dec!(0.58)).abs() < dec!(0.01), "{change}");
         assert_eq!(book.price_on("VWCE", date(2026, 12, 5)), friday);
+    }
+
+    #[test]
+    fn every_priced_instrument_has_a_feed() {
+        for s in instruments() {
+            match (s.kind, s.price_source) {
+                ("bond", source) => assert_eq!(source, None, "{}", s.ticker),
+                ("crypto", Some((source, _))) => assert_eq!(source, "coingecko", "{}", s.ticker),
+                (_, Some((source, id))) => {
+                    assert_eq!(source, "yahoo", "{}", s.ticker);
+                    assert!(!id.is_empty());
+                }
+                (_, None) => panic!("{} has no price source", s.ticker),
+            }
+        }
     }
 
     #[test]

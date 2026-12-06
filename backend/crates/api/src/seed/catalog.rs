@@ -1,7 +1,12 @@
-//! Global catalog: platforms (3.1/3.2), instruments (3.5), quotes and price bars.
+//! Global catalog: platforms (3.1/3.2), instruments (3.5) with their live price source, quotes and price bars.
+//!
+//! Quotes and bars are demo data: they are written for instruments that have none, and refreshed only while no
+//! price feed has written something newer (see [`should_write_prices`]), so restarting with `SEED_DEMO=true` does
+//! not undo what `crate::prices` fetched.
 
 use std::collections::HashMap;
 
+use chrono::{DateTime, FixedOffset};
 use entity::{instruments, platforms, price_bars, quotes};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, Set,
@@ -50,7 +55,8 @@ impl Catalog {
     }
 }
 
-pub async fn seed(db: &impl ConnectionTrait) -> anyhow::Result<Catalog> {
+/// Upsert platforms and instruments, and the seed's quotes and bars where allowed (see [`should_write_prices`]).
+pub async fn seed(db: &impl ConnectionTrait, overwrite_quotes: bool) -> anyhow::Result<Catalog> {
     let mut platform_ids = HashMap::new();
     for (slug, name, kind, methods, initials, color) in PLATFORMS {
         let id = upsert_platform(db, slug, name, kind, methods, initials, color).await?;
@@ -63,7 +69,10 @@ pub async fn seed(db: &impl ConnectionTrait) -> anyhow::Result<Catalog> {
     for spec in &specs {
         let id = upsert_instrument(db, spec).await?;
         instrument_ids.insert(spec.ticker, id);
-        upsert_prices(db, id, spec, &prices).await?;
+        let existing = quotes::Entity::find_by_id(id).one(db).await?;
+        if should_write_prices(existing.as_ref(), seed_as_of(spec), overwrite_quotes) {
+            upsert_prices(db, id, spec, &prices).await?;
+        }
     }
     Ok(Catalog { platforms: platform_ids, instruments: instrument_ids, prices })
 }
@@ -139,9 +148,30 @@ async fn upsert_instrument(db: &impl ConnectionTrait, spec: &InstrumentSpec) -> 
     model.distribution = Set(spec.distribution.map(Into::into));
     model.default_category = Set(spec.category.map(Into::into));
     model.tax_regime = Set(spec.tax_regime.into());
+    model.price_source = Set(spec.price_source.map(|(source, _)| source.into()));
+    model.price_source_id = Set(spec.price_source.map(|(_, id)| id.into()));
     // `save` would UPDATE because the primary key is set, so pick the statement explicitly.
     let saved = if is_new { model.insert(db).await? } else { model.update(db).await? };
     Ok(saved.id)
+}
+
+/// When the seed's quote is dated.
+fn seed_as_of(spec: &InstrumentSpec) -> DateTime<FixedOffset> {
+    if spec.trades_every_day() { at(TODAY, 10, 0) } else { at(market::last_trading_day(spec), 17, 35) }
+}
+
+/// Whether to (re)write an instrument's quote and bars. Always when it has no quote yet. Otherwise only with
+/// `overwrite_quotes` (the configured price provider is not live) and when the stored quote is not newer than the
+/// seed's own: a quote written by a price feed after the seed date is never replaced by demo data.
+fn should_write_prices(
+    existing: Option<&quotes::Model>,
+    seed_as_of: DateTime<FixedOffset>,
+    overwrite_quotes: bool,
+) -> bool {
+    match existing {
+        None => true,
+        Some(quote) => overwrite_quotes && quote.as_of <= seed_as_of,
+    }
 }
 
 async fn upsert_prices(
@@ -150,12 +180,11 @@ async fn upsert_prices(
     spec: &InstrumentSpec,
     prices: &PriceBook,
 ) -> anyhow::Result<()> {
-    let as_of = if spec.trades_every_day() { at(TODAY, 10, 0) } else { at(market::last_trading_day(spec), 17, 35) };
     quotes::Entity::insert(quotes::ActiveModel {
         instrument_id: Set(instrument_id),
         price: Set(spec.quote),
         change_pct_day: Set(spec.day_change_pct),
-        as_of: Set(as_of),
+        as_of: Set(seed_as_of(spec)),
     })
     .on_conflict(
         OnConflict::column(quotes::Column::InstrumentId)
@@ -184,4 +213,30 @@ async fn upsert_prices(
             .await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rust_decimal::dec;
+
+    use super::*;
+
+    #[test]
+    fn feed_quotes_are_never_replaced_by_demo_data() {
+        let seed = at(TODAY, 10, 0);
+        let quote =
+            |as_of| quotes::Model { instrument_id: Uuid::nil(), price: dec!(1), change_pct_day: dec!(0), as_of };
+        // No quote yet: always written.
+        assert!(should_write_prices(None, seed, false));
+        assert!(should_write_prices(None, seed, true));
+        // The seed's own (or an older) quote: refreshed unless a live feed is configured.
+        let stale = quote(at(TODAY, 9, 0));
+        assert!(should_write_prices(Some(&stale), seed, true));
+        assert!(!should_write_prices(Some(&stale), seed, false));
+        assert!(should_write_prices(Some(&quote(seed)), seed, true));
+        // Written by a feed after the seed: kept.
+        let fresh = quote(at(TODAY, 15, 0));
+        assert!(!should_write_prices(Some(&fresh), seed, true));
+        assert!(!should_write_prices(Some(&fresh), seed, false));
+    }
 }

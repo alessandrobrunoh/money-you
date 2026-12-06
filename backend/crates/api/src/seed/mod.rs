@@ -27,18 +27,30 @@ pub use demo::{DEMO_PASSWORD, MAMMA_EMAIL, OWNER_EMAIL};
 /// The demo's "today". Quotes, bars, runs, budgets and reports are anchored here.
 pub const TODAY: NaiveDate = date(2026, 12, 6);
 
-/// Upsert platforms, instruments, quotes and daily price bars. Idempotent: running it again rewrites the same rows.
+/// Upsert platforms, instruments, quotes and daily price bars. Idempotent: running it again rewrites the same rows,
+/// except quotes a price feed updated after the seed date. Same as `seed_catalog_with(db, true)`.
 pub async fn seed_catalog(db: &DatabaseConnection) -> anyhow::Result<()> {
+    seed_catalog_with(db, true).await
+}
+
+/// Upsert platforms and instruments; write the seed's quotes and bars for instruments without a quote, and, with
+/// `overwrite_quotes` (pass `false` when `PRICE_PROVIDER=live`), also refresh quotes not newer than the seed's.
+pub async fn seed_catalog_with(db: &DatabaseConnection, overwrite_quotes: bool) -> anyhow::Result<()> {
     let txn = db.begin().await?;
-    catalog::seed(&txn).await?;
+    catalog::seed(&txn, overwrite_quotes).await?;
     txn.commit().await?;
     Ok(())
 }
 
 /// Seed the catalog, then the demo household unless the demo owner already exists. One transaction.
 pub async fn seed_demo_if_empty(db: &DatabaseConnection) -> anyhow::Result<()> {
+    seed_demo_if_empty_with(db, true).await
+}
+
+/// [`seed_demo_if_empty`] with the catalog's `overwrite_quotes` (see [`seed_catalog_with`]).
+pub async fn seed_demo_if_empty_with(db: &DatabaseConnection, overwrite_quotes: bool) -> anyhow::Result<()> {
     let txn = db.begin().await?;
-    let catalog = catalog::seed(&txn).await?;
+    let catalog = catalog::seed(&txn, overwrite_quotes).await?;
     if demo_owner_exists(&txn).await? {
         tracing::info!("demo household already present, skipping");
     } else {

@@ -1,0 +1,17 @@
+{
+  "bitcoin": {
+    "eur": 91512.34,
+    "eur_24h_change": -1.2401857334,
+    "last_updated_at": 1796560000
+  },
+  "ethereum": {
+    "eur": 3567.21,
+    "eur_24h_change": -0.4512339,
+    "last_updated_at": 1796559981
+  },
+  "usd-coin": {
+    "eur": 0.860102,
+    "eur_24h_change": null
+  },
+  "delisted-coin": {}
+}

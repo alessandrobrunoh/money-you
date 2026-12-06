@@ -1,0 +1,53 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "EUR",
+          "symbol": "VWCE.DE",
+          "exchangeName": "GER",
+          "fullExchangeName": "XETRA",
+          "instrumentType": "ETF",
+          "firstTradeDate": 1564038000,
+          "regularMarketTime": 1796401200,
+          "hasPrePostMarketData": false,
+          "gmtoffset": 3600,
+          "timezone": "CET",
+          "exchangeTimezoneName": "Europe/Berlin",
+          "regularMarketPrice": 131.08,
+          "fiftyTwoWeekHigh": 132.4,
+          "fiftyTwoWeekLow": 108.92,
+          "regularMarketDayHigh": 131.3,
+          "regularMarketDayLow": 130.44,
+          "regularMarketVolume": 412893,
+          "longName": "Vanguard FTSE All-World UCITS ETF USD Accumulation",
+          "shortName": "Vanguard FTSE All-World U.ETF R",
+          "chartPreviousClose": 129.66,
+          "priceHint": 2,
+          "currentTradingPeriod": {
+            "pre": { "timezone": "CET", "start": 1796367600, "end": 1796367600, "gmtoffset": 3600 },
+            "regular": { "timezone": "CET", "start": 1796367600, "end": 1796398200, "gmtoffset": 3600 },
+            "post": { "timezone": "CET", "start": 1796398200, "end": 1796398200, "gmtoffset": 3600 }
+          },
+          "dataGranularity": "1d",
+          "range": "5d",
+          "validRanges": ["1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "ytd", "max"]
+        },
+        "timestamp": [1796022000, 1796108400, 1796194800, 1796281200, 1796367600],
+        "indicators": {
+          "quote": [
+            {
+              "open": [129.8, 130.1, 129.42, 129.9, 130.5],
+              "close": [130.02, 129.5, null, 130.32, 131.08],
+              "high": [130.2, 130.3, 129.9, 130.44, 131.3],
+              "low": [129.6, 129.3, 129.1, 129.8, 130.44],
+              "volume": [389211, 401002, 0, 377410, 412893]
+            }
+          ],
+          "adjclose": [{ "adjclose": [130.02, 129.5, null, 130.32, 131.08] }]
+        }
+      }
+    ],
+    "error": null
+  }
+}
