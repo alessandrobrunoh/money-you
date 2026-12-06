@@ -79,7 +79,7 @@ riconosce dal corpo (le richieste di approvazione hanno `minApprovals` e `action
 | `accountGoalsResource` | `GET /accounts/{id}/goals` | obiettivo del conto figlio |
 | `portfolioResource` / `historyResource` | `GET /accounts/{id}/portfolio`, `/portfolio/history?range=1y` | 8.6 (quota azionaria, delta anno) |
 | `transactionsResource` | `GET /accounts/{id}/transactions?from=AAAA-01-01&limit=200` | contributi dell'anno (8.6) |
-| `approvalsResource` | `GET /approvals` | richieste multi-firma visibili al chiamante |
+| `approvalsResource` | `GET /approvals?scope=mine\|created\|all` | richieste multi-firma in attesa: da firmare (`mine`, 8.6), aperte dal chiamante (`created`) o entrambe (`all`, 8.4) |
 | `familyGoalsResource` | `GET /goals` | obiettivi di tutti i conti visibili (8.2) |
 | `familyExtrasResource` | `GET /accounts/{id}/shares` + `/portfolio/history?range=1y` per ogni conto | un conto che fallisce (es. senza `balance.view`) dà `null` invece di far fallire tutto |
 | `createAccount` | `POST /accounts` | strong auth se richiesta |
@@ -221,7 +221,10 @@ Sorgenti: `pages/members-page/*`; dati `membersResource`, `sharesResource`, `inv
   - Inviti in attesa: "email · ruolo · scade tra N giorni", con "Annulla" (con `members.manage`).
   - Richieste da firmare su questo conto: "{titolo} · {chi} chiede la tua firma · approvazioni/minimo" con "Rifiuta" /
     "Approva".
-  - Avvisi locali per le modifiche inviate da qui e in attesa ("Modifica dei permessi in attesa di approvazione").
+  - Le richieste aperte dal chiamante su questo conto e ancora in attesa ("Modifica dei permessi in attesa di
+    approvazione · Giulia deve confermare · 1/2"), lette da `GET /approvals?scope=all` e quindi visibili anche dopo un
+    ricaricamento; una 202 appena ricevuta compare subito, prima che la lista si aggiorni. Le quote in attesa restano
+    nella loro card.
   - "Cosa può fare {persona}": switch legati ai permessi del grant (`PERMISSION_ROWS`).
 
 | Switch | Permesso | Nota |
@@ -392,7 +395,8 @@ interface MemberDto { grantId; personId; displayName; personKind; householdRole;
   permissions; permissionOverrides; approvalThreshold: number | null; expiresAt; shareBp: number | null; grantedAt }
 interface SharesResponse { shares: { personId; displayName; shareBp; validFrom }[]; pending: ApprovalDto | null }
 interface ApprovalDto { id; accountId; accountName; action; subjectId; payload; requestedBy; minApprovals; approvals;
-  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'withdrawn'; expiresAt; myDecision }
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'withdrawn'; expiresAt;
+  decisions: { person; decision; decidedAt }[]; myDecision }
 interface InvitationDto { id; accountId; email; role: 'co_owner' | 'viewer' | 'guardian'; permissionOverrides; shareBp;
   accessExpiresAt; inviteExpiresAt; status; invitedBy; createdAt }
 interface CreatedInvitation extends InvitationDto { token: string; link: string }   // solo alla creazione
@@ -492,7 +496,7 @@ Tutte sotto `/api/v1`, autenticate salvo l'anteprima dell'invito.
 | `POST /accounts/{id}/invitations` | `{ email, role, permissionOverrides?, accessExpiry }` → `CreatedInvitation` | `members.manage` | 8.5 |
 | `DELETE /accounts/{id}/invitations/{iid}` | — | `members.manage` | 8.4, 8.5 |
 | `GET /accounts/{id}/child-policy` | → `ChildPolicyDto` | `account.view` | 8.6 |
-| `GET /approvals` · `POST /approvals/{id}/decide` | `{ decision }` → `ApprovalDto` | approvatore + strong auth | 8.4, 8.6 |
+| `GET /approvals?scope=` · `POST /approvals/{id}/decide` | `{ decision }` → `ApprovalDto` | approvatore + strong auth | 8.4, 8.6 |
 | `GET /goals` · `GET /accounts/{id}/goals` | → obiettivi | `account.view` | 8.2, 8.6 |
 | `GET /accounts/{id}/portfolio` · `/portfolio/history?range=1y` | → riepilogo, storico | `balance.view` | 8.2, 8.6 |
 | `GET /accounts/{id}/transactions?from=&limit=` | → transazioni | `balance.view` | 8.6 |

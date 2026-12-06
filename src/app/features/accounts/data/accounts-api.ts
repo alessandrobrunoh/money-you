@@ -6,6 +6,7 @@ import { HistoryDto, PortfolioSummaryDto } from '../../../core/data/portfolio.mo
 import {
   AccountGoalsDto,
   ApprovalDto,
+  ApprovalScope,
   ChildPolicyDto,
   ChildPolicyInput,
   CreatedInvitation,
@@ -85,9 +86,12 @@ export class AccountsApi {
     return httpResource<TransactionPage>(() => url(accountId(), `/transactions?from=${from}&limit=200`));
   }
 
-  /** Pending multi-signature requests the caller can see (`GET /approvals`). */
-  approvalsResource(enabled: () => boolean): HttpResourceRef<ApprovalDto[] | undefined> {
-    return httpResource<ApprovalDto[]>(() => (enabled() ? api('/approvals') : undefined));
+  /**
+   * Pending multi-signature requests (`GET /approvals?scope=`): by default those waiting for the caller's signature;
+   * `created` or `all` also return the ones the caller opened, so a requester still sees them after a reload.
+   */
+  approvalsResource(enabled: () => boolean, scope: ApprovalScope = 'mine'): HttpResourceRef<ApprovalDto[] | undefined> {
+    return httpResource<ApprovalDto[]>(() => (enabled() ? api(`/approvals?scope=${scope}`) : undefined));
   }
 
   familyGoalsResource(enabled: () => boolean): HttpResourceRef<FamilyGoalsDto | undefined> {
