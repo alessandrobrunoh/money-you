@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, input, linkedSignal, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
+import { errorMessage } from '../../../../core/api/api-error';
 import { DonutChart, Legend, ProgressRing, SegmentedProgress } from '../../../../shared/charts';
 import { EuroPipe, PercentPipe, formatEuro } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
@@ -18,10 +19,30 @@ import { Slider } from '../../../../shared/ui/slider/slider';
 import { StatGrid } from '../../../../shared/ui/stat-tile/stat-grid';
 import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { DEFAULT_LOAN_ID, LOANS, nextInstalments, prepaymentEffect } from '../../data/loans.mock';
+import { BudgetApi, loanResources } from '../../data/budget-api';
+import { InstalmentDto } from '../../data/budget.dto';
+import { formatShortDate } from '../../data/budget-format';
+import { SUGGESTED_PREPAYMENT, prepaymentEffect } from '../../data/loans';
 
 /** Pills drawn for the instalment progress (each pill = 2 instalments on a 60-month plan). */
 const INSTALMENT_PILLS = 30;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface InstalmentRow {
+  readonly key: number;
+  readonly date: string;
+  readonly capital: number;
+  readonly interest: number;
+  readonly total: number;
+}
+
+const toRow = (i: InstalmentDto): InstalmentRow => ({
+  key: i.number,
+  date: formatShortDate(i.dueDate),
+  capital: i.principal,
+  interest: i.interest,
+  total: i.amount,
+});
 
 /** 5.3 Dettaglio prestito — residual debt, rates, interest split, prepayment and next instalments. */
 @Component({
@@ -55,20 +76,60 @@ const INSTALMENT_PILLS = 30;
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LoanDetailPage {
-  /** Route parameter `:id`. */
+  private readonly data = inject(BudgetApi);
+
+  constructor() {
+    // The list is only needed to fall back to the first loan when the route id is not a UUID.
+    this.data.use('loans');
+  }
+
+  /** Route parameter `:id`: the loan UUID. */
   readonly id = input<string>();
 
-  protected readonly loan = computed(() => LOANS[this.id() ?? DEFAULT_LOAN_ID] ?? LOANS[DEFAULT_LOAN_ID]);
-  protected readonly paidPct = computed(() => {
-    const l = this.loan();
-    return ((l.principal - l.residual) / l.principal) * 100;
+  /** The route id, or the account's first loan when it is not a UUID (e.g. the screen index example). */
+  private readonly loanId = computed(() => {
+    const id = this.id();
+    if (id && UUID.test(id)) return id;
+    return this.data.loans()[0]?.id;
   });
+  /** Full schedule, loaded only when "Tutte" is opened. */
+  protected readonly showAll = signal(false);
+  private readonly res = loanResources(this.data.accountId, this.loanId, this.showAll);
+
+  private readonly dto = computed(() => (this.res.detail.hasValue() ? this.res.detail.value() : null));
+  protected readonly loadError = computed(() => {
+    if (this.res.detail.error()) return errorMessage(this.res.detail.error());
+    if (this.data.loansLoaded() && !this.loanId()) return 'Nessun prestito su questo conto.';
+    return '';
+  });
+
+  protected readonly loan = computed(() => {
+    const d = this.dto();
+    return {
+      title: d?.title ?? 'Prestito',
+      subtitle: d?.lender ?? '',
+      principal: d?.principal ?? 0,
+      residual: d?.residual ?? 0,
+      instalment: d?.instalmentAmount ?? 0,
+      tan: d?.tanPct ?? 0,
+      taeg: d?.taegPct ?? 0,
+      totalInstalments: d?.instalments ?? 0,
+      paidInstalments: d?.paidInstalments ?? 0,
+      lastInstalmentLabel: d?.lastDueDate ? formatShortDate(d.lastDueDate) : '—',
+      interestPaid: d?.interestPaid ?? 0,
+      interestRemaining: d?.interestRemaining ?? 0,
+      interestTotal: d?.interestTotal ?? 0,
+      paidPct: d?.paidPct ?? 0,
+      warning: d?.warning ?? null,
+      inFixedCosts: !!d?.recurringCostId,
+    };
+  });
+
   protected readonly pills = INSTALMENT_PILLS;
   protected readonly filledPills = computed(() => {
     const l = this.loan();
-    return Math.round((l.paidInstalments / l.totalInstalments) * INSTALMENT_PILLS);
+    return l.totalInstalments ? Math.round((l.paidInstalments / l.totalInstalments) * INSTALMENT_PILLS) : 0;
   });
-  protected readonly interestTotal = computed(() => this.loan().interestPaid + this.loan().interestRemaining);
   protected readonly interestSegments = computed(() => [
     { value: this.loan().interestPaid, color: 'var(--mu-outline)', label: 'Già pagati' },
     { value: this.loan().interestRemaining, color: 'var(--mu-tertiary)', label: 'Ancora da pagare' },
@@ -77,22 +138,31 @@ export class LoanDetailPage {
     { color: 'var(--mu-outline)', label: 'Già pagati', value: formatEuro(this.loan().interestPaid) },
     { color: 'var(--mu-tertiary)', label: 'Ancora da pagare', value: formatEuro(this.loan().interestRemaining) },
   ]);
-  protected readonly instalments = computed(() => nextInstalments(this.loan()));
+
+  /** Next instalments from the detail, or every remaining one from the schedule when "Tutte" is on. */
+  protected readonly instalments = computed<InstalmentRow[]>(() => {
+    const next = this.dto()?.nextInstalments ?? [];
+    if (this.showAll() && this.res.schedule.hasValue()) {
+      const first = next[0]?.number ?? (this.dto()?.paidInstalments ?? 0) + 1;
+      return this.res.schedule.value().instalments.filter((i) => i.number >= first).map(toRow);
+    }
+    return next.map(toRow);
+  });
   protected readonly shapes: ShapeName[] = ['cookie', 'square', 'circle'];
+
+  /** Suggested prepayment (client-side estimate, see `data/loans.ts`). */
+  protected readonly suggestion = computed(() => {
+    const l = this.loan();
+    const amount = Math.min(SUGGESTED_PREPAYMENT, Math.floor(l.residual / 250) * 250);
+    return { amount, ...prepaymentEffect(l.residual, l.instalment, l.tan, amount) };
+  });
 
   // Prepayment simulator (bottom sheet opened by "Simula").
   protected readonly simOpen = signal(false);
-  protected readonly prepay = linkedSignal(() => this.loan().prepayment.amount);
-  /**
-   * Amortisation result, calibrated so the agent's suggested amount gives exactly the saving quoted
-   * in the callout (the bank's figure includes fees the simple French model ignores).
-   */
+  protected readonly prepay = linkedSignal(() => this.suggestion().amount);
   protected readonly prepayEffect = computed(() => {
-    const loan = this.loan();
-    const raw = prepaymentEffect(loan, this.prepay());
-    const reference = prepaymentEffect(loan, loan.prepayment.amount).savedInterest;
-    const k = reference > 0 ? loan.prepayment.savedInterest / reference : 1;
-    return { savedInterest: Math.round(raw.savedInterest * k), monthsEarlier: raw.monthsEarlier };
+    const l = this.loan();
+    return prepaymentEffect(l.residual, l.instalment, l.tan, this.prepay());
   });
   protected readonly euroFormat = (v: number) => formatEuro(v);
 }

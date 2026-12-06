@@ -3,15 +3,19 @@
 </mu-top-app-bar>
 
 <mu-page>
+  @if (loadError()) {
+    <mu-callout tone="error" icon="error">{{ loadError() }}</mu-callout>
+  }
+
   <mu-card tone="tertiary" [radius]="36" [padding]="22" [gap]="12">
     <span class="mu-title-s">Se vendessi tutto oggi</span>
     <span class="mu-display-l hero-value">≈ {{ totalTax() | euro }}</span>
     <span class="mu-body-s">di imposte stimate</span>
-    <mu-stacked-bar [height]="14" [segments]="taxSegments" ariaLabel="Imposte stimate per tipo di strumento" />
+    <mu-stacked-bar [height]="14" [segments]="taxSegments()" ariaLabel="Imposte stimate per tipo di strumento" />
   </mu-card>
 
   <mu-list>
-    @for (t of taxLines; track t.id) {
+    @for (t of taxLines(); track t.id) {
       <mu-list-item [headline]="t.label" [supporting]="t.detail" [value]="t.tax | euro">
         <mu-list-icon leading [icon]="t.icon" [shape]="t.shape" [tone]="t.tone" />
       </mu-list-item>
@@ -20,17 +24,17 @@
 
   <mu-card [gap]="12">
     <div class="costs-head">
-      <mu-donut-chart [size]="92" [thickness]="18" [segments]="annualSegments">
-        <span class="mu-title-m donut-value">{{ annualTotal | euro }}</span>
+      <mu-donut-chart [size]="92" [thickness]="18" [segments]="annualSegments()">
+        <span class="mu-title-m donut-value">{{ annualTotal() | euro }}</span>
         <span class="mu-body-s mu-text-variant">anno</span>
       </mu-donut-chart>
       <div class="costs-text">
         <h2 class="mu-title-m">Costi annui</h2>
-        <span class="mu-body-s mu-text-variant">{{ annualCostsPct | pct: { decimals: 2 } }} del patrimonio</span>
+        <span class="mu-body-s mu-text-variant">{{ annualCostsPct() | pct: { decimals: 2 } }} del patrimonio</span>
       </div>
     </div>
     <mu-list surface="lowest" [radius]="16">
-      @for (c of annualCosts; track c.id) {
+      @for (c of annualCosts(); track c.id) {
         <mu-list-item [headline]="c.label" headlineStyle="dense" [value]="oneDecimal(c.amount)" valueSize="s">
           <span leading class="dot" [style.background]="c.color"></span>
         </mu-list-item>
@@ -38,9 +42,9 @@
     </mu-list>
   </mu-card>
 
-  @if (showSuggestion()) {
+  @if (showSuggestion() && suggestion()) {
     <mu-callout icon="stars">
-      {{ suggestion }}
+      {{ suggestion() }}
       <ng-container actions>
         <button mu-button="text" (click)="showSuggestion.set(false)">Più tardi</button>
         <a mu-button routerLink="/agent/chat">Confronta</a>
@@ -50,7 +54,7 @@
 
   <mu-section-header title="Dichiarazione dei redditi" />
   <mu-list>
-    @for (d of documents; track d.id) {
+    @for (d of documents(); track d.id) {
       <button mu-list-item type="button" [headline]="d.label" [supporting]="d.detail" chevron>
         <mu-list-icon leading [icon]="d.icon" [shape]="d.shape" />
       </button>
@@ -69,5 +73,5 @@
     </mu-list-item>
   </mu-list>
 
-  <p class="mu-body-s mu-text-variant disclaimer">{{ disclaimer }}</p>
+  <p class="mu-body-s mu-text-variant disclaimer">{{ disclaimer() }}</p>
 </mu-page>

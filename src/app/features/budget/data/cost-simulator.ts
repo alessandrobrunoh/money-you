@@ -1,14 +1,14 @@
+import { formatEuro, formatPercent } from '../../../shared/format';
 import { ShapeName } from '../../../shared/ui/shape/shape-paths';
 
 /**
- * 5.6 Simulatore costi — mock projection model.
+ * 5.6 Simulatore costi — projection computed client-side: the API has no simulator/projection endpoint for costs
+ * (`domain/projection.rs` only serves goals). The inputs come from the API: portfolio value, the plan's monthly
+ * amount, fund TER and stamp duty (`/taxes`), investment-related recurring costs, cash holdings.
  *
- * The gross line is a real monthly compounding projection (contributions at the start of each
- * month). Every cost and every "what if" scenario carries the effect it has in the mockup's default
- * case (€ at 20 years) and scales with the inputs through a factor that matches its nature:
- * percentage costs follow the final balance, fixed monthly costs follow the annuity factor, the
- * capital gains tax follows the gains. Defaults therefore reproduce the mockup figures exactly,
- * while any change (inputs, checkboxes, switches) recomputes the projection live.
+ * Model: monthly compounding with the contribution at the start of each month. Percentage costs (TER, stamp duty)
+ * lower the monthly return; fixed monthly costs (broker fees, subscriptions) are taken out of the contribution;
+ * the capital gains tax is paid on the gain at redemption; inflation turns the result into today's euros.
  */
 
 export interface SimInputs {
@@ -19,84 +19,131 @@ export interface SimInputs {
   readonly years: number;
 }
 
-export const SIM_DEFAULTS: SimInputs = { initial: 12480, monthly: 1000, rate: 6, years: 20 };
+/** Return and horizon used until the user changes them. */
+export const DEFAULT_RATE_PCT = 6;
+export const DEFAULT_YEARS = 20;
+/** Capital gains rate on ETFs and shares (%), `domain/tax.rs` STANDARD_RATE_PCT. */
+export const GAINS_TAX_PCT = 26;
+/** Yearly inflation for real values (%). */
+export const INFLATION_PCT = 2;
+/** TER of a broad, cheap ETF the "switch" scenario moves the most expensive fund to (%). */
+export const CHEAP_TER_PCT = 0.2;
+/** Yearly rate of a deposit account for the "conto deposito" scenario (%). */
+export const DEPOSIT_RATE_PCT = 2.5;
 
-/** How an effect scales when the inputs change. */
-export type EffectScale = 'balance' | 'annuity' | 'gain' | 'deposit';
-
-export interface IncludedCost {
-  readonly id: string;
-  readonly label: string;
-  readonly valueLabel: string;
-  /** Loss at the horizon in the default case, €. */
-  readonly loss: number;
-  readonly scale: EffectScale;
+/** What the simulator knows about the account's costs (from the API). */
+export interface CostParams {
+  /** Fund costs as a share of the portfolio per year (%). */
+  readonly terPct: number;
+  /** Stamp duty rate (%). */
+  readonly stampPct: number;
+  /** Broker and other investment fees, € per month. */
+  readonly brokerMonthly: number;
+  /** Investment-related subscriptions, € per month. */
+  readonly subsMonthly: number;
+  /** The most expensive fund, for the "switch to a cheaper ETF" scenario. */
+  readonly topFund: { readonly name: string; readonly terPct: number; readonly value: number } | null;
+  readonly portfolioValue: number;
+  /** Cash on current accounts, for the "conto deposito" scenario. */
+  readonly cash: number;
 }
 
-export const INCLUDED_COSTS: readonly IncludedCost[] = [
-  { id: 'ter', label: 'TER ETF', valueLabel: '0,19% / anno', loss: 11000, scale: 'balance' },
-  { id: 'broker', label: 'Commissioni broker', valueLabel: '€ 5,70 / mese', loss: 2650, scale: 'annuity' },
-  { id: 'subs', label: 'Abbonamenti', valueLabel: '€ 24,93 / mese', loss: 28700, scale: 'annuity' },
-  { id: 'bollo', label: 'Bollo', valueLabel: '0,20% / anno', loss: 11600, scale: 'balance' },
-  { id: 'tax', label: 'Tasse sul guadagno', valueLabel: '26% al riscatto', loss: 26250, scale: 'gain' },
-  { id: 'inflation', label: 'Inflazione', valueLabel: '2,0% · valori reali', loss: 6000, scale: 'balance' },
-];
+export type CostId = 'ter' | 'broker' | 'subs' | 'bollo' | 'tax' | 'inflation';
+export type ScenarioId = 'cheaper-etf' | 'cut-subs' | 'zero-pac' | 'deposit';
+
+export interface IncludedCost {
+  readonly id: CostId;
+  readonly label: string;
+  readonly valueLabel: string;
+}
 
 export interface Scenario {
-  readonly id: string;
+  readonly id: ScenarioId;
   readonly label: string;
   readonly detail: string;
   readonly icon: string;
   readonly shape: ShapeName;
-  /** Gain at the horizon in the default case, €. */
-  readonly gain: number;
-  readonly scale: EffectScale;
   /** Active by default. */
   readonly on: boolean;
   /** The scenario saves on this cost: no gain when the cost is not included. */
-  readonly requires?: string;
+  readonly requires?: CostId;
 }
 
-export const SCENARIOS: readonly Scenario[] = [
-  { id: 'spyi', label: 'Passa a VWCE → SPYI', detail: 'TER da 0,22% a 0,17%', icon: 'swap_horiz', shape: 'cookie', gain: 4100, scale: 'balance', on: true, requires: 'ter' },
-  { id: 'cut-subs', label: 'Disdici TradingView e Il Sole', detail: '−€ 17,94 al mese', icon: 'content_cut', shape: 'square', gain: 7400, scale: 'annuity', on: true, requires: 'subs' },
-  { id: 'zero-pac', label: 'Broker PAC a zero commissioni', detail: '−€ 5,70 al mese', icon: 'shopping_cart', shape: 'circle', gain: 2350, scale: 'annuity', on: false, requires: 'broker' },
-  { id: 'deposit', label: 'Conto deposito al posto del CC', detail: '+2,5% su € 1.200', icon: 'savings', shape: 'gem', gain: 1050, scale: 'deposit', on: false },
-];
+/** The costs that apply to this account (fixed costs that are zero are left out). */
+export function includedCosts(p: CostParams): IncludedCost[] {
+  const costs: IncludedCost[] = [];
+  if (p.terPct > 0) costs.push({ id: 'ter', label: 'TER ETF', valueLabel: `${formatPercent(p.terPct, { decimals: 2 })} / anno` });
+  if (p.brokerMonthly > 0) {
+    costs.push({ id: 'broker', label: 'Commissioni broker', valueLabel: `${formatEuro(p.brokerMonthly, { decimals: 2 })} / mese` });
+  }
+  if (p.subsMonthly > 0) {
+    costs.push({ id: 'subs', label: 'Abbonamenti', valueLabel: `${formatEuro(p.subsMonthly, { decimals: 2 })} / mese` });
+  }
+  costs.push(
+    { id: 'bollo', label: 'Bollo', valueLabel: `${formatPercent(p.stampPct, { decimals: 2 })} / anno` },
+    { id: 'tax', label: 'Tasse sul guadagno', valueLabel: `${GAINS_TAX_PCT}% al riscatto` },
+    { id: 'inflation', label: 'Inflazione', valueLabel: `${formatPercent(INFLATION_PCT)} · valori reali` },
+  );
+  return costs;
+}
 
-/** Value without costs in the default case (mockup "Senza costi"). */
-const GROSS_AT_DEFAULTS = 505_900;
+/** The "what if" scenarios that make sense for this account. */
+export function scenariosFor(p: CostParams): Scenario[] {
+  const out: Scenario[] = [];
+  if (p.topFund && p.topFund.terPct > CHEAP_TER_PCT) {
+    out.push({
+      id: 'cheaper-etf',
+      label: `Passa ${p.topFund.name} a un ETF più economico`,
+      detail: `TER da ${formatPercent(p.topFund.terPct, { decimals: 2 })} a ${formatPercent(CHEAP_TER_PCT, { decimals: 2 })}`,
+      icon: 'swap_horiz',
+      shape: 'cookie',
+      on: true,
+      requires: 'ter',
+    });
+  }
+  if (p.subsMonthly > 0) {
+    out.push({
+      id: 'cut-subs',
+      label: 'Disdici gli abbonamenti',
+      detail: `−${formatEuro(p.subsMonthly, { decimals: 2 })} al mese`,
+      icon: 'content_cut',
+      shape: 'square',
+      on: true,
+      requires: 'subs',
+    });
+  }
+  if (p.brokerMonthly > 0) {
+    out.push({
+      id: 'zero-pac',
+      label: 'Broker PAC a zero commissioni',
+      detail: `−${formatEuro(p.brokerMonthly, { decimals: 2 })} al mese`,
+      icon: 'shopping_cart',
+      shape: 'circle',
+      on: false,
+      requires: 'broker',
+    });
+  }
+  if (p.cash > 0) {
+    out.push({
+      id: 'deposit',
+      label: 'Conto deposito al posto del CC',
+      detail: `+${formatPercent(DEPOSIT_RATE_PCT)} su ${formatEuro(p.cash)}`,
+      icon: 'savings',
+      shape: 'gem',
+      on: false,
+    });
+  }
+  return out;
+}
+
 /** Number of points drawn on the projection chart. */
 export const CHART_POINTS = 8;
-
-/** Balance after `months` of compounding, contributions at the start of each month. */
-function grossAt(inputs: SimInputs, months: number): number {
-  const r = inputs.rate / 100 / 12;
-  let v = inputs.initial;
-  for (let m = 0; m < months; m++) v = (v + inputs.monthly) * (1 + r);
-  return v;
-}
-
-/** Future value of 1 € paid at the start of every month for `months` months. */
-function annuityFactor(rate: number, months: number): number {
-  const r = rate / 100 / 12;
-  let f = 0;
-  for (let m = 0; m < months; m++) f = (f + 1) * (1 + r);
-  return f;
-}
-
-const invested = (i: SimInputs) => i.initial + i.monthly * 12 * i.years;
-const DEFAULT_GROSS = grossAt(SIM_DEFAULTS, SIM_DEFAULTS.years * 12);
-const DEFAULT_ANNUITY = annuityFactor(SIM_DEFAULTS.rate, SIM_DEFAULTS.years * 12);
-const DEFAULT_GAIN = DEFAULT_GROSS - invested(SIM_DEFAULTS);
-/** Calibration so the model's default gross equals the mockup figure. */
-const CALIBRATION = GROSS_AT_DEFAULTS / DEFAULT_GROSS;
 
 export interface SimResult {
   readonly gross: number;
   readonly net: number;
   readonly loss: number;
-  /** Net loss due to subscriptions (after the "cut" scenario), or null when not included. */
+  /** Part of the loss due to subscriptions (after the "cut" scenario), or null when not included. */
   readonly subscriptionsLoss: number | null;
   /** Gain of every scenario with the current inputs (0 when its cost is not included). */
   readonly scenarioGains: Readonly<Record<string, number>>;
@@ -105,46 +152,98 @@ export interface SimResult {
   readonly axisLabels: string[];
 }
 
+/** Future value of `monthly` € paid at the start of every month for `months` months at `ratePct` a year. */
+export function futureValueOfMonthly(monthly: number, ratePct: number, months: number): number {
+  const r = ratePct / 100 / 12;
+  let v = 0;
+  for (let m = 0; m < months; m++) v = (v + monthly) * (1 + r);
+  return v;
+}
+
+/** Effective costs once included costs and active scenarios are applied. */
+interface Effective {
+  readonly pctCosts: number;
+  readonly fixedMonthly: number;
+  readonly tax: boolean;
+  readonly inflation: boolean;
+  readonly depositCash: number;
+}
+
+function effective(p: CostParams, included: ReadonlySet<string>, active: ReadonlySet<string>): Effective {
+  let ter = included.has('ter') ? p.terPct : 0;
+  if (included.has('ter') && active.has('cheaper-etf') && p.topFund && p.portfolioValue > 0) {
+    const saved = (p.topFund.value * Math.max(0, p.topFund.terPct - CHEAP_TER_PCT)) / p.portfolioValue;
+    ter = Math.max(0, ter - saved);
+  }
+  const broker = included.has('broker') && !active.has('zero-pac') ? p.brokerMonthly : 0;
+  const subs = included.has('subs') && !active.has('cut-subs') ? p.subsMonthly : 0;
+  return {
+    pctCosts: ter + (included.has('bollo') ? p.stampPct : 0),
+    fixedMonthly: broker + subs,
+    tax: included.has('tax'),
+    inflation: included.has('inflation'),
+    depositCash: active.has('deposit') ? p.cash : 0,
+  };
+}
+
+/** Value after `months`, as if redeemed then (tax on the gain, today's euros). */
+function project(inputs: SimInputs, months: number, e: Effective | null): number {
+  const rate = inputs.rate - (e?.pctCosts ?? 0);
+  const r = rate / 100 / 12;
+  const contribution = Math.max(0, inputs.monthly - (e?.fixedMonthly ?? 0));
+  let v = inputs.initial;
+  for (let m = 0; m < months; m++) v = (v + contribution) * (1 + r);
+  if (!e) return v;
+  if (e.depositCash > 0) v += e.depositCash * (Math.pow(1 + DEPOSIT_RATE_PCT / 100 / 12, months) - 1);
+  if (e.tax) {
+    const paidIn = inputs.initial + contribution * months;
+    v -= (Math.max(0, v - paidIn) * GAINS_TAX_PCT) / 100;
+  }
+  if (e.inflation) v /= Math.pow(1 + INFLATION_PCT / 100, months / 12);
+  return v;
+}
+
 const round = (v: number, step: number) => Math.round(v / step) * step;
 
-export function simulate(inputs: SimInputs, included: ReadonlySet<string>, active: ReadonlySet<string>): SimResult {
+export function simulate(
+  inputs: SimInputs,
+  params: CostParams,
+  scenarios: readonly Scenario[],
+  included: ReadonlySet<string>,
+  active: ReadonlySet<string>,
+): SimResult {
   const months = Math.round(inputs.years * 12);
-  const grossRaw = grossAt(inputs, months);
-  const factors: Record<EffectScale, number> = {
-    balance: grossRaw / DEFAULT_GROSS,
-    annuity: annuityFactor(inputs.rate, months) / DEFAULT_ANNUITY,
-    gain: Math.max(0, grossRaw - invested(inputs)) / DEFAULT_GAIN,
-    deposit: (Math.pow(1.025, inputs.years) - 1) / (Math.pow(1.025, SIM_DEFAULTS.years) - 1),
-  };
+  const grossRaw = project(inputs, months, null);
+  const netAt = (act: ReadonlySet<string>, inc: ReadonlySet<string> = included) => project(inputs, months, effective(params, inc, act));
+  const netRaw = netAt(active);
 
-  const costLoss = (c: IncludedCost) => (included.has(c.id) ? c.loss * factors[c.scale] : 0);
+  // Each scenario on its own, against the costs included and no other scenario.
+  const none = new Set<string>();
+  const base = netAt(none);
   const scenarioGains: Record<string, number> = {};
-  for (const s of SCENARIOS) {
+  for (const s of scenarios) {
     const available = !s.requires || included.has(s.requires);
-    scenarioGains[s.id] = available ? round(s.gain * factors[s.scale], 50) : 0;
+    scenarioGains[s.id] = available ? Math.max(0, round(netAt(new Set([s.id])) - base, 50)) : 0;
   }
-  const activeGain = SCENARIOS.reduce((sum, s) => sum + (active.has(s.id) ? scenarioGains[s.id] : 0), 0);
 
-  const gross = round(grossRaw * CALIBRATION, 100);
-  const totalCostLoss = INCLUDED_COSTS.reduce((sum, c) => sum + costLoss(c), 0);
-  const loss = Math.max(0, round(totalCostLoss - activeGain, 100));
-  const net = gross - loss;
+  const gross = round(grossRaw, 100);
+  const net = Math.min(gross, round(netRaw, 100));
+  const loss = gross - net;
 
-  const subs = INCLUDED_COSTS.find((c) => c.id === 'subs')!;
-  const subscriptionsLoss = included.has('subs')
-    ? Math.max(0, round(costLoss(subs) - (active.has('cut-subs') ? scenarioGains['cut-subs'] : 0), 100))
-    : null;
+  let subscriptionsLoss: number | null = null;
+  if (included.has('subs')) {
+    const withoutSubs = new Set(included);
+    withoutSubs.delete('subs');
+    subscriptionsLoss = Math.max(0, round(netAt(active, withoutSubs) - netRaw, 100));
+  }
 
-  // Chart: gross balance at evenly spaced points; costs grow with gains and time.
-  const g0 = inputs.initial;
   const grossSeries: number[] = [];
   const netSeries: number[] = [];
+  const e = effective(params, included, active);
   for (let i = 0; i < CHART_POINTS; i++) {
-    const t = i / (CHART_POINTS - 1);
-    const g = grossAt(inputs, Math.round(months * t)) * CALIBRATION;
-    const progress = grossRaw > g0 ? ((g / CALIBRATION - g0) / (grossRaw - g0)) * t : t;
-    grossSeries.push(g);
-    netSeries.push(g - loss * progress);
+    const m = Math.round((months * i) / (CHART_POINTS - 1));
+    grossSeries.push(project(inputs, m, null));
+    netSeries.push(project(inputs, m, e));
   }
 
   const axisLabels = [0, 0.25, 0.5, 0.75, 1].map((t, i) => {
@@ -154,16 +253,4 @@ export function simulate(inputs: SimInputs, included: ReadonlySet<string>, activ
   });
 
   return { gross, net, loss, subscriptionsLoss, scenarioGains, grossSeries, netSeries, axisLabels };
-}
-
-/** Parses Italian-formatted numbers typed by the user ("12.480", "6,5% / anno", "€ 1.000"). */
-export function parseItNumber(text: string): number | null {
-  const cleaned = text.replace(/[^\d.,-]/g, '');
-  if (!cleaned) return null;
-  let normalized: string;
-  if (cleaned.includes(',')) normalized = cleaned.replace(/\./g, '').replace(',', '.');
-  else if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) normalized = cleaned.replace(/\./g, '');
-  else normalized = cleaned;
-  const n = Number.parseFloat(normalized);
-  return Number.isFinite(n) ? n : null;
 }

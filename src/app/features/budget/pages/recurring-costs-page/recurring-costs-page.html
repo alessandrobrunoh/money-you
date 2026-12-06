@@ -3,6 +3,10 @@
 <mu-page fab>
   <mu-button-group label="Periodicità dei costi" [options]="filterOptions" [(value)]="filter" />
 
+  @if (loadError()) {
+    <mu-callout tone="error" icon="error">{{ loadError() }}</mu-callout>
+  }
+
   <div class="totals">
     <mu-card tone="primary" [radius]="24" [padding]="16" [gap]="4">
       <span class="mu-label-m">Al mese</span>
@@ -20,6 +24,14 @@
     <mu-legend orientation="horizontal" textColor="var(--mu-on-surface-variant)" [items]="legend()" />
   </mu-card>
 
+  @if (empty()) {
+    <mu-list>
+      <mu-list-item headline="Nessun costo ricorrente" supporting="Aggiungi affitto, bollette e abbonamenti con +">
+        <mu-list-icon leading icon="event_repeat" />
+      </mu-list-item>
+    </mu-list>
+  }
+
   @for (g of groups(); track g.group.id) {
     <mu-section-header [title]="g.group.title" [count]="g.badge" />
     <mu-list>
@@ -35,6 +47,18 @@
           >
             <mu-list-icon leading [icon]="g.group.icon" [shape]="item.shape" [color]="g.group.color" />
           </a>
+        } @else if (canEdit()) {
+          <button
+            mu-list-item
+            type="button"
+            [headline]="item.label"
+            [supporting]="item.detail"
+            [value]="amountLabel(item)"
+            valueSize="s"
+            (click)="openEdit(item)"
+          >
+            <mu-list-icon leading [icon]="g.group.icon" [shape]="item.shape" [color]="g.group.color" />
+          </button>
         } @else {
           <mu-list-item [headline]="item.label" [supporting]="item.detail" [value]="amountLabel(item)" valueSize="s">
             <mu-list-icon leading [icon]="g.group.icon" [shape]="item.shape" [color]="g.group.color" />
@@ -44,10 +68,15 @@
     </mu-list>
   }
 
-  <mu-callout tone="warning" icon="event">
-    Prossimo grosso costo: {{ nextCost.label }} {{ nextCost.amount | euro }} il {{ nextCost.date }}. Accantonati
-    {{ nextCost.setAsideMonthly | euro }}/mese per gli annuali.
-  </mu-callout>
+  @if (nextCost(); as next) {
+    <mu-callout tone="warning" icon="event">
+      Prossimo grosso costo: {{ next.label }} {{ next.amount | euro }} il {{ next.date }}. Accantonati
+      {{ next.setAsideMonthly | euro }}/mese per gli annuali.
+    </mu-callout>
+  }
 </mu-page>
 
-<button mu-fab icon="add" label="Nuovo costo" float="above-nav"></button>
+@if (canEdit()) {
+  <button mu-fab icon="add" label="Nuovo costo" float="above-nav" (click)="openNew()"></button>
+  <mu-recurring-cost-sheet [(open)]="sheetOpen" [cost]="editing()" />
+}
