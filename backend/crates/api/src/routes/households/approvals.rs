@@ -17,6 +17,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -50,21 +51,30 @@ pub const ACTION_RESTRICT: &str = "grant.restrict";
 /// Changing a child account's policy when it has more than one guardian (doc 08, 8.6).
 pub const ACTION_CHILD_POLICY: &str = "child_policy.update";
 
-#[derive(Debug, Serialize)]
+/// A change that every listed holder must sign ("doppia firma"); it lapses after 14 days.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Approval)]
 pub struct ApprovalDto {
     pub id: Uuid,
     pub account_id: Uuid,
+    #[schema(example = "Conto cointestato")]
     pub account_name: String,
-    /// `account.close`, `shares.update`, `grant.restrict` (other modules may add their own).
+    /// `account.close`, `shares.update`, `grant.restrict`, `child_policy.update` (other modules may add their own).
+    #[schema(example = "shares.update")]
     pub action: String,
+    /// The grant a `grant.restrict` request changes.
     pub subject_id: Option<Uuid>,
+    /// What will be applied, by action (such as `{ shares }`, `{ before, after }`, `{ policy }`).
+    #[schema(value_type = Object)]
     pub payload: Value,
     pub requested_by: Option<PersonRef>,
+    /// Approvals needed: one per approver.
     pub min_approvals: i32,
     /// Approvals collected so far.
     pub approvals: i32,
     /// `pending`, `approved`, `rejected`, `expired` or `withdrawn`.
+    #[schema(example = "pending")]
     pub status: String,
     pub expires_at: Option<DateTime<FixedOffset>>,
     pub created_at: DateTime<FixedOffset>,
@@ -74,22 +84,29 @@ pub struct ApprovalDto {
     pub my_decision: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = ApprovalDecision)]
 pub struct DecisionDto {
     pub person: Option<PersonRef>,
+    /// `pending`, `approved` or `rejected`.
+    #[schema(example = "approved")]
     pub decision: String,
+    /// Whether the decision was confirmed with strong authentication.
     pub strong_auth: bool,
     pub comment: Option<String>,
     pub decided_at: Option<DateTime<FixedOffset>>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = DecideApproval)]
 pub struct DecideRequest {
     /// `approved` or `rejected`.
+    #[schema(example = "approved")]
     pub decision: String,
     #[validate(length(max = 500, message = "Il commento può avere al massimo 500 caratteri"))]
+    #[schema(max_length = 500)]
     pub comment: Option<String>,
 }
 
@@ -235,9 +252,11 @@ pub async fn pending_for(
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
-    /// `mine` (default), `created` or `all`.
+    /// `mine` (default: waiting for the caller), `created` (opened by the caller) or `all`.
+    #[param(example = "mine")]
     pub scope: Option<String>,
 }
 
@@ -250,7 +269,20 @@ pub struct ListQuery {
 /// - `all`: both, without duplicates.
 ///
 /// Any other scope is a 422 on `scope`.
-async fn list(
+#[utoipa::path(
+    get,
+    path = "/approvals",
+    operation_id = "listApprovals",
+    tag = "households",
+    security(("bearer" = [])),
+    params(ListQuery),
+    responses(
+        (status = 200, description = "Richieste in attesa, dalla più recente", body = Vec<ApprovalDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Ambito non valido", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Query(q): Query<ListQuery>,
@@ -311,14 +343,50 @@ async fn list(
     Ok(Json(out))
 }
 
-async fn get_one(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<ApprovalDto>> {
+/// One request, on an account the caller can open.
+#[utoipa::path(
+    get,
+    path = "/approvals/{id}",
+    operation_id = "getApproval",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Richiesta di approvazione")),
+    responses(
+        (status = 200, description = "Richiesta di approvazione", body = ApprovalDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Richiesta non trovata", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn get_one(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<ApprovalDto>> {
     let db = &state.db;
     let request = approval_requests::Entity::find_by_id(id).one(db).await?.ok_or(ApiError::NotFound("approval"))?;
     let ctx = authz::account(db, &user, request.account_id).await.map_err(|_| ApiError::NotFound("approval"))?;
     Ok(Json(dto(db, request, &[ctx.person_id()]).await?))
 }
 
-async fn decide(
+/// Approve or reject (strong auth). The last approval applies the change; any rejection rejects the request.
+#[utoipa::path(
+    post,
+    path = "/approvals/{id}/decide",
+    operation_id = "decideApproval",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Richiesta di approvazione")),
+    request_body = DecideRequest,
+    responses(
+        (status = 200, description = "Decisione registrata (ed eventuale modifica applicata)", body = ApprovalDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`not_an_approver`, oppure `strong_auth_required`", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Richiesta non trovata", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Richiesta non più in attesa, scaduta, o già decisa da te", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn decide(
     State(state): State<AppState>,
     user: AuthUser,
     Path(id): Path<Uuid>,

@@ -395,6 +395,84 @@ async fn automation_rule_schemas_use_camel_case_fields() {
     assert!(notify["quietHoursFallback"].is_object() && notify["maxLines"].is_object(), "{notify}");
 }
 
+#[tokio::test]
+async fn households_routes_are_documented() {
+    let doc = openapi_doc().await;
+    assert_documented(
+        &doc,
+        &[
+            ("/household", "get"),
+            ("/household", "patch"),
+            ("/household/persons", "post"),
+            ("/accounts", "get"),
+            ("/accounts", "post"),
+            ("/accounts/{account_id}", "get"),
+            ("/accounts/{account_id}", "patch"),
+            ("/accounts/{account_id}/close", "post"),
+            ("/accounts/{account_id}/child-policy", "get"),
+            ("/accounts/{account_id}/child-policy", "put"),
+            ("/accounts/{account_id}/audit", "get"),
+            ("/accounts/{account_id}/members", "get"),
+            ("/accounts/{account_id}/grants/{grant_id}", "patch"),
+            ("/accounts/{account_id}/grants/{grant_id}", "delete"),
+            ("/accounts/{account_id}/shares", "get"),
+            ("/accounts/{account_id}/shares", "put"),
+            ("/accounts/{account_id}/invitations", "get"),
+            ("/accounts/{account_id}/invitations", "post"),
+            ("/accounts/{account_id}/invitations/{invitation_id}", "delete"),
+            ("/invitations/{token}/accept", "post"),
+            ("/invitations/{token}/decline", "post"),
+            ("/approvals", "get"),
+            ("/approvals/{id}", "get"),
+            ("/approvals/{id}/decide", "post"),
+            ("/me/preferences", "get"),
+            ("/me/preferences", "patch"),
+            ("/notifications", "get"),
+            ("/notifications/read-all", "post"),
+            ("/notifications/{id}/read", "post"),
+        ],
+    );
+    // The invitation preview is public: no security requirement.
+    let preview = &doc["paths"]["/invitations/{token}"]["get"];
+    assert!(preview.is_object(), "GET /invitations/{{token}} is documented");
+    assert!(preview["security"].is_null(), "the invitation preview is public");
+    // Writes that may need the other holders answer 202 with the approval request.
+    for (path, method) in [
+        ("/accounts/{account_id}/close", "post"),
+        ("/accounts/{account_id}/child-policy", "put"),
+        ("/accounts/{account_id}/grants/{grant_id}", "patch"),
+        ("/accounts/{account_id}/shares", "put"),
+    ] {
+        assert_eq!(
+            doc["paths"][path][method]["responses"]["202"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/Approval",
+            "{method} {path} 202 is an approval request"
+        );
+    }
+    let schemas = &doc["components"]["schemas"];
+    for name in [
+        "Household",
+        "HouseholdPerson",
+        "HouseholdPersonRef",
+        "Account",
+        "ChildPolicy",
+        "ChildPolicyDetail",
+        "AccountAuditEvent",
+        "AccountMember",
+        "OwnershipShares",
+        "UpdateGrant",
+        "Invitation",
+        "CreatedInvitation",
+        "InvitationPreview",
+        "Approval",
+        "ApprovalDecision",
+        "UserPreferences",
+        "Notification",
+    ] {
+        assert!(schemas[name].is_object(), "schema {name}");
+    }
+}
+
 /// Handlers share names across modules (`list`, `create`…); their operation ids must not collide.
 #[tokio::test]
 async fn operation_ids_are_unique() {

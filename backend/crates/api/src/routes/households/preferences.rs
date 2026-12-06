@@ -5,6 +5,7 @@ use chrono::Utc;
 use entity::user_preferences;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::shared::{invalid, user_persons};
@@ -16,22 +17,30 @@ pub fn router() -> Router<AppState> {
 
 const AI_MODES: &[&str] = &["on_device", "cloud_anonymized", "cloud_full"];
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = UserPreferences)]
 pub struct PreferencesDto {
     /// The account the app works on; falls back to the first visible account.
     pub active_account_id: Option<Uuid>,
     pub active_household_id: Option<Uuid>,
+    /// "Nascondi importi".
     pub hide_amounts: bool,
     /// `on_device`, `cloud_anonymized` or `cloud_full`.
+    #[schema(example = "cloud_anonymized")]
     pub ai_mode: String,
 }
 
-#[derive(Debug, Deserialize)]
+/// Only the fields sent change.
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = UpdateUserPreferences)]
 pub struct PreferencesPatch {
+    /// An account the caller can see; also switches the active household to its own.
     pub active_account_id: Option<Uuid>,
     pub hide_amounts: Option<bool>,
+    /// `on_device`, `cloud_anonymized` or `cloud_full`.
+    #[schema(example = "on_device")]
     pub ai_mode: Option<String>,
 }
 
@@ -64,13 +73,39 @@ async fn to_dto(state: &AppState, user: &AuthUser, prefs: user_preferences::Mode
     })
 }
 
-async fn get_preferences(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<PreferencesDto>> {
+/// The caller's preferences (defaults until first saved).
+#[utoipa::path(
+    get,
+    path = "/me/preferences",
+    operation_id = "getPreferences",
+    tag = "households",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Preferenze", body = PreferencesDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn get_preferences(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<PreferencesDto>> {
     let prefs = load_or_default(&state.db, user.user_id).await?;
     Ok(Json(to_dto(&state, &user, prefs).await?))
 }
 
 /// Switching the active account also switches the active household to the account's one.
-async fn update_preferences(
+#[utoipa::path(
+    patch,
+    path = "/me/preferences",
+    operation_id = "updatePreferences",
+    tag = "households",
+    security(("bearer" = [])),
+    request_body = PreferencesPatch,
+    responses(
+        (status = 200, description = "Preferenze salvate", body = PreferencesDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Modalità AI non valida", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update_preferences(
     State(state): State<AppState>,
     user: AuthUser,
     Json(req): Json<PreferencesPatch>,

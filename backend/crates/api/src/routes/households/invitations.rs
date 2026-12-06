@@ -21,6 +21,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -53,47 +54,62 @@ pub fn router() -> Router<AppState> {
 
 pub const DEFAULT_INVITE_DAYS: i64 = 7;
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewInvitation {
     #[validate(
         email(message = "Indirizzo email non valido"),
         length(max = 254, message = "Indirizzo email troppo lungo")
     )]
+    #[schema(format = "email", example = "anna.bianchi@example.com", max_length = 254)]
     pub email: String,
-    /// `co_owner` (joint accounts), `viewer`, `guardian` (child accounts).
+    /// `co_owner` (joint accounts), `viewer`, `guardian` (child accounts). Only owners and co-owners offer more
+    /// than `viewer`.
+    #[schema(example = "viewer")]
     pub role: String,
+    /// `{ "<permission>": true | false }` with known permission keys.
     #[serde(default)]
+    #[schema(value_type = Option<Object>, example = json!({ "reports.view": false }))]
     pub permission_overrides: Option<Value>,
+    /// Ownership share offered to a `co_owner`, in basis points; only a sole holder can offer one.
     #[validate(range(min = 0, max = 10000, message = "La quota deve essere tra 0% e 100%"))]
+    #[schema(minimum = 0, maximum = 10000, example = 5000)]
     pub share_bp: Option<i32>,
     /// Access expiry preset from 8.5: `never` (default), `30d` or `fiscal` (end of the calendar year).
+    #[schema(example = "never")]
     pub access_expiry: Option<String>,
-    /// Explicit access expiry; wins over `accessExpiry`.
+    /// Explicit access expiry, in the future; wins over `accessExpiry`.
     pub access_expires_at: Option<DateTime<FixedOffset>>,
     /// How long the link stays valid (default 7 days).
     #[validate(range(min = 1, max = 30, message = "Il link può durare da 1 a 30 giorni"))]
+    #[schema(minimum = 1, maximum = 30, example = 7)]
     pub invite_expires_in_days: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Invitation)]
 pub struct InvitationDto {
     pub id: Uuid,
     pub account_id: Uuid,
+    #[schema(format = "email", example = "anna.bianchi@example.com")]
     pub email: String,
+    #[schema(example = "viewer")]
     pub role: String,
+    #[schema(value_type = Object)]
     pub permission_overrides: Value,
     pub share_bp: Option<i32>,
     pub access_expires_at: Option<DateTime<FixedOffset>>,
     pub invite_expires_at: DateTime<FixedOffset>,
     /// `pending`, `accepted`, `declined`, `revoked` or `expired`.
+    #[schema(example = "pending")]
     pub status: String,
     pub invited_by: Option<PersonRef>,
     pub created_at: DateTime<FixedOffset>,
 }
 
-#[derive(Debug, Serialize)]
+/// The new invitation with its secret token, returned only once.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedInvitation {
     #[serde(flatten)]
@@ -101,18 +117,28 @@ pub struct CreatedInvitation {
     /// The secret for the invitation link. Shown only now; the server keeps a hash.
     pub token: String,
     /// App route that opens the invitation.
+    #[schema(example = "/invitations/{token}")]
     pub link: String,
 }
 
-#[derive(Debug, Serialize)]
+/// Who invites to what, without amounts: enough to decide whether to accept.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InvitationPreview {
+    #[schema(example = "Famiglia Rossi")]
     pub household_name: String,
+    #[schema(example = "Conto cointestato")]
     pub account_name: String,
+    /// `personal`, `joint`, `child` or `sandbox`.
+    #[schema(example = "joint")]
     pub account_kind: String,
+    #[schema(example = "co_owner")]
     pub role: String,
     pub inviter: Option<PersonRef>,
+    #[schema(format = "email", example = "anna.bianchi@example.com")]
     pub email: String,
+    /// `pending`, `accepted`, `declined`, `revoked` or `expired`.
+    #[schema(example = "pending")]
     pub status: String,
     pub invite_expires_at: DateTime<FixedOffset>,
 }
@@ -190,7 +216,22 @@ fn access_expiry(req: &NewInvitation) -> ApiResult<Option<DateTime<FixedOffset>>
 
 // ---------- account-scoped ----------
 
-async fn list(
+/// The account's pending, unexpired invitations, newest first.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/invitations",
+    operation_id = "listInvitations",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Inviti in attesa", body = Vec<InvitationDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `account.view` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -216,7 +257,25 @@ async fn list(
     ))
 }
 
-async fn create(
+/// Invite someone by email to a role on the account; the link is emailed and the token returned once.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/invitations",
+    operation_id = "createInvitation",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = NewInvitation,
+    responses(
+        (status = 201, description = "Invito creato e inviato via email", body = CreatedInvitation),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `members.manage` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Conto chiuso, invito già in attesa, persona già membro, o quota con più titolari", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi (email, ruolo, permessi, quota, scadenza)", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -345,7 +404,26 @@ async fn already_member(db: &impl ConnectionTrait, ctx: &AccountCtx, user_id: Uu
         .is_some())
 }
 
-async fn revoke(
+/// Withdraw a pending invitation; its link stops working.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/invitations/{invitation_id}",
+    operation_id = "revokeInvitation",
+    tag = "households",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("invitation_id" = Uuid, Path, description = "Invito"),
+    ),
+    responses(
+        (status = 204, description = "Invito revocato"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `members.manage` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o invito non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Invito non più in attesa", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn revoke(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, invitation_id)): Path<(Uuid, Uuid)>,
@@ -383,7 +461,21 @@ async fn by_token(db: &impl ConnectionTrait, token: &str) -> ApiResult<invitatio
 }
 
 /// Public: enough to decide whether to accept, nothing more.
-async fn preview(State(state): State<AppState>, Path(token): Path<String>) -> ApiResult<Json<InvitationPreview>> {
+#[utoipa::path(
+    get,
+    path = "/invitations/{token}",
+    operation_id = "previewInvitation",
+    tag = "households",
+    params(("token" = String, Path, description = "Token del link d'invito")),
+    responses(
+        (status = 200, description = "Anteprima dell'invito", body = InvitationPreview),
+        (status = 404, description = "Invito non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn preview(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> ApiResult<Json<InvitationPreview>> {
     let db = &state.db;
     let inv = by_token(db, &token).await?;
     let account =
@@ -423,7 +515,23 @@ async fn for_caller(
     }
 }
 
-async fn accept(
+/// Accept an invitation addressed to the caller's email: grants the role (and any offered share).
+#[utoipa::path(
+    post,
+    path = "/invitations/{token}/accept",
+    operation_id = "acceptInvitation",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("token" = String, Path, description = "Token del link d'invito")),
+    responses(
+        (status = 200, description = "Invito accettato: il conto è ora visibile", body = AccountDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`invitation_email_mismatch`: l'invito è per un'altra email", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Invito non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Invito non più valido, conto non attivo, o accesso già presente", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn accept(
     State(state): State<AppState>,
     user: AuthUser,
     Path(token): Path<String>,
@@ -524,7 +632,27 @@ async fn accept(
     Ok(Json(dto))
 }
 
-async fn decline(State(state): State<AppState>, user: AuthUser, Path(token): Path<String>) -> ApiResult<StatusCode> {
+/// Decline an invitation addressed to the caller's email; the inviter is notified.
+#[utoipa::path(
+    post,
+    path = "/invitations/{token}/decline",
+    operation_id = "declineInvitation",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("token" = String, Path, description = "Token del link d'invito")),
+    responses(
+        (status = 204, description = "Invito rifiutato"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`invitation_email_mismatch`: l'invito è per un'altra email", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Invito non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Invito non più valido", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn decline(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(token): Path<String>,
+) -> ApiResult<StatusCode> {
     let txn = state.db.begin().await?;
     let (inv, account_user) = for_caller(&txn, &user, &token).await?;
     let (id, invited_by, account_id, household_id) = (inv.id, inv.invited_by, inv.account_id, inv.household_id);

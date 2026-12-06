@@ -13,6 +13,7 @@ use sea_orm::{
     sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::shared::{live_grants, user_persons};
@@ -66,21 +67,30 @@ pub async fn notify_account(
     Ok(people.len())
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query, rename_all = "camelCase")]
 pub struct ListQuery {
+    /// Only unread notifications.
     #[serde(default)]
     pub unread: bool,
+    /// How many, newest first (default 50, max 200).
+    #[param(minimum = 1, maximum = 200)]
     pub limit: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Notification)]
 pub struct NotificationDto {
     pub id: Uuid,
+    /// The caller's person it was sent to (one per household).
     pub person_id: Uuid,
+    #[schema(example = "Richiesta approvata")]
     pub title: String,
+    #[schema(example = "Conto cointestato · modifica delle quote")]
     pub body: String,
+    /// App route to open, such as `/approvals/{id}`.
     pub link: Option<String>,
     pub read: bool,
     pub read_at: Option<DateTime<FixedOffset>>,
@@ -107,7 +117,19 @@ async fn person_ids(state: &AppState, user: &AuthUser) -> ApiResult<Vec<Uuid>> {
 }
 
 /// Newest first; `?unread=true` keeps only unread ones; `?limit=` (default 50, max 200).
-async fn list(
+#[utoipa::path(
+    get,
+    path = "/notifications",
+    operation_id = "listNotifications",
+    tag = "households",
+    security(("bearer" = [])),
+    params(ListQuery),
+    responses(
+        (status = 200, description = "Notifiche, dalla più recente", body = Vec<NotificationDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Query(q): Query<ListQuery>,
@@ -128,7 +150,25 @@ async fn list(
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
-async fn read_one(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+/// Mark one notification read (no-op when it already is).
+#[utoipa::path(
+    post,
+    path = "/notifications/{id}/read",
+    operation_id = "readNotification",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "Notifica")),
+    responses(
+        (status = 204, description = "Notifica letta"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Notifica non trovata", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn read_one(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
     let ids = person_ids(&state, &user).await?;
     let notification = notifications::Entity::find_by_id(id)
         .one(&state.db)
@@ -145,7 +185,19 @@ async fn read_one(State(state): State<AppState>, user: AuthUser, Path(id): Path<
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn read_all(State(state): State<AppState>, user: AuthUser) -> ApiResult<StatusCode> {
+/// Mark every notification of the caller read.
+#[utoipa::path(
+    post,
+    path = "/notifications/read-all",
+    operation_id = "readAllNotifications",
+    tag = "households",
+    security(("bearer" = [])),
+    responses(
+        (status = 204, description = "Tutte le notifiche lette"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn read_all(State(state): State<AppState>, user: AuthUser) -> ApiResult<StatusCode> {
     let ids = person_ids(&state, &user).await?;
     if !ids.is_empty() {
         notifications::Entity::update_many()

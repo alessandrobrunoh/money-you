@@ -23,6 +23,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -52,71 +53,113 @@ pub fn router() -> Router<AppState> {
 
 // ---------- DTOs ----------
 
-#[derive(Debug, Serialize)]
+/// A person with access to the account (a grant), with their role, permissions and share.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AccountMember)]
 pub struct MemberDto {
     pub grant_id: Uuid,
     pub person_id: Uuid,
+    #[schema(example = "Mario Rossi")]
     pub display_name: String,
+    #[schema(example = "MR")]
     pub initials: String,
+    #[schema(example = "primary")]
     pub color: String,
+    /// `adult` or `minor`.
+    #[schema(example = "adult")]
     pub person_kind: String,
+    /// `admin`, `member` or `external`.
+    #[schema(example = "admin")]
     pub household_role: String,
     pub has_login: bool,
     pub is_me: bool,
+    /// `owner`, `co_owner`, `viewer`, `guardian` or `beneficiary`.
+    #[schema(value_type = String, example = "co_owner")]
     pub role: Role,
+    /// Owner, co-owner or guardian: decides together with the other holders.
     pub is_holder: bool,
+    /// Effective permissions, such as `account.view` or `plan.approve`.
+    #[schema(value_type = Vec<String>, example = json!(["account.view", "balance.view"]))]
     pub permissions: Vec<Permission>,
+    /// Changes to the role's defaults: `{ "<permission>": true | false }`.
+    #[schema(value_type = Object, example = json!({ "plan.edit": false }))]
     pub permission_overrides: Value,
+    /// EUR above which the member's actions need approval.
     pub approval_threshold: Option<Decimal>,
     pub expires_at: Option<DateTime<FixedOffset>>,
     /// Current ownership share in basis points (10000 = 100%), when the person owns part of the account.
+    #[schema(example = 5000)]
     pub share_bp: Option<i32>,
     pub granted_at: DateTime<FixedOffset>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = OwnershipShare)]
 pub struct ShareDto {
     pub person_id: Uuid,
+    #[schema(example = "Mario Rossi")]
     pub display_name: String,
+    #[schema(example = "MR")]
     pub initials: String,
+    #[schema(example = "primary")]
     pub color: String,
+    /// Basis points (10000 = 100%).
+    #[schema(example = 5000)]
     pub share_bp: i32,
     pub valid_from: chrono::NaiveDate,
 }
 
-#[derive(Debug, Serialize)]
+/// The ownership shares in force today.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = OwnershipShares)]
 pub struct SharesResponse {
     pub shares: Vec<ShareDto>,
     /// A share change waiting for the other holders, if any.
     pub pending: Option<ApprovalDto>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+#[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = OwnershipShareInput)]
 pub struct ShareInput {
     pub person_id: Uuid,
+    /// Basis points, 0 to 10000.
     #[validate(range(min = 0, max = 10000, message = "La quota deve essere tra 0% e 100%"))]
+    #[schema(minimum = 0, maximum = 10000, example = 5000)]
     pub share_bp: i32,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// The new split: distinct people of the household, summing to exactly 10000 bp.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = PutOwnershipShares)]
 pub struct PutSharesRequest {
     #[validate(length(min = 1, max = 20, message = "Indica da 1 a 20 quote"), nested)]
+    #[schema(min_items = 1, max_items = 20)]
     pub shares: Vec<ShareInput>,
 }
 
-#[derive(Debug, Deserialize)]
+/// Only the fields sent change; `null` clears `expiresAt` or `approvalThreshold`.
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = UpdateGrant)]
 pub struct GrantPatch {
+    /// A role the account kind allows: `co_owner` (joint), `guardian` or `beneficiary` (child), `viewer`.
+    #[schema(example = "viewer")]
     pub role: Option<String>,
+    /// `{ "<permission>": true | false }` with known permission keys.
+    #[schema(value_type = Option<Object>, example = json!({ "plan.edit": false }))]
     pub permission_overrides: Option<Value>,
+    /// In the future; `null` for no expiry.
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<DateTime<FixedOffset>>)]
     pub expires_at: Option<Option<DateTime<FixedOffset>>>,
+    /// EUR, not negative; `null` for no threshold.
     #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<f64>)]
     pub approval_threshold: Option<Option<Decimal>>,
 }
 
@@ -196,7 +239,22 @@ fn may_manage(ctx: &AccountCtx, target_role: &str) -> bool {
 
 // ---------- members ----------
 
-async fn list_members(
+/// Everyone with live access to the account.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/members",
+    operation_id = "listAccountMembers",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Membri del conto", body = Vec<MemberDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `account.view` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list_members(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -246,7 +304,30 @@ async fn find_grant(db: &impl ConnectionTrait, account_id: Uuid, grant_id: Uuid)
         .ok_or(ApiError::NotFound("grant"))
 }
 
-async fn update_grant(
+/// Change a member's role, permissions, expiry or threshold. Restricting another holder needs their consent, so it
+/// opens a `grant.restrict` request (202, strong auth).
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}/grants/{grant_id}",
+    operation_id = "updateGrant",
+    tag = "households",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("grant_id" = Uuid, Path, description = "Accesso del membro"),
+    ),
+    request_body = GrantPatch,
+    responses(
+        (status = 200, description = "Accesso aggiornato", body = MemberDto),
+        (status = 202, description = "Restrizione di un titolare: richiesta di approvazione aperta", body = ApprovalDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `members.manage` mancante, oppure `strong_auth_required`", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o accesso non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Conto chiuso, ultimo titolare, o richiesta già in attesa", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi (ruolo, permessi, scadenza, soglia)", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update_grant(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, grant_id)): Path<(Uuid, Uuid)>,
@@ -392,7 +473,26 @@ pub async fn sync_guardianship(
     Ok(())
 }
 
-async fn revoke_grant(
+/// Remove a member, or leave the account (anyone may leave; removing others needs `members.manage`).
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/grants/{grant_id}",
+    operation_id = "revokeGrant",
+    tag = "households",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("grant_id" = Uuid, Path, description = "Accesso del membro"),
+    ),
+    responses(
+        (status = 204, description = "Accesso revocato"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `members.manage` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o accesso non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Conto chiuso, ultimo titolare, o titolare con una quota", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn revoke_grant(
     State(state): State<AppState>,
     user: AuthUser,
     Path((account_id, grant_id)): Path<(Uuid, Uuid)>,
@@ -463,7 +563,22 @@ async fn shares_response(db: &impl ConnectionTrait, account_id: Uuid, viewer: Uu
     })
 }
 
-async fn get_shares(
+/// The ownership shares in force today and any change awaiting approval.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/shares",
+    operation_id = "getOwnershipShares",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Quote di proprietà", body = SharesResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `account.view` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn get_shares(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -486,7 +601,27 @@ pub fn validate_split(shares: &[ShareInput]) -> ApiResult<()> {
     Ok(())
 }
 
-async fn put_shares(
+/// Set the ownership split from today (owners and co-owners, strong auth). With several holders it becomes a
+/// `shares.update` request (202).
+#[utoipa::path(
+    put,
+    path = "/accounts/{account_id}/shares",
+    operation_id = "putOwnershipShares",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = PutSharesRequest,
+    responses(
+        (status = 200, description = "Quote applicate (un solo titolare)", body = SharesResponse),
+        (status = 202, description = "Richiesta di approvazione aperta per gli altri titolari", body = ApprovalDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `account.manage` o `shares.edit` mancante, oppure `strong_auth_required`", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Conto chiuso, o richiesta già in attesa", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Quote non valide (somma diversa dal 100%, persone ripetute o fuori dalla famiglia)", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn put_shares(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,

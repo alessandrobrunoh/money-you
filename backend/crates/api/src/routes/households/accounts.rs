@@ -17,6 +17,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -47,47 +48,66 @@ pub fn router() -> Router<AppState> {
 
 const KINDS: &[&str] = &["personal", "joint", "child", "sandbox"];
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = NewAccount)]
 pub struct NewAccountRequest {
     #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
+    #[schema(example = "Conto di Giulia", min_length = 1, max_length = 80)]
     pub name: String,
     /// `personal`, `joint`, `child` or `sandbox` ("in lettura" is not a kind: it is a viewer grant).
+    #[schema(example = "child")]
     pub kind: String,
+    /// Colour token; defaults by kind (`primary`, `secondary`, `success`, `neutral`).
+    #[schema(example = "success", max_length = 32)]
     pub color: Option<String>,
-    /// Required for `child`: a minor of the household.
+    /// Required for `child`, not allowed otherwise: a minor of the household.
     pub beneficiary_person_id: Option<Uuid>,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+/// Only the fields sent change.
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = UpdateAccount)]
 pub struct AccountPatch {
     #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
+    #[schema(min_length = 1, max_length = 80)]
     pub name: Option<String>,
+    #[schema(example = "secondary", max_length = 32)]
     pub color: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Validate)]
+/// The rules of a child account (8.6).
+#[derive(Debug, Serialize, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = ChildPolicy)]
 pub struct ChildPolicyDto {
     /// Guardians that must sign a withdrawal ("due firme").
     #[validate(range(min = 1, max = 5, message = "Servono da 1 a 5 firme"))]
+    #[schema(minimum = 1, maximum = 5, example = 2)]
     pub withdraw_approvals: i32,
-    /// Age from which the child can see the account.
+    /// Age from which the child can see the account (not above `transferAge`).
     #[validate(range(min = 0, max = 18, message = "L'età deve essere tra 0 e 18 anni"))]
+    #[schema(minimum = 0, maximum = 18, example = 14)]
     pub beneficiary_view_age: i32,
     /// Age at which the account passes to the child.
     #[validate(range(min = 18, max = 30, message = "L'età del trasferimento deve essere tra 18 e 30 anni"))]
+    #[schema(minimum = 18, maximum = 30, example = 18)]
     pub transfer_age: i32,
-    /// Notice to the guardians before the transfer.
+    /// Notice to the guardians before the transfer, in days.
     #[validate(range(min = 0, max = 365, message = "Il preavviso deve essere tra 0 e 365 giorni"))]
+    #[schema(minimum = 0, maximum = 365, example = 90)]
     pub transfer_notice_days: i32,
+    /// EUR, not negative.
     pub target_amount: Option<Decimal>,
+    /// EUR, not negative.
     pub monthly_contribution: Option<Decimal>,
 }
 
-#[derive(Debug, Serialize)]
+/// The child-account rules with the beneficiary, the guardians and any change awaiting approval.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = ChildPolicyDetail)]
 pub struct ChildPolicyResponse {
     #[serde(flatten)]
     pub policy: ChildPolicyDto,
@@ -98,21 +118,30 @@ pub struct ChildPolicyResponse {
     pub pending_change: Option<Box<approvals::ApprovalDto>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct AuditQuery {
+    /// How many events, newest first (default 50, max 200).
+    #[param(minimum = 1, maximum = 200)]
     pub limit: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = AccountAuditEvent)]
 pub struct AuditEventDto {
     pub id: Uuid,
+    /// Such as `account.created`, `grant.updated`, `shares.updated`.
+    #[schema(example = "account.updated")]
     pub action: String,
     /// `person`, `agent` or `system`.
+    #[schema(example = "person")]
     pub actor_kind: String,
     pub actor: Option<PersonRef>,
     pub subject_id: Option<Uuid>,
+    #[schema(value_type = Option<Object>)]
     pub before: Option<Value>,
+    #[schema(value_type = Option<Object>)]
     pub after: Option<Value>,
     pub created_at: DateTime<FixedOffset>,
 }
@@ -120,7 +149,18 @@ pub struct AuditEventDto {
 // ---------- list / create / detail ----------
 
 /// Every account the caller can see, in all the households they belong to.
-async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<AccountDto>>> {
+#[utoipa::path(
+    get,
+    path = "/accounts",
+    operation_id = "listAccounts",
+    tag = "households",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Conti visibili, dal più vecchio", body = Vec<AccountDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<AccountDto>>> {
     let db = &state.db;
     let persons = user_persons(db, user.user_id).await?;
     let household_ids: Vec<Uuid> = persons.iter().map(|p| p.household_id).collect();
@@ -148,7 +188,22 @@ async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<V
     Ok(Json(out))
 }
 
-async fn create(
+/// Create an account in the caller's household; they become its owner (and guardian of a child account).
+#[utoipa::path(
+    post,
+    path = "/accounts",
+    operation_id = "createAccount",
+    tag = "households",
+    security(("bearer" = [])),
+    request_body = NewAccountRequest,
+    responses(
+        (status = 201, description = "Conto creato", body = AccountDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`household.member`: esterni e minorenni non creano conti", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi (tipo, colore, beneficiario)", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Json(req): Json<NewAccountRequest>,
@@ -243,7 +298,22 @@ async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-async fn get_one(
+/// One account, with the value when the caller has `balance.view`.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}",
+    operation_id = "getAccount",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Conto", body = AccountDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `account.view` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn get_one(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -254,7 +324,25 @@ async fn get_one(
     Ok(Json(account_dto(&state.db, ctx.account, &ctx.grant, name).await?))
 }
 
-async fn update(
+/// Rename the account or change its colour.
+#[utoipa::path(
+    patch,
+    path = "/accounts/{account_id}",
+    operation_id = "updateAccount",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    request_body = AccountPatch,
+    responses(
+        (status = 200, description = "Conto aggiornato", body = AccountDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `account.manage` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Conto chiuso: si può solo consultare", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn update(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -291,7 +379,23 @@ async fn update(
 // ---------- close ----------
 
 /// A single holder closes at once (strong auth); with several holders every one of them must approve.
-async fn close(
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/close",
+    operation_id = "closeAccount",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto")),
+    responses(
+        (status = 200, description = "Conto chiuso (un solo titolare)", body = AccountDto),
+        (status = 202, description = "Richiesta di approvazione aperta per gli altri titolari", body = approvals::ApprovalDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `account.manage` mancante, oppure `strong_auth_required`", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Conto non attivo, o richiesta già in attesa", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn close(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -401,7 +505,22 @@ async fn policy_response(
     })
 }
 
-async fn get_policy(
+/// The rules of a child account.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/child-policy",
+    operation_id = "getChildPolicy",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto figlio")),
+    responses(
+        (status = 200, description = "Regole del conto figlio", body = ChildPolicyResponse),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `account.view` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato o non è un conto figlio", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn get_policy(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -416,7 +535,25 @@ async fn get_policy(
 
 /// With one live guardian the policy applies at once (200); with more, every guardian must approve (202 with the
 /// approval request, applied by [`apply_policy`] when the last one signs).
-async fn put_policy(
+#[utoipa::path(
+    put,
+    path = "/accounts/{account_id}/child-policy",
+    operation_id = "putChildPolicy",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto figlio")),
+    request_body = ChildPolicyDto,
+    responses(
+        (status = 200, description = "Regole applicate (un solo tutore)", body = ChildPolicyResponse),
+        (status = 202, description = "Richiesta di approvazione aperta per gli altri tutori", body = approvals::ApprovalDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `account.manage` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato o non è un conto figlio", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Conto chiuso, o richiesta già in attesa", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn put_policy(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
@@ -493,7 +630,21 @@ pub async fn apply_policy(db: &impl ConnectionTrait, ctx: &authz::AccountCtx, re
 // ---------- audit ----------
 
 /// The account's history, newest first (`?limit=`, default 50, max 200).
-async fn audit_log(
+#[utoipa::path(
+    get,
+    path = "/accounts/{account_id}/audit",
+    operation_id = "listAccountAudit",
+    tag = "households",
+    security(("bearer" = [])),
+    params(("account_id" = Uuid, Path, description = "Conto"), AuditQuery),
+    responses(
+        (status = 200, description = "Storico del conto, dal più recente", body = Vec<AuditEventDto>),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso `account.view` mancante", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn audit_log(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,

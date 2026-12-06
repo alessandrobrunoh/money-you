@@ -12,6 +12,7 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -29,30 +30,43 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/household", get(get_household).patch(rename)).route("/household/persons", post(add_person))
 }
 
-#[derive(Debug, Serialize)]
+/// The caller's active household and its people.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Household)]
 pub struct HouseholdDetail {
     pub id: Uuid,
+    #[schema(example = "La mia famiglia")]
     pub name: String,
     pub created_at: DateTime<FixedOffset>,
+    /// The caller's person in this household.
     pub me: Uuid,
     pub is_admin: bool,
+    /// Everyone in the household; an external person (an accountant) sees only themselves.
     pub persons: Vec<PersonDto>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = HouseholdPerson)]
 pub struct PersonDto {
     pub id: Uuid,
+    #[schema(example = "Giulia Rossi")]
     pub display_name: String,
+    #[schema(example = "GR")]
     pub initials: String,
+    #[schema(example = "success")]
     pub color: String,
     /// `adult` or `minor`.
+    #[schema(example = "minor")]
     pub kind: String,
     /// `admin`, `member` or `external`.
+    #[schema(example = "member")]
     pub household_role: String,
     pub birth_date: Option<NaiveDate>,
+    /// Whole years today.
     pub age: Option<i32>,
+    /// Whether the person signs in (people without a login are usually children).
     pub has_login: bool,
     pub is_me: bool,
 }
@@ -75,21 +89,29 @@ impl PersonDto {
     }
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = RenameHousehold)]
 pub struct RenameRequest {
     #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
+    #[schema(example = "Famiglia Rossi", min_length = 1, max_length = 80)]
     pub name: String,
 }
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = NewHouseholdPerson)]
 pub struct NewPersonRequest {
     #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
+    #[schema(example = "Giulia Rossi", min_length = 1, max_length = 80)]
     pub display_name: String,
+    /// Required for a minor, who must be under 18; never in the future.
     pub birth_date: Option<NaiveDate>,
     /// `adult` or `minor` (default `minor`: people without a login are usually children).
+    #[schema(example = "minor")]
     pub kind: Option<String>,
+    /// Colour token (default `success`).
+    #[schema(example = "success", max_length = 32)]
     pub color: Option<String>,
 }
 
@@ -118,12 +140,39 @@ async fn load(state: &AppState, ctx: &HouseholdCtx) -> ApiResult<HouseholdDetail
     })
 }
 
-async fn get_household(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<HouseholdDetail>> {
+/// The caller's active household and its people.
+#[utoipa::path(
+    get,
+    path = "/household",
+    operation_id = "getHousehold",
+    tag = "households",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Famiglia e persone", body = HouseholdDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn get_household(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<HouseholdDetail>> {
     let ctx = authz::household(&state.db, &user).await?;
     Ok(Json(load(&state, &ctx).await?))
 }
 
-async fn rename(
+/// Rename the household (admins only).
+#[utoipa::path(
+    patch,
+    path = "/household",
+    operation_id = "renameHousehold",
+    tag = "households",
+    security(("bearer" = [])),
+    request_body = RenameRequest,
+    responses(
+        (status = 200, description = "Famiglia rinominata", body = HouseholdDetail),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`household.admin`: solo un amministratore della famiglia", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn rename(
     State(state): State<AppState>,
     user: AuthUser,
     Json(req): Json<RenameRequest>,
@@ -159,7 +208,21 @@ async fn rename(
 }
 
 /// Add someone without a login (a child) so accounts can name them as beneficiary or owner of a share.
-async fn add_person(
+#[utoipa::path(
+    post,
+    path = "/household/persons",
+    operation_id = "addHouseholdPerson",
+    tag = "households",
+    security(("bearer" = [])),
+    request_body = NewPersonRequest,
+    responses(
+        (status = 201, description = "Persona aggiunta", body = PersonDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "`household.member`: esterni e minorenni non aggiungono persone", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi (tipo, data di nascita, colore)", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn add_person(
     State(state): State<AppState>,
     user: AuthUser,
     Json(req): Json<NewPersonRequest>,

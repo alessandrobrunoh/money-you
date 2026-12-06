@@ -13,6 +13,7 @@ use rust_decimal::Decimal;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::approvals::ApprovalDto;
@@ -45,12 +46,17 @@ impl<T: Serialize> IntoResponse for Outcome<T> {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A person of the household, as shown next to what they did.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = HouseholdPersonRef)]
 pub struct PersonRef {
     pub id: Uuid,
+    #[schema(example = "Mario Rossi")]
     pub display_name: String,
+    #[schema(example = "MR")]
     pub initials: String,
+    #[schema(example = "primary")]
     pub color: String,
 }
 
@@ -60,21 +66,36 @@ impl From<&persons::Model> for PersonRef {
     }
 }
 
-#[derive(Debug, Serialize)]
+/// An account as the caller sees it: their role and effective permissions on it.
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = Account)]
 pub struct AccountDto {
     pub id: Uuid,
     pub household_id: Uuid,
+    #[schema(example = "La mia famiglia")]
     pub household_name: String,
+    #[schema(example = "Conto personale")]
     pub name: String,
+    /// `personal`, `joint`, `child` or `sandbox`.
+    #[schema(example = "personal")]
     pub kind: String,
+    /// `active`, `closing`, `closed` or `transferred`.
+    #[schema(example = "active")]
     pub status: String,
+    #[schema(example = "primary")]
     pub color: String,
     pub is_simulated: bool,
+    #[schema(example = "EUR")]
     pub base_currency: String,
+    /// The minor a `child` account belongs to.
     pub beneficiary_person_id: Option<Uuid>,
     pub created_at: DateTime<FixedOffset>,
+    /// `owner`, `co_owner`, `viewer`, `guardian` or `beneficiary`.
+    #[schema(value_type = String, example = "owner")]
     pub role: Role,
+    /// Effective permissions, such as `account.view` or `plan.approve`.
+    #[schema(value_type = Vec<String>, example = json!(["account.view", "balance.view"]))]
     pub permissions: Vec<Permission>,
     /// Market value of the account; omitted (null) without `balance.view`.
     pub total_value: Option<Decimal>,
