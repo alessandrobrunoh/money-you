@@ -10,8 +10,8 @@
       <mu-progress-bar wavy [value]="63" />
     </mu-card>
     <mu-stat-grid>
-      <mu-stat-tile label="Mese" [value]="312 | euro: { signed: true }" valueTone="success" />
-      <mu-stat-tile label="Piano" [value]="94 | pct: { decimals: 0 }" />
+      <mu-stat-tile label="Mese" [value]="portfolio.monthDelta() | euro: { signed: true }" [valueTone]="portfolio.monthDelta() < 0 ? 'error' : 'success'" />
+      <mu-stat-tile label="Piano" [value]="portfolio.adherence() | pct: { decimals: 0 }" />
     </mu-stat-grid>
   </mu-page>
 </div>
@@ -41,9 +41,10 @@
   @for (group of groups(); track group.label) {
     <mu-section-header variant="label" [title]="group.label" />
     <mu-list surface="lowest" role="radiogroup" [attr.aria-label]="group.label">
-      @for (account of group.accounts; track account.id) {
+      @for (row of group.rows; track row.account.id) {
+        @let account = row.account;
         @let selected = account.id === household.activeAccountId();
-        @let v = visuals[account.id];
+        @let v = row.visual;
         <button
           mu-list-item
           type="button"
@@ -55,10 +56,10 @@
           [value]="group.showValue ? (account.value | euro) : ''"
           (click)="select(account.id)"
         >
-          @if (v?.avatar) {
-            <mu-avatar leading [initials]="account.initials" [shape]="v!.shape" [tone]="v!.tone" filled [label]="account.name" />
+          @if (v.avatar) {
+            <mu-avatar leading [initials]="account.initials" [shape]="v.shape" [tone]="v.tone" filled [label]="account.name" />
           } @else {
-            <mu-list-icon leading [icon]="v?.icon ?? 'account_balance_wallet'" [shape]="v?.shape ?? 'circle'" [tone]="v?.tone ?? 'secondary'" />
+            <mu-list-icon leading [icon]="v.icon ?? 'account_balance_wallet'" [shape]="v.shape" [tone]="v.tone" />
           }
           <mu-icon
             trailing

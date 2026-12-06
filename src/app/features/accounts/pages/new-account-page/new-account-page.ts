@@ -1,26 +1,47 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
+import { HouseholdStore } from '../../../../core/data/household-store';
 import { ProgressBar } from '../../../../shared/charts';
+import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { Button } from '../../../../shared/ui/button/button';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { Page } from '../../../../shared/ui/page/page';
 import { RadioCard } from '../../../../shared/ui/radio/radio-card';
 import { RadioGroup } from '../../../../shared/ui/radio/radio-group';
+import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { ACCOUNT_TYPES, AccountType } from '../../data/accounts.mock';
+import { AccountsApi } from '../../data/accounts-api';
+import { ACCOUNT_TYPES, AccountType, toneOf } from '../../data/accounts.config';
+import { StrongAuthSheet } from '../../ui/strong-auth-sheet/strong-auth-sheet';
 
-/** 8.3 Nuovo conto (passo 1 di 2) — account type and name; the CTA follows the chosen type. */
+/** Beneficiary option for a child not yet in the household. */
+const NEW_CHILD = 'new';
+
+/**
+ * 8.3 Nuovo conto (passo 1 di 2) — account type and name; the CTA follows the chosen type. "Continua" creates the
+ * account (`POST /accounts`), reloads the household, switches to the new account and opens the next step:
+ * Home (personal, simulation), the invitation (joint; read-only = a personal account shared with a viewer) or the
+ * child account. A child account needs a minor of the household as beneficiary: pick one, or add one first
+ * (`POST /household/persons`).
+ */
 @Component({
   selector: 'mu-new-account-page',
-  imports: [TopAppBar, Page, ProgressBar, RadioGroup, RadioCard, ListIcon, TextField, BottomActions, Button],
+  imports: [
+    TopAppBar, Page, ProgressBar, RadioGroup, RadioCard, ListIcon, Avatar, SectionHeader, TextField, BottomActions,
+    Button, StrongAuthSheet,
+  ],
   templateUrl: './new-account-page.html',
   styleUrl: './new-account-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class NewAccountPage {
   private readonly router = inject(Router);
+  private readonly household = inject(HouseholdStore);
+  private readonly api = inject(AccountsApi);
+  private readonly auth = viewChild.required(StrongAuthSheet);
 
   protected readonly types = ACCOUNT_TYPES;
   protected readonly type = signal<AccountType>('joint');
@@ -29,8 +50,80 @@ export class NewAccountPage {
   protected readonly selected = computed(() => this.types.find((t) => t.value === this.type()) ?? this.types[1]!);
   protected readonly nameError = computed(() => (this.name().trim() ? null : 'Dai un nome al conto'));
 
-  protected next(): void {
-    if (this.nameError()) return;
-    void this.router.navigateByUrl(this.selected().next);
+  /** The only other adult of the household with a login, if there is exactly one ("invita Mamma"). */
+  private readonly partner = computed(() => {
+    const others = this.household
+      .personRows()
+      .filter((p) => !p.isMe && p.kind === 'adult' && p.householdRole !== 'external');
+    return others.length === 1 ? others[0]!.displayName : null;
+  });
+  protected readonly cta = computed(() => {
+    const t = this.selected();
+    return t.value === 'joint' && this.partner() ? `${t.cta} ${this.partner()}` : t.cta;
+  });
+
+  // Child account: beneficiary.
+  protected readonly newChild = NEW_CHILD;
+  protected readonly minors = computed(() =>
+    this.household
+      .personRows()
+      .filter((p) => p.kind === 'minor' && (p.age === null || p.age < 18))
+      .map((p) => ({ ...p, tone: toneOf(p.color) })),
+  );
+  protected readonly beneficiary = linkedSignal(() => this.minors()[0]?.id ?? NEW_CHILD);
+  protected readonly childName = signal('');
+  protected readonly childBirth = signal('');
+  protected readonly childNameError = computed(() =>
+    this.attempted() && !this.childName().trim() ? 'Scrivi il nome del figlio' : null,
+  );
+  protected readonly childBirthError = computed(() =>
+    this.attempted() && !this.childBirth() ? 'Serve la data di nascita' : null,
+  );
+  private readonly attempted = signal(false);
+
+  protected readonly busy = signal(false);
+  protected readonly error = signal<string | null>(null);
+
+  protected async next(): Promise<void> {
+    if (this.nameError() || this.busy()) return;
+    const t = this.selected();
+    const addingChild = t.kind === 'child' && this.beneficiary() === NEW_CHILD;
+    if (addingChild && (!this.childName().trim() || !this.childBirth())) {
+      this.attempted.set(true);
+      return;
+    }
+    this.busy.set(true);
+    this.error.set(null);
+    try {
+      let beneficiaryPersonId: string | undefined;
+      if (t.kind === 'child') {
+        beneficiaryPersonId = addingChild
+          ? await this.api.addPerson({ displayName: this.childName().trim(), birthDate: this.childBirth(), kind: 'minor' })
+          : this.beneficiary();
+      }
+      const account = await this.auth().run(() =>
+        this.api.createAccount({ name: this.name().trim(), kind: t.kind, beneficiaryPersonId }),
+      );
+      if (!account) return;
+      this.household.reload();
+      this.household.switchTo(account.id);
+      switch (t.value) {
+        case 'joint':
+          await this.router.navigate(['/accounts', account.id, 'invite']);
+          break;
+        case 'readonly':
+          await this.router.navigate(['/accounts', account.id, 'invite'], { queryParams: { role: 'readonly' } });
+          break;
+        case 'child':
+          await this.router.navigate(['/accounts', 'child', account.id]);
+          break;
+        default:
+          await this.router.navigateByUrl('/home');
+      }
+    } catch (err) {
+      this.error.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
   }
 }

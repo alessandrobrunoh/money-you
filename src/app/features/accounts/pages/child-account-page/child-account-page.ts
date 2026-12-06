@@ -1,12 +1,14 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
+import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
 import { BarChart, BarDatum, Legend, LegendItem, LineChart, LineSeries, ProgressRing } from '../../../../shared/charts';
-import { EuroPipe } from '../../../../shared/format';
+import { EuroPipe, formatEuro } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Card } from '../../../../shared/ui/card/card';
+import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
@@ -16,15 +18,44 @@ import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { Shape } from '../../../../shared/ui/shape/shape';
+import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
+import { MuTone } from '../../../../shared/ui/tone/tone';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { CHILD_ACCOUNTS } from '../../data/accounts.mock';
+import { AccountsApi } from '../../data/accounts-api';
+import { addYears, approvalTitle, formatMonthYear, formatMonthYearLong, toneOf, yearToDate } from '../../data/accounts.config';
+import { DEFAULT_RETURN_PCT, glidePath, projectChild } from '../../data/child-projection';
 
-/** 8.6 Conto figlio — hero, projection to 18, risk glide path, contributors, gift link, tutor rules. */
+interface Contributor {
+  name: string;
+  detail: string;
+  amount: number;
+  /** Initials avatar or icon. */
+  initials?: string;
+  icon?: string;
+  shape: ShapeName;
+  tone: MuTone;
+}
+
+const GIFT_LOOKS: { shape: ShapeName; tone: MuTone }[] = [
+  { shape: 'flower', tone: 'tertiary' },
+  { shape: 'gem', tone: 'warning' },
+  { shape: 'leaf', tone: 'secondary' },
+];
+
+const COUNT_WORDS = ['Nessuna', 'Una', 'Due', 'Tre', 'Quattro', 'Cinque'];
+
+/**
+ * 8.6 Conto figlio — hero, projection to 18, risk glide path, contributors, gift link, guardian rules.
+ * Balance from `/accounts`; age, guardians and rules from `/child-policy`; target and return from the account's
+ * goal (`/goals`); year-to-date gain from the 1-year history; contributors from this year's transactions (PAC,
+ * gifts, deposits); current equity share from `/portfolio`. Requests on this account waiting for the caller's
+ * signature are shown above the rules and open the members screen, where they can be signed.
+ */
 @Component({
   selector: 'mu-child-account-page',
   imports: [
-    TopAppBar, Page, Card, Shape, ProgressRing, LineChart, BarChart, Legend, SectionHeader, List, ListItem, ListIcon,
-    Avatar, Media, Button, IconButton, Menu, BottomSheet, EuroPipe,
+    RouterLink, TopAppBar, Page, Card, Shape, ProgressRing, LineChart, BarChart, Legend, SectionHeader, List, ListItem,
+    ListIcon, Avatar, Media, Button, IconButton, Icon, Menu, BottomSheet, EuroPipe,
   ],
   templateUrl: './child-account-page.html',
   styleUrl: './child-account-page.scss',
@@ -32,34 +63,125 @@ import { CHILD_ACCOUNTS } from '../../data/accounts.mock';
 })
 export class ChildAccountPage {
   private readonly household = inject(HouseholdStore);
+  private readonly session = inject(SessionService);
+  private readonly api = inject(AccountsApi);
   private readonly router = inject(Router);
 
-  /** Route param `:id`. */
-  readonly id = input<string>('ethan');
+  /** Route param `:id` (account UUID). */
+  readonly id = input<string>();
 
-  protected readonly child = computed(() => CHILD_ACCOUNTS[this.id() ?? ''] ?? CHILD_ACCOUNTS['ethan']!);
-  /** Balance comes from the household store (shared with 8.1 / 8.2). */
-  protected readonly balance = computed(
-    () => this.household.accounts().find((a) => a.id === this.child().id)?.value ?? 0,
+  private readonly today = new Date();
+  private readonly policyRes = this.api.childPolicyResource(() => this.id());
+  private readonly goalsRes = this.api.accountGoalsResource(() => this.id());
+  private readonly historyRes = this.api.historyResource(() => this.id());
+  private readonly portfolioRes = this.api.portfolioResource(() => this.id());
+  private readonly transactionsRes = this.api.transactionsResource(() => this.id(), `${this.today.getFullYear()}-01-01`);
+  private readonly approvalsRes = this.api.approvalsResource(() => !!this.id());
+
+  private readonly account = computed(() => this.household.accountRows().find((a) => a.id === this.id()));
+  private readonly policy = computed(() => (this.policyRes.hasValue() ? this.policyRes.value() : null));
+  private readonly kid = computed(() => {
+    const id = this.policy()?.beneficiary?.id ?? this.account()?.beneficiaryPersonId;
+    return this.household.personRows().find((p) => p.id === id);
+  });
+  private readonly kidName = computed(() => this.kid()?.displayName ?? this.policy()?.beneficiary?.displayName ?? '');
+  private readonly goal = computed(() =>
+    (this.goalsRes.hasValue() ? this.goalsRes.value().goals : []).find((g) => !g.archivedAt),
   );
 
+  /** Balance comes from the household store (shared with 8.1 / 8.2). */
+  protected readonly balance = computed(() => this.account()?.totalValue ?? 0);
+  protected readonly yearDelta = computed(() =>
+    Math.round(yearToDate(this.historyRes.hasValue() ? this.historyRes.value().points : []).gain),
+  );
+
+  private readonly transferAge = computed(() => this.policy()?.transferAge ?? 18);
+  /** When the account passes to the child (birth date + transfer age; the goal deadline as a fallback). */
+  private readonly transferDate = computed(() => {
+    const birth = this.kid()?.birthDate;
+    if (birth) return addYears(birth, this.transferAge());
+    const deadline = this.goal()?.deadline;
+    return deadline ? new Date(deadline) : addYears(this.today.toISOString(), this.transferAge());
+  });
+
+  protected readonly child = computed(() => {
+    const policy = this.policy();
+    const account = this.account();
+    const age = policy?.beneficiaryAge ?? this.kid()?.age ?? 0;
+    const left = Math.max(this.transferAge() - age, 0);
+    const meId = this.session.me()?.person.id;
+    const guardians = (policy?.guardians ?? []).map((g) => (g.id === meId ? 'tu' : g.displayName));
+    if (guardians[0] && guardians[0] !== 'tu' && guardians.includes('tu')) {
+      guardians.splice(guardians.indexOf('tu'), 1);
+      guardians.unshift('tu');
+    }
+    return {
+      name: account?.name ?? '',
+      tutors: guardians.length ? `${guardians.length > 1 ? 'Tutori' : 'Tutore'}: ${joinNames(guardians)}` : '',
+      age,
+      yearsLeft: left,
+      ageNote: `${age} anni · ${left} alla maggiore età`,
+    };
+  });
+
+  private readonly monthly = computed(
+    () => this.policy()?.monthlyContribution ?? this.goal()?.projection.monthlyFunding ?? 0,
+  );
+  private readonly target = computed(() => this.goal()?.targetAmount ?? this.policy()?.targetAmount ?? 0);
+  private readonly projection = computed(() =>
+    projectChild(
+      this.balance(),
+      this.monthly(),
+      this.goal()?.expectedReturnPct ?? DEFAULT_RETURN_PCT,
+      this.target() || this.balance(),
+      this.today,
+      this.transferDate(),
+    ),
+  );
+
+  protected readonly goalView = computed(() => {
+    const goal = this.goal();
+    const target = this.target();
+    const pct = goal ? goal.projection.progressPct : target > 0 ? (this.balance() / target) * 100 : 0;
+    const final = this.projection().final;
+    const monthly = this.monthly();
+    return {
+      id: goal?.id ?? null,
+      label: `A ${this.transferAge()} anni · ${formatMonthYear(this.transferDate())}`,
+      target,
+      pct: Math.round(pct),
+      estimate:
+        monthly > 0
+          ? `Stima ${formatEuro(final)} con PAC ${formatEuro(monthly)}/mese`
+          : `Stima ${formatEuro(final)} senza versamenti`,
+      onTrack: final >= target,
+    };
+  });
+
+  protected readonly labels = computed(() => this.projection().labels);
   protected readonly series = computed<LineSeries[]>(() => {
-    const p = this.child().projection;
+    const p = this.projection();
     return [
-      { values: p.estimate, color: 'var(--mu-outline-variant)', width: 2, dashed: true, label: 'Obiettivo' },
+      { values: p.target, color: 'var(--mu-outline-variant)', width: 2, dashed: true, label: 'Obiettivo' },
       { values: p.base, color: 'var(--mu-success)', area: true, endDot: true, label: 'Stima con PAC' },
     ];
   });
   /** End dot sits 10px below the top of the 80px plot, as in the mockup. */
   protected readonly chartRange = computed(() => {
-    const base = this.child().projection.base;
-    const lo = base[0]!;
-    const hi = base[base.length - 1]!;
+    const p = this.projection();
+    const lo = Math.min(p.base[0] ?? 0, p.target[0] ?? 0);
+    const hi = Math.max(p.final, p.target[p.target.length - 1] ?? 0, lo + 1);
     return { min: lo, max: hi + ((hi - lo) / 64) * 4 };
   });
 
+  /** Today's equity share (everything but cash) on the automatic path to the transfer age. */
+  private readonly equityPath = computed(() => {
+    const categories = this.portfolioRes.hasValue() ? this.portfolioRes.value().allocation.categories : [];
+    const equity = categories.filter((c) => c.key !== 'liquidita').reduce((sum, c) => sum + c.weightPct, 0);
+    return glidePath(equity, this.child().yearsLeft);
+  });
   protected readonly glide = computed<BarDatum[]>(() =>
-    this.child().equityPath.map((equity, i) => ({
+    this.equityPath().map((equity, i) => ({
       segments: [
         { value: equity, color: i === 0 ? 'var(--mu-success)' : 'var(--mu-success-container)' },
         { value: 100 - equity, color: i === 0 ? 'var(--mu-tertiary)' : 'var(--mu-tertiary-container)' },
@@ -67,18 +189,104 @@ export class ChildAccountPage {
     })),
   );
   protected readonly glideLegend = computed<LegendItem[]>(() => {
-    const now = this.child().equityPath[0] ?? 0;
+    const now = this.equityPath()[0] ?? 0;
     return [
       { color: 'var(--mu-success)', label: `Azionario globale ${now}%` },
       { color: 'var(--mu-tertiary)', label: `Obbligazioni ${100 - now}%` },
     ];
   });
 
+  /** This year's money in: the guardians' PAC, gifts (named in the note: "Regalo · Zio Marco"), deposits. */
+  protected readonly contributors = computed<Contributor[]>(() => {
+    const items = this.transactionsRes.hasValue() ? this.transactionsRes.value().items : [];
+    const me = this.session.me()?.person;
+    const guardians = this.child().tutors.replace(/^Tutor[ei]: /, '');
+    const groups = new Map<string, Contributor>();
+    const add = (key: string, make: () => Contributor, amount: number) => {
+      const entry = groups.get(key) ?? make();
+      entry.amount += amount;
+      groups.set(key, entry);
+    };
+    let gifts = 0;
+    for (const t of items) {
+      if (t.reversedBy || t.reversalOf || t.amount <= 0) continue;
+      if (t.kind === 'pac') {
+        add('pac', () => ({
+          name: capitalize(guardians || 'Tutori'),
+          detail: 'PAC mensile',
+          amount: 0,
+          initials: me?.initials ?? 'T',
+          shape: 'cookie',
+          tone: toneOf(me?.color),
+        }), t.amount);
+      } else if (t.kind === 'gift') {
+        const [what, who] = splitNote(t.note);
+        const look = GIFT_LOOKS[gifts % GIFT_LOOKS.length]!;
+        add(`gift:${who ?? what}`, () => {
+          gifts++;
+          return {
+            name: who ?? 'Regalo',
+            detail: who ? what : 'Regalo',
+            amount: 0,
+            icon: /compleann/i.test(what) ? 'cake' : 'redeem',
+            ...look,
+          };
+        }, t.amount);
+      } else if (t.kind === 'deposit' || t.kind === 'transfer_in') {
+        add('deposit', () => ({ name: 'Versamenti', detail: 'Bonifici e trasferimenti', amount: 0, icon: 'savings', shape: 'clover', tone: 'success' }), t.amount);
+      }
+    }
+    return [...groups.values()].sort((a, b) => b.amount - a.amount);
+  });
+
+  protected readonly rules = computed(() => {
+    const policy = this.policy();
+    if (!policy) return [];
+    const kid = this.kidName() || 'Il figlio';
+    const birth = this.kid()?.birthDate;
+    const n = policy.withdrawApprovals;
+    const signers = n === 2 && policy.guardians.length === 2 ? 'entrambi i tutori' : n === 1 ? 'un tutore' : `${n} tutori`;
+    const viewDate = birth ? addYears(birth, policy.beneficiaryViewAge) : null;
+    const noticeDays = policy.transferNoticeDays;
+    const notice =
+      noticeDays % 30 === 0 && noticeDays >= 30
+        ? `${noticeDays / 30} ${noticeDays === 30 ? 'mese' : 'mesi'}`
+        : `${noticeDays} giorni`;
+    return [
+      {
+        icon: 'draw',
+        headline: `${COUNT_WORDS[n] ?? n} ${n === 1 ? 'firma' : 'firme'} per i prelievi`,
+        detail: `Ogni prelievo dal conto di ${kid} richiede la conferma di ${signers}.`,
+      },
+      {
+        icon: 'visibility',
+        headline: `${kid} vede il conto da ${policy.beneficiaryViewAge} anni`,
+        detail:
+          viewDate && viewDate > this.today
+            ? `Da ${formatMonthYearLong(viewDate)} ${kid} potrà vedere saldo e versamenti, senza poter fare operazioni.`
+            : `${kid} può già vedere saldo e versamenti, senza poter fare operazioni.`,
+      },
+      {
+        icon: 'cake',
+        headline: `Passaggio automatico a ${policy.transferAge} anni`,
+        detail: `A ${formatMonthYearLong(this.transferDate())} il conto passa a ${kid}; i tutori ricevono un avviso ${notice} prima.`,
+      },
+    ];
+  });
+
+  /** Requests on this account waiting for the caller's signature (signed from the members screen). */
+  protected readonly approvals = computed(() =>
+    (this.approvalsRes.hasValue() ? this.approvalsRes.value() : [])
+      .filter((a) => a.accountId === this.id() && a.myDecision === 'pending')
+      .map((a) => ({ id: a.id, title: approvalTitle(a.action), detail: `${a.requestedBy?.displayName ?? 'Un tutore'} chiede la tua firma` })),
+  );
+
   protected readonly menuItems: MenuItem<string>[] = [
     { value: 'members', label: 'Tutori e permessi', icon: 'group' },
     { value: 'family', label: 'Vista famiglia', icon: 'family_restroom' },
   ];
 
+  /** Local only: there is no gift-link endpoint yet (`gift_link.manage` is not in the API). */
   protected readonly shared = signal(false);
   protected readonly rule = signal<{ headline: string; detail: string } | null>(null);
   protected readonly ruleOpen = computed(() => this.rule() !== null);
@@ -88,6 +296,24 @@ export class ChildAccountPage {
   }
 
   protected onMenu(value: string): void {
-    void this.router.navigateByUrl(value === 'family' ? '/family' : '/accounts/cointestato/members');
+    if (value === 'family') void this.router.navigateByUrl('/family');
+    else void this.router.navigate(['/accounts', this.id(), 'members']);
   }
+}
+
+/** "tu", "tu e Mamma", "tu, Mamma e Nonna". */
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`;
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** "Regalo di compleanno · Nonna Carla" → ["Regalo di compleanno", "Nonna Carla"]. */
+function splitNote(note: string | null): [string, string | undefined] {
+  const parts = (note ?? '').split(' · ');
+  if (parts.length < 2) return [parts[0] || 'Regalo', undefined];
+  return [parts.slice(0, -1).join(' · '), parts[parts.length - 1]];
 }

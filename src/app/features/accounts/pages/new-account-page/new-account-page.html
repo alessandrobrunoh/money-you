@@ -25,8 +25,32 @@
   </mu-radio-group>
 
   <mu-text-field label="Nome del conto" leadingIcon="edit" [error]="nameError()" [(value)]="name" />
+
+  @if (type() === 'child') {
+    <mu-section-header title="Per quale figlio?" />
+    <mu-radio-group label="Per quale figlio?" appearance="connected" [(value)]="beneficiary">
+      @for (m of minors(); track m.id) {
+        <mu-radio-card [option]="m.id" [headline]="m.displayName" [description]="m.age !== null ? m.age + ' anni' : ''">
+          <mu-avatar leading [initials]="m.initials" shape="flower" [tone]="m.tone" [filled]="beneficiary() === m.id" />
+        </mu-radio-card>
+      }
+      <mu-radio-card [option]="newChild" headline="Un altro figlio" description="Aggiungilo alla famiglia">
+        <mu-list-icon leading icon="add" shape="flower" tone="success" [filled]="beneficiary() === newChild" [size]="40" [iconSize]="20" />
+      </mu-radio-card>
+    </mu-radio-group>
+    @if (beneficiary() === newChild) {
+      <mu-text-field label="Nome del figlio" leadingIcon="child_care" [error]="childNameError()" [(value)]="childName" />
+      <mu-text-field label="Data di nascita" type="date" leadingIcon="cake" [error]="childBirthError()" [(value)]="childBirth" />
+    }
+  }
+
+  @if (error(); as e) {
+    <p class="mu-body-s mu-text-error error" role="alert">{{ e }}</p>
+  }
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full icon="arrow_forward" (click)="next()">{{ selected().cta }}</button>
+  <button mu-button size="l" full icon="arrow_forward" [disabled]="busy()" (click)="next()">{{ cta() }}</button>
 </mu-bottom-actions>
+
+<mu-strong-auth-sheet />

@@ -1,11 +1,23 @@
-<mu-top-app-bar variant="large" titleSize="m" [title]="title()" [subtitle]="data().members.length + ' persone'" backLink="/family">
-  <a mu-icon-button icon="person_add" label="Invita una persona" [routerLink]="['/accounts', id(), 'invite']"></a>
+<mu-top-app-bar variant="large" titleSize="m" [title]="title()" [subtitle]="members().length + ' persone'" backLink="/family">
+  @if (canManage()) {
+    <a mu-icon-button icon="person_add" label="Invita una persona" [routerLink]="['/accounts', id(), 'invite']"></a>
+  }
 </mu-top-app-bar>
 
 <mu-page>
   <div class="members">
-    @for (m of data().members; track m.id) {
-      <mu-card [padding]="14" [gap]="6" align="center" class="member">
+    @for (m of members(); track m.dto.grantId) {
+      <button
+        mu-card
+        type="button"
+        [padding]="14"
+        [gap]="6"
+        align="center"
+        class="member"
+        [attr.aria-pressed]="m.dto.grantId === subjectId()"
+        [attr.aria-label]="m.name + ', ' + m.role"
+        (click)="openMember(m)"
+      >
         @if (m.filled) {
           <mu-avatar [initials]="m.initials" [shape]="m.shape" [tone]="m.tone" filled [size]="56" [label]="m.name" />
         } @else {
@@ -21,56 +33,126 @@
         <span class="member-name" [class.long]="m.name.length > 12">{{ m.name }}</span>
         <mu-badge size="s" tone="secondary">{{ m.role }}</mu-badge>
         <span class="mu-body-s mu-text-variant">{{ m.note }}</span>
-      </mu-card>
+      </button>
     }
   </div>
 
-  @if (invite(); as inv) {
+  @for (inv of invitations(); track inv.id) {
     <div class="invite" role="status">
       <mu-icon name="schedule_send" class="invite-icon" />
       <div class="invite-text">
         <span class="mu-title-s">Invito in attesa</span>
         <span class="mu-body-s">{{ inv.email }} · {{ inv.expires }}</span>
       </div>
-      <button mu-button="tonal" (click)="invite.set(null)">Annulla</button>
+      @if (canManage()) {
+        <button mu-button="tonal" [disabled]="revoking() === inv.id" (click)="revokeInvitation(inv)">Annulla</button>
+      }
     </div>
   }
 
-  <mu-section-header [title]="'Cosa può fare ' + data().subjectName" />
-  <mu-list class="permissions">
-    @for (p of permissions(); track p.id) {
-      <mu-list-item headlineStyle="dense" [headline]="p.headline" [supporting]="p.supporting ?? ''">
-        <mu-list-icon leading [icon]="p.icon" [tone]="p.enabled ? 'primary' : 'neutral'" [size]="36" [iconSize]="20" />
-        <mu-switch trailing [label]="p.headline" [checked]="p.enabled" (checkedChange)="setPermission(p.id, $event)" />
-      </mu-list-item>
-    }
-  </mu-list>
-
-  <mu-card [gap]="10">
-    <div class="shares-head">
-      <h2 class="mu-title-m">Quote e tasse</h2>
-      <button mu-button="tonal" [attr.aria-expanded]="editingShares()" (click)="editingShares.set(!editingShares())">
-        {{ editingShares() ? 'Fatto' : 'Modifica' }}
-      </button>
+  @for (a of toDecide(); track a.id) {
+    <div class="invite" role="status">
+      <mu-icon name="draw" class="invite-icon" />
+      <div class="invite-text">
+        <span class="mu-title-s">{{ a.title }}</span>
+        <span class="mu-body-s">{{ a.detail }}</span>
+      </div>
+      <button mu-button="text" [disabled]="deciding() === a.id" (click)="decide(a, 'rejected')">Rifiuta</button>
+      <button mu-button="tonal" [disabled]="deciding() === a.id" (click)="decide(a, 'approved')">Approva</button>
     </div>
-    <mu-stacked-bar [height]="24" [gap]="4" [segments]="shareSegments()" ariaLabel="Quote del conto" />
-    <div class="share-labels">
-      @for (s of shares(); track s.name) {
-        <span class="mu-body-s" [style.color]="s.color">{{ s.name }} {{ s.pct }}%</span>
+  }
+
+  @for (n of notices(); track n.id) {
+    <div class="invite" role="status">
+      <mu-icon name="hourglass_top" class="invite-icon" />
+      <div class="invite-text">
+        <span class="mu-title-s">{{ n.title }}</span>
+        <span class="mu-body-s">{{ n.detail }}</span>
+      </div>
+    </div>
+  }
+
+  @if (error(); as e) {
+    <p class="mu-body-s mu-text-error error" role="alert">{{ e }}</p>
+  }
+
+  @if (subject(); as s) {
+    <mu-section-header [title]="'Cosa può fare ' + s.dto.displayName" />
+    <mu-list class="permissions">
+      @for (p of permissions(); track p.id) {
+        <mu-list-item headlineStyle="dense" [headline]="p.headline" [supporting]="p.supporting ?? ''">
+          <mu-list-icon leading [icon]="p.icon" [tone]="p.enabled ? 'primary' : 'neutral'" [size]="36" [iconSize]="20" />
+          <mu-switch
+            trailing
+            [label]="p.headline"
+            [checked]="p.enabled"
+            [disabled]="!s.manageable || savingPermission()"
+            (checkedChange)="setPermission(p, $event)"
+          />
+        </mu-list-item>
       }
-    </div>
-    @if (editingShares()) {
-      <mu-slider
-        compact
-        [label]="'Quota di ' + shares()[0].name"
-        [min]="0"
-        [max]="100"
-        [step]="5"
-        [format]="pct"
-        [(value)]="firstShare"
-      />
-    }
-  </mu-card>
+    </mu-list>
+  }
 
-  <button mu-button="tonal" size="m" full icon="call_split">Chiudi o dividi il conto</button>
+  @if (shares().length) {
+    <mu-card [gap]="10">
+      <div class="shares-head">
+        <h2 class="mu-title-m">Quote e tasse</h2>
+        @if (canEditShares()) {
+          <button mu-button="tonal" [attr.aria-expanded]="editingShares()" [disabled]="savingShares()" (click)="toggleShares()">
+            {{ editingShares() ? 'Fatto' : 'Modifica' }}
+          </button>
+        }
+      </div>
+      <mu-stacked-bar [height]="24" [gap]="4" [segments]="shareSegments()" ariaLabel="Quote del conto" />
+      <div class="share-labels">
+        @for (s of shares(); track s.personId) {
+          <span class="mu-body-s" [style.color]="s.color">{{ s.name }} {{ s.pct }}%</span>
+        }
+      </div>
+      @if (sharesPending(); as p) {
+        <span class="mu-body-s mu-text-warning">Nuove quote in attesa di approvazione · {{ p.approvals }}/{{ p.minApprovals }}</span>
+      }
+      @if (editingShares()) {
+        <mu-slider
+          compact
+          [label]="'Quota di ' + shares()[0].name"
+          [min]="0"
+          [max]="100"
+          [step]="5"
+          [format]="pct"
+          [(value)]="firstShare"
+        />
+      }
+    </mu-card>
+  }
+
+  @if (canClose()) {
+    <button mu-button="tonal" size="m" full icon="call_split" (click)="closeOpen.set(true)">Chiudi o dividi il conto</button>
+  }
 </mu-page>
+
+<mu-bottom-sheet [open]="sheetOpen()" (openChange)="!$event && sheetMember.set(null)" [title]="sheetMember()?.name ?? ''">
+  <mu-radio-group label="Ruolo" appearance="connected" [(value)]="roleDraft">
+    @for (r of roleOptions(); track r.value) {
+      <mu-radio-card [option]="r.value" [headline]="r.headline" [description]="r.description" />
+    }
+  </mu-radio-group>
+  <ng-container actions>
+    <button mu-button="danger" size="m" icon="person_remove" [disabled]="savingMember()" (click)="removeMember()">Rimuovi</button>
+    <button mu-button size="m" [disabled]="savingMember()" (click)="saveMember()">Salva</button>
+  </ng-container>
+</mu-bottom-sheet>
+
+<mu-bottom-sheet [(open)]="closeOpen" title="Chiudere il conto?">
+  <p class="mu-body-m mu-text-variant sheet-text">
+    Il conto {{ title() }} diventa di sola lettura e gli inviti in attesa vengono annullati. Se ci sono altri
+    titolari, devono confermare anche loro.
+  </p>
+  <ng-container actions>
+    <button mu-button="outlined" size="m" (click)="closeOpen.set(false)">Annulla</button>
+    <button mu-button="danger" size="m" [disabled]="closing()" (click)="closeAccount()">Chiudi il conto</button>
+  </ng-container>
+</mu-bottom-sheet>
+
+<mu-strong-auth-sheet />

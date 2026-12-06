@@ -2,6 +2,8 @@ import { Location } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { HouseholdStore } from '../../../../core/data/household-store';
+import { PortfolioStore } from '../../../../core/data/portfolio-store';
+import { Account } from '../../../../core/models/finance';
 import { ProgressBar } from '../../../../shared/charts';
 import { EuroPipe, PercentPipe } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
@@ -18,12 +20,25 @@ import { SectionHeader } from '../../../../shared/ui/section-header/section-head
 import { StatGrid } from '../../../../shared/ui/stat-tile/stat-grid';
 import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { SWITCHER_GROUPS, SWITCHER_VISUALS } from '../../data/accounts.mock';
+import { SwitcherVisual, isOwnAccount, switcherVisual } from '../../data/accounts.config';
+
+interface SwitcherRow {
+  account: Account;
+  visual: SwitcherVisual;
+}
+
+interface SwitcherGroup {
+  label: string;
+  rows: SwitcherRow[];
+  /** Show the balance on the right (only for the user's own accounts). */
+  showValue: boolean;
+}
 
 /**
- * 8.1 Cambia conto — bottom sheet open over a dimmed copy of Home. Picking a row switches
- * `HouseholdStore.activeAccountId`; "Cambia conto" goes to Home, "Gestisci" to the family view,
- * closing the sheet goes back.
+ * 8.1 Cambia conto — bottom sheet open over a dimmed copy of Home. The accounts are the ones the API lets the user
+ * see (`/accounts`), split into their own (personal, simulations) and shared ones (joint, children, read-only).
+ * Picking a row switches the active account (persisted in `/me/preferences`); "Cambia conto" goes to Home,
+ * "Gestisci" to the family view, closing the sheet goes back.
  */
 @Component({
   selector: 'mu-account-switcher-page',
@@ -37,20 +52,28 @@ import { SWITCHER_GROUPS, SWITCHER_VISUALS } from '../../data/accounts.mock';
 })
 export class AccountSwitcherPage {
   protected readonly household = inject(HouseholdStore);
+  protected readonly portfolio = inject(PortfolioStore);
   private readonly router = inject(Router);
   private readonly location = inject(Location);
 
   protected readonly open = signal(true);
-  protected readonly visuals = SWITCHER_VISUALS;
   /** Destination picked in the sheet; we navigate once the dialog has really closed. */
   private pendingUrl: string | null = null;
 
-  protected readonly groups = computed(() => {
-    const accounts = this.household.accounts();
-    return SWITCHER_GROUPS.map((g) => ({
-      ...g,
-      accounts: g.accountIds.map((id) => accounts.find((a) => a.id === id)).filter((a) => !!a),
-    }));
+  protected readonly groups = computed<SwitcherGroup[]>(() => {
+    const roles = new Map(this.household.accountRows().map((a) => [a.id, a]));
+    const mine: SwitcherRow[] = [];
+    const shared: SwitcherRow[] = [];
+    for (const account of this.household.accounts()) {
+      const row = roles.get(account.id);
+      if (!row || row.status === 'closed') continue;
+      const entry = { account, visual: switcherVisual(account, row.role) };
+      (isOwnAccount(row.kind, row.role) ? mine : shared).push(entry);
+    }
+    return [
+      { label: 'I MIEI CONTI', rows: mine, showValue: true },
+      { label: 'CONDIVISI', rows: shared, showValue: false },
+    ].filter((g) => g.rows.length > 0);
   });
 
   protected select(id: string): void {
