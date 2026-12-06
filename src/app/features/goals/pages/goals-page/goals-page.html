@@ -1,4 +1,4 @@
-<mu-top-app-bar variant="large" leading="none" title="Obiettivi" subtitle="Famiglia · 4 conti">
+<mu-top-app-bar variant="large" leading="none" title="Obiettivi" [subtitle]="subtitle()">
   <button mu-icon-button icon="sort" label="Ordina obiettivi" (click)="sortMenu.toggle()"></button>
   <mu-menu
     #sortMenu
@@ -24,7 +24,17 @@
 
   @for (goal of goals(); track goal.id) {
     <mu-goal-card [goal]="goal" />
+  } @empty {
+    @if (store.error()) {
+      <mu-callout tone="error" icon="error" title="Obiettivi non disponibili">{{ errorText() }}</mu-callout>
+    } @else if (store.loaded()) {
+      <mu-callout tone="secondary" icon="flag" title="Nessun obiettivo">
+        Dai un perché ai tuoi risparmi: un viaggio, un fondo di emergenza, la pensione.
+      </mu-callout>
+    }
   }
 </mu-page>
 
-<a mu-fab icon="add" label="Nuovo obiettivo" float="above-nav" routerLink="/goals/new"></a>
+@if (canCreate()) {
+  <a mu-fab icon="add" label="Nuovo obiettivo" float="above-nav" routerLink="/goals/new"></a>
+}

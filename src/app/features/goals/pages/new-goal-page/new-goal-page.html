@@ -1,6 +1,23 @@
-<mu-top-app-bar title="Nuovo obiettivo" leading="close" backLink="/goals" leadingLabel="Chiudi" />
+<mu-top-app-bar [title]="title()" leading="close" [backLink]="backLink()" leadingLabel="Chiudi" />
 
 <mu-page [gap]="16">
+  @if (pending()) {
+    <mu-callout tone="secondary" icon="hourglass_top" title="In attesa di approvazione">
+      {{ pendingText }}
+      <ng-container actions><a mu-button="text" routerLink="/goals">Torna agli obiettivi</a></ng-container>
+    </mu-callout>
+  }
+  @if (editMissing()) {
+    <mu-callout tone="secondary" icon="info" title="Obiettivo non trovato">
+      Potrebbe essere stato archiviato.
+      <ng-container actions><a mu-button="text" routerLink="/goals">Torna agli obiettivi</a></ng-container>
+    </mu-callout>
+  } @else if (store.loaded() && !canWrite()) {
+    <mu-callout tone="lowest" size="s" icon="lock">
+      Non hai i permessi per gestire gli obiettivi di {{ accountName() || 'questo conto' }}.
+    </mu-callout>
+  }
+
   <span class="mu-label-m mu-text-variant" aria-hidden="true">Icona</span>
   <mu-icon-picker label="Icona" [options]="icons" [(value)]="icon" />
 
@@ -30,14 +47,27 @@
       label="Scadenza"
       align="end"
       [anchor]="deadlineAnchor"
-      [items]="deadlines"
+      [items]="deadlines()"
       [selected]="deadlineKey()"
       (itemSelect)="deadlineKey.set($event.value)"
     />
   </div>
 
   <h2 class="mu-title-m">Da dove arrivano i soldi</h2>
-  <mu-chip-set label="Da dove arrivano i soldi" multiple bleed [options]="sourceOptions" [(values)]="sources" />
+  @if (sourceOptions().length) {
+    <mu-chip-set
+      label="Da dove arrivano i soldi"
+      multiple
+      bleed
+      [options]="sourceOptions()"
+      [(values)]="sources"
+    />
+  } @else if (store.loaded() && !hasPlan()) {
+    <p class="mu-body-m mu-text-variant no-plan">
+      {{ accountName() || 'Il conto' }} non ha un piano attivo: l'accantonamento resta un importo libero finché non
+      lo colleghi a una voce del piano.
+    </p>
+  }
 
   <mu-card [gap]="8">
     <div class="monthly-head">
@@ -46,10 +76,10 @@
     </div>
     <mu-slider
       labelledby="monthly-label"
-      [max]="500"
+      [max]="sliderMax()"
       [step]="10"
       [format]="euro"
-      [labels]="['0 €', '250 €', '500 €']"
+      [labels]="sliderLabels()"
       [(value)]="monthly"
     />
   </mu-card>
@@ -57,16 +87,16 @@
   <mu-card [tone]="planTone()" [radius]="32" [gap]="10" aria-live="polite">
     <div class="plan-head">
       <mu-list-icon
-        [icon]="plan().onTime ? 'event_available' : 'event_busy'"
+        [icon]="planOk() ? 'event_available' : 'event_busy'"
         shape="cookie"
         [tone]="planTone()"
         filled
         [size]="44"
         [iconSize]="22"
       />
-      <span class="plan-title">{{ plan().title }}</span>
+      <span class="plan-title">{{ planTitle() }}</span>
     </div>
-    <p class="mu-body-m plan-text">{{ plan().text }}</p>
+    <p class="mu-body-m plan-text">{{ planText() }}</p>
     <mu-progress-bar
       [value]="plan().progress"
       [thickness]="10"
@@ -76,8 +106,12 @@
       ariaLabel="Tempo per arrivarci rispetto alla scadenza"
     />
   </mu-card>
+
+  @if (error(); as err) {
+    <mu-callout tone="error" size="s" icon="error" role="alert">{{ err }}</mu-callout>
+  }
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full [disabled]="!canCreate()" (click)="create()">Crea obiettivo</button>
+  <button mu-button size="l" full [disabled]="!canCreate()" (click)="create()">{{ submitLabel() }}</button>
 </mu-bottom-actions>
