@@ -52,13 +52,13 @@ pub struct ErrorResponse {
 #[allow(dead_code)]
 struct ErrorPayload {
     /// Stable machine code: `bad_request`, `validation_failed`, `unauthorized`, `forbidden`, `not_found`,
-    /// `conflict`, `internal`.
+    /// `conflict`, `too_many_requests` (auth only), `internal`.
     #[schema(example = "not_found")]
     code: String,
     /// Italian message, ready to show.
     #[schema(example = "Conto non trovato")]
     message: String,
-    /// Validation only: `{ field: [{ code, message }] }` or `{ field: ["message"] }`.
+    /// Validation: `{ field: [{ code, message }] }` or `{ field: ["message"] }`; throttling: `{ retryAfter }`.
     #[schema(value_type = Option<Object>)]
     details: Option<serde_json::Value>,
 }

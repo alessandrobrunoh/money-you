@@ -71,7 +71,7 @@
 
 <mu-bottom-sheet [open]="createdOpen()" (openChange)="!$event && done()" title="Invito creato">
   <p class="mu-body-m mu-text-variant sheet-text">
-    L'invito per {{ created()?.email }} è pronto. Condividi questo link: vale una sola volta e {{ createdExpires() }}.
+    Abbiamo inviato il link a {{ created()?.email }}. Puoi anche condividerlo tu: vale una sola volta e {{ createdExpires() }}.
   </p>
   <div class="link" aria-label="Link dell'invito">
     <mu-icon name="link" class="link-icon" />

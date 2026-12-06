@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
 import { BarChart, BarDatum, Legend, LegendItem, LineChart, LineSeries, ProgressRing } from '../../../../shared/charts';
@@ -27,13 +28,11 @@ import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AccountsApi } from '../../data/accounts-api';
 import { ChildPolicyInput } from '../../data/accounts.dto';
 import {
-  accountErrorMessage,
   addYears,
   approvalTitle,
   formatMonthYear,
   formatMonthYearLong,
   toneOf,
-  yearToDate,
 } from '../../data/accounts.config';
 import { DEFAULT_RETURN_PCT, glidePath, projectChild } from '../../data/child-projection';
 
@@ -126,9 +125,7 @@ export class ChildAccountPage {
 
   /** Balance comes from the household store (shared with 8.1 / 8.2). */
   protected readonly balance = computed(() => this.account()?.totalValue ?? 0);
-  protected readonly yearDelta = computed(() =>
-    Math.round(yearToDate(this.historyRes.hasValue() ? this.historyRes.value().points : []).gain),
-  );
+  protected readonly yearDelta = computed(() => Math.round(this.historyRes.hasValue() ? this.historyRes.value().gain : 0));
 
   private readonly transferAge = computed(() => this.policy()?.transferAge ?? 18);
   /** When the account passes to the child (birth date + transfer age; the goal deadline as a fallback). */
@@ -403,7 +400,7 @@ export class ChildAccountPage {
       if (result.applied) this.closeRule();
       else this.approvalsRes.reload();
     } catch (err) {
-      this.ruleError.set(accountErrorMessage(err));
+      this.ruleError.set(errorMessage(err));
     } finally {
       this.savingRule.set(false);
     }

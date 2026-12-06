@@ -23,7 +23,8 @@ export interface AgentTodayRun {
   readonly title: string;
   readonly detail: string;
   readonly time: string;
-  readonly status: 'done' | 'later' | 'failed';
+  /** `skipped`: the scheduler did not run it; `detail` says why. */
+  readonly status: 'done' | 'later' | 'failed' | 'skipped';
   readonly icon: string;
   readonly shape: ShapeName;
   readonly tone: MuTone;

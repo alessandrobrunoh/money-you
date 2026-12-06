@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # main and the current default branch; a v* tag publishes a versioned image.
+    branches: [main, feat/angular-mock-app]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -11,7 +13,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Keep in sync with ARG RUST_VERSION in backend/Dockerfile and NODE_VERSION in Dockerfile.web.
@@ -87,35 +89,68 @@ jobs:
       - name: Build
         run: npx ng build --configuration production
 
+  # Publishes ghcr.io/<owner>/money-you-api and money-you-web after the checks pass, on pushes to main, the default
+  # branch and v* tags (never on pull requests). Tags: latest (default branch), the branch name, sha-<commit>, and
+  # 1.2.3 / 1.2 for a v1.2.3 tag. deploy/docker-compose.yml pulls them.
   docker:
-    name: Docker images (build only)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: Docker images (publish to GHCR)
+    if: github.event_name == 'push'
     needs: [backend, frontend]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/money-you
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            context: backend
+            file: backend/Dockerfile
+          - image: web
+            context: .
+            file: Dockerfile.web
     steps:
       - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
-      - name: Build API image
-        uses: docker/build-push-action@v7
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
         with:
-          context: backend
-          file: backend/Dockerfile
-          build-args: RUST_VERSION=${{ env.RUST_VERSION }}
-          push: false
-          tags: money-you-api:ci
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,scope=api,mode=max
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build web image
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE_PREFIX }}-${{ matrix.image }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+
+      - name: Build and push ${{ matrix.image }}
         uses: docker/build-push-action@v7
         with:
-          context: .
-          file: Dockerfile.web
-          build-args: NODE_VERSION=${{ env.NODE_VERSION }}
-          push: false
-          tags: money-you-web:ci
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,scope=web,mode=max
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          build-args: |
+            RUST_VERSION=${{ env.RUST_VERSION }}
+            NODE_VERSION=${{ env.NODE_VERSION }}
+          # x86_64 servers. For an ARM host add linux/arm64 (the Rust build under emulation is much slower).
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=max

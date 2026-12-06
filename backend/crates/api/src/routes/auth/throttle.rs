@@ -103,7 +103,7 @@ impl IntoResponse for AuthError {
                 let body = json!({
                     "error": {
                         "code": "too_many_requests",
-                        "message": "too many attempts, try again later",
+                        "message": "Troppi tentativi: riprova più tardi",
                         "details": { "retryAfter": retry_after },
                     }
                 });

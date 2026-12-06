@@ -1,0 +1,168 @@
+# Money You production stack: web (Angular on nginx), api (Rust) and a dedicated PostgreSQL 17.
+# Public URL: https://balance.alessandrobrunoh.it (APP_DOMAIN), routed by Traefik on the external network `proxy`
+# (entrypoint `websecure`, certificate resolver `le`):
+#   /api -> api, everything else -> web.
+#
+#   cp deploy/.env.example deploy/.env        # then fill in the secrets (chmod 600)
+#   docker login ghcr.io                       # only if the packages are private (see docs/07-deploy.md)
+#   docker compose -f deploy/docker-compose.yml pull
+#   docker compose -f deploy/docker-compose.yml up -d
+#
+# Every setting comes from ${VARIABLES} interpolated from deploy/.env (Compose reads the .env next to this file) or
+# from `--env-file` / the deploy tool's environment. Nothing else reaches the containers, so a stray variable in the
+# shell cannot change the API's behaviour, and the required secrets stop `docker compose` before anything starts.
+#
+# Hardening: no published ports (Traefik is the only way in), read-only root filesystems, no Linux capabilities on
+# web and api, no-new-privileges, non-root users (api uid 10001, web uid 101), memory/pid limits, rotated logs.
+# PostgreSQL sits on an internal network with no route to the internet; only the API reaches it.
+#
+# Needs Docker Compose 2.24+.
+
+name: money-you
+
+x-hardened: &hardened
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  read_only: true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "5"
+
+services:
+  web:
+    <<: *hardened
+    image: ghcr.io/alessandrobrunoh/money-you-web:${IMAGE_TAG:-latest}
+    build:
+      context: ..
+      dockerfile: Dockerfile.web
+    container_name: money-you-web
+    # The nginx entrypoint renders its config into conf.d at start; pid and temp files go to /tmp.
+    tmpfs:
+      - /tmp:size=64m,uid=101,gid=101,mode=0700
+      - /etc/nginx/conf.d:size=1m,uid=101,gid=101,mode=0755
+    environment:
+      # Traefik sends /api straight to the API, so this is only a fallback.
+      API_UPSTREAM: http://money-you-api:8080
+    mem_limit: 128m
+    pids_limit: 64
+    networks: [proxy]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.money-you-web.rule=Host(`${APP_DOMAIN:-balance.alessandrobrunoh.it}`)
+      - traefik.http.routers.money-you-web.priority=1
+      - traefik.http.routers.money-you-web.entrypoints=websecure
+      - traefik.http.routers.money-you-web.tls=true
+      - traefik.http.routers.money-you-web.tls.certresolver=le
+      - traefik.http.routers.money-you-web.middlewares=money-you-web-headers
+      # nginx sets CSP and the other security headers; HSTS belongs on the TLS terminator.
+      - traefik.http.middlewares.money-you-web-headers.headers.stsSeconds=31536000
+      - traefik.http.middlewares.money-you-web-headers.headers.stsIncludeSubdomains=true
+      - traefik.http.services.money-you-web.loadbalancer.server.port=8080
+
+  api:
+    <<: *hardened
+    image: ghcr.io/alessandrobrunoh/money-you-api:${IMAGE_TAG:-latest}
+    build:
+      context: ../backend
+    container_name: money-you-api
+    init: true
+    tmpfs:
+      - /tmp:size=64m,uid=10001,gid=10001,mode=0700
+    environment:
+      APP_ADDR: 0.0.0.0:8080
+      DATABASE_URL: postgres://money_you:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}@money-you-postgres:5432/money_you
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in deploy/.env (openssl rand -base64 48)}
+      PUBLIC_APP_URL: https://${APP_DOMAIN:-balance.alessandrobrunoh.it}
+      CORS_ORIGINS: https://${APP_DOMAIN:-balance.alessandrobrunoh.it}
+      RUN_MIGRATIONS: "true"
+      JOBS_ENABLED: "true"
+      SEED_DEMO: ${SEED_DEMO:-false}
+      PRICE_PROVIDER: ${PRICE_PROVIDER:-none}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-claude-sonnet-5-5}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-Money You <no-reply@money-you.app>}
+      RUST_LOG: ${RUST_LOG:-info,sea_orm=warn,sqlx=warn}
+    mem_limit: 1g
+    pids_limit: 256
+    networks:
+      # Traefik, plus outbound access for quotes, the AI provider and SMTP.
+      proxy:
+        # A unique name: on the shared proxy network a bare `api` could resolve to another stack's container.
+        aliases: [money-you-api]
+      database:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.money-you-api.rule=Host(`${APP_DOMAIN:-balance.alessandrobrunoh.it}`) && PathPrefix(`/api`)
+      - traefik.http.routers.money-you-api.priority=100
+      - traefik.http.routers.money-you-api.entrypoints=websecure
+      - traefik.http.routers.money-you-api.tls=true
+      - traefik.http.routers.money-you-api.tls.certresolver=le
+      - traefik.http.routers.money-you-api.middlewares=money-you-api-headers,money-you-api-body,money-you-api-ratelimit
+      - traefik.http.middlewares.money-you-api-headers.headers.stsSeconds=31536000
+      - traefik.http.middlewares.money-you-api-headers.headers.stsIncludeSubdomains=true
+      - traefik.http.middlewares.money-you-api-headers.headers.contentTypeNosniff=true
+      - traefik.http.middlewares.money-you-api-headers.headers.frameDeny=true
+      - traefik.http.middlewares.money-you-api-headers.headers.referrerPolicy=strict-origin-when-cross-origin
+      # CSV imports and attachments: same 10 MB ceiling nginx applies locally.
+      - traefik.http.middlewares.money-you-api-body.buffering.maxRequestBodyBytes=10485760
+      # Per client IP, on top of the API's own throttle on the login steps.
+      - traefik.http.middlewares.money-you-api-ratelimit.ratelimit.average=20
+      - traefik.http.middlewares.money-you-api-ratelimit.ratelimit.burst=100
+      - traefik.http.services.money-you-api.loadbalancer.server.port=8080
+
+  postgres:
+    image: postgres:17
+    container_name: money-you-postgres
+    restart: unless-stopped
+    # The entrypoint starts as root, fixes the data directory's owner and drops to the postgres user: it needs these
+    # capabilities and nothing more.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH, FOWNER, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    shm_size: 256m
+    environment:
+      POSTGRES_USER: money_you
+      POSTGRES_DB: money_you
+      # Only applied when the volume is first created. To change it later: ALTER USER money_you PASSWORD '...';
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 1g
+    pids_limit: 256
+    networks:
+      database:
+        aliases: [money-you-postgres]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U money_you -d money_you"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+volumes:
+  pgdata:
+
+networks:
+  proxy:
+    external: true
+  # No gateway to the outside world: only the API and PostgreSQL are on it.
+  database:
+    internal: true

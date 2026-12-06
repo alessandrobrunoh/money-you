@@ -18,7 +18,7 @@ import { SectionHeader } from '../../../../shared/ui/section-header/section-head
 import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AccountsApi } from '../../data/accounts-api';
-import { CHILD_SHAPES, donutColor, strongColor, yearToDate } from '../../data/accounts.config';
+import { CHILD_SHAPES, donutColor, strongColor } from '../../data/accounts.config';
 
 const HIDDEN = '€ •••';
 /** Shared goals shown as rings (the row fits three). */
@@ -48,7 +48,7 @@ function plural(n: number, one: string, many: string): string {
 /**
  * 8.2 Patrimonio famiglia — dark hero with donut, accounts, owners bar, shared goals. Accounts and people come from
  * `/accounts` and `/household`; ownership from each account's `/shares`; the year-to-date gain from each account's
- * 1-year history; shared goals from `/goals` (goals of joint and child accounts).
+ * history since 1 January (`range=ytd`); shared goals from `/goals` (goals of joint and child accounts).
  */
 @Component({
   selector: 'mu-family-page',
@@ -90,17 +90,16 @@ export class FamilyPage {
 
   protected readonly total = computed(() => this.money(this.household.familyTotal()));
 
+  /** Market gain since 1 January summed over the accounts (`range=ytd`), as a share of their 1 January value. */
   private readonly ytd = computed(() => {
-    const year = new Date().getFullYear();
     let gain = 0;
-    let end = 0;
+    let start = 0;
     for (const a of this.accounts()) {
-      const points = this.extras().get(a.id)?.history?.points ?? [];
-      const r = yearToDate(points, year);
-      gain += r.gain;
-      end += r.end;
+      const history = this.extras().get(a.id)?.history;
+      if (!history) continue;
+      gain += history.gain;
+      start += history.startValue;
     }
-    const start = end - gain;
     return { gain: Math.round(gain), pct: start > 0 ? (gain / start) * 100 : 0 };
   });
   protected readonly deltaTone = computed(() => (this.ytd().gain < 0 ? 'error' : 'success'));
