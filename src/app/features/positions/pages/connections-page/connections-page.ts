@@ -33,6 +33,7 @@ const CONSENT_WARNING_DAYS = 30;
 
 interface ConnectionCard {
   id: string;
+  platformId: string;
   name: string;
   detail: string;
   mark: PlatformMark;
@@ -57,6 +58,7 @@ function toCard(c: ConnectionDto): ConnectionCard {
   const readOnly = c.method === 'wallet' || c.verifiedReadOnly;
   return {
     id: c.id,
+    platformId: c.platformId,
     name,
     detail: connectionDetail(c),
     mark: platformMark(c.platform ?? { slug: c.platformId, initials: name.charAt(0), color: 'primary' }),

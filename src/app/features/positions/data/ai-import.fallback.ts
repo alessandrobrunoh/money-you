@@ -1,10 +1,10 @@
 /**
  * 3.7 Importa con AI — LOCAL FALLBACK for the screenshot reader.
  *
- * The backend has no endpoint that reads a screenshot or parses a CSV (`POST /accounts/{id}/imports` only takes
- * rows already parsed by the client, and no on-device reader exists yet). These rows stand in for what the reader
- * would return for "kraken_portfolio.png"; the review, the corrections and the save go through the real
- * `/imports` + `/imports/{id}/confirm` endpoints.
+ * CSV files are parsed by the server (`POST /accounts/{id}/imports/csv`), but no endpoint reads a screenshot yet
+ * (`POST /accounts/{id}/imports` only takes rows already parsed by the client). These rows stand in for what a
+ * screenshot reader would return for "kraken_portfolio.png"; the review, the corrections and the save go through
+ * the real `/imports` + `/imports/{id}/confirm` endpoints.
  */
 
 export interface SampleRow {

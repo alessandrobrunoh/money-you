@@ -184,4 +184,38 @@ export interface ImportDto {
   createdAt: string;
   rows: { id: string; raw: unknown; parsed: ImportRowInput['parsed']; confidence: number; needsReview: boolean; status: string }[];
   transactionIds?: string[];
+  /** What the CSV parser detected (only in the response of `POST /imports/csv`). */
+  csv?: CsvDetectionDto;
+}
+
+/** `routes/portfolio/csv_parse.rs` `Detection`. */
+export interface CsvDetectionDto {
+  delimiter: string;
+  decimalComma: boolean;
+  dateFormat: string | null;
+  headerLine: number;
+  /** Understood field → header of the file. */
+  columns: Partial<Record<'date' | 'isin' | 'ticker' | 'name' | 'quantity' | 'price' | 'amount' | 'fees' | 'kind', string>>;
+  unmappedColumns: string[];
+}
+
+/** `raw` of a row created by `POST /imports/csv`. */
+export interface CsvRowRaw {
+  /** 1-based line in the file. */
+  line: number;
+  fields: Record<string, string>;
+  /** How the instrument was matched to the catalog; `none` rows cannot be confirmed. */
+  matchedBy: 'isin' | 'ticker' | 'name' | 'none';
+  /** Fields the parser had to guess (`date`, `kind`, `quantity`). */
+  inferred: string[];
+  warnings: string[];
+  /** Same operation already imported. */
+  duplicate: boolean;
+}
+
+/** Body of `POST /accounts/{a}/imports/csv` (content at most 2 MB). */
+export interface CsvImportBody {
+  fileName: string;
+  platformId?: string;
+  content: string;
 }

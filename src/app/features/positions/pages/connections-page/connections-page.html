@@ -88,7 +88,7 @@
           <mu-media [title]="c.name" [subtitle]="c.detail" titleSize="m">
             <mu-platform-avatar leading [mark]="c.mark" [size]="52" [label]="c.name" />
             @if (canWrite()) {
-              <a trailing mu-button icon="upload_file" routerLink="/positions/import">Importa</a>
+              <a trailing mu-button icon="upload_file" routerLink="/positions/import" [queryParams]="{ platform: c.platformId }">Importa</a>
             }
           </mu-media>
           <mu-callout [tone]="c.stale ? 'warning' : 'success'" variant="plain" [icon]="c.stale ? 'schedule' : 'check'">
