@@ -126,6 +126,17 @@ export function groupPlanLines(lines: readonly PlanLine[]): PlanGroup[] {
   }));
 }
 
+/**
+ * Monthly total the list describes, or `null` when it cannot become a plan: lines with only a % are a share of the
+ * total, so at least one euro amount is needed and the %-only lines must leave room for it (below 100%).
+ */
+export function planMonthlyTotal(lines: readonly PlanLine[]): number | null {
+  const amounts = lines.reduce((a, l) => a + (l.amount ?? 0), 0);
+  const pctOnly = lines.reduce((a, l) => a + (l.amount === null ? (l.percent ?? 0) : 0), 0);
+  if (amounts <= 0 || pctOnly >= 100) return null;
+  return Math.ceil((amounts / (1 - pctOnly / 100)) * 100) / 100;
+}
+
 /** Every recognised line of a pasted list, in order. */
 export function parsePlanLines(text: string): PlanLine[] {
   return text

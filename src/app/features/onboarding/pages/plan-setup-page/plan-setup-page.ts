@@ -24,6 +24,7 @@ import {
   SAMPLE_PLAN_TEXT,
   groupPlanLines,
   parsePlanLines,
+  planMonthlyTotal,
   planShares,
 } from '../../data/onboarding-plan';
 
@@ -39,8 +40,9 @@ const pct = (v: number) => formatPercent(v, { decimals: Number.isInteger(v) ? 0 
 /**
  * 1.2 Il tuo piano — first step after registration. Paste a messy list, the "agent" groups it into categories
  * (donut + list); "Usa l'esempio" loads the mockup's list. "Continua" saves it on the active account
- * (`OnboardingApi.saveSetup`: this month's budget and a draft plan) and goes to `/onboarding/connect`; a list
- * without euro amounts cannot become a plan and is not saved. "Salta" goes straight to `/home`.
+ * (`OnboardingApi.saveSetup`: this month's budget and a draft plan) and goes to `/onboarding/connect`. A list that
+ * cannot become a plan (no euro amount, or %-only lines that already reach 100%) says why and the button becomes
+ * "Continua senza piano": nothing is saved. "Salta" goes straight to `/home`.
  */
 @Component({
   selector: 'mu-plan-setup-page',
@@ -78,7 +80,16 @@ export class PlanSetupPage {
   protected readonly error = signal<string | null>(null);
 
   protected readonly groups = computed(() => groupPlanLines(this.lines()));
-  protected readonly hasAmounts = computed(() => this.lines().some((l) => (l.amount ?? 0) > 0));
+  /** Whether "Continua" can save the list as a budget and a draft plan. */
+  protected readonly savable = computed(() => planMonthlyTotal(this.lines()) !== null);
+  /** Why the recognised list cannot be saved (`null` when it can, or when nothing is recognised). */
+  protected readonly unsavableReason = computed(() => {
+    const lines = this.lines();
+    if (!lines.length || this.savable()) return null;
+    return lines.some((l) => (l.amount ?? 0) > 0)
+      ? 'Le voci con sola percentuale arrivano già al 100%, quindi non resta spazio per gli importi in euro. Correggi la lista, oppure continua senza piano e lo imposti dopo da Piani.'
+      : 'Senza importi in euro non possiamo creare il piano: aggiungi almeno un importo alle voci. Se continui così non salviamo nulla e il piano lo imposti dopo da Piani.';
+  });
 
   protected readonly rows = computed<PlanRow[]>(() =>
     this.groups().map((g) => {
@@ -138,6 +149,10 @@ export class PlanSetupPage {
 
   protected async continue(): Promise<void> {
     if (!this.lines().length || this.busy()) return;
+    if (!this.savable()) {
+      await this.router.navigateByUrl('/onboarding/connect');
+      return;
+    }
     this.busy.set(true);
     this.error.set(null);
     try {

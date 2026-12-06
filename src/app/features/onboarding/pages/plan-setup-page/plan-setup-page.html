@@ -68,10 +68,8 @@
       }
     </mu-list>
 
-    @if (!hasAmounts()) {
-      <mu-callout tone="warning" icon="euro">
-        Senza importi in euro non possiamo creare il piano: aggiungili alle voci, oppure continua e lo imposti dopo.
-      </mu-callout>
+    @if (unsavableReason(); as reason) {
+      <mu-callout tone="warning" icon="euro">{{ reason }}</mu-callout>
     }
   } @else if (!pasting()) {
     <mu-callout tone="warning" icon="warning">
@@ -96,6 +94,6 @@
     {{ editing() ? 'Fatto' : 'Modifica' }}
   </button>
   <button mu-button size="m" type="button" [disabled]="!rows().length || busy()" (click)="continue()">
-    {{ busy() ? 'Salvataggio…' : 'Continua' }}
+    {{ busy() ? 'Salvataggio…' : savable() || !rows().length ? 'Continua' : 'Continua senza piano' }}
   </button>
 </mu-bottom-actions>
