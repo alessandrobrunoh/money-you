@@ -247,13 +247,14 @@ L'API si chiude in modo pulito con SIGINT: l'immagine imposta `STOPSIGNAL SIGINT
 
 ## CI (GitHub Actions)
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) gira su ogni pull request e su `main`:
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) gira su ogni pull request, sui push in `main` e nel branch
+di default (`feat/angular-mock-app`) e sui tag `v*`:
 
 | Job | Cosa fa |
 |---|---|
 | `backend` | Rust 1.98 con `rustup`, cache `Swatinem/rust-cache`, servizio `postgres:17` con auth `trust` e database `money_you`; `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test -p api` con `TEST_DATABASE_URL=postgres://postgres@localhost:5432/money_you` |
 | `frontend` | Node 24, `npm ci`, `ng build --configuration production`. Non ci sono test unitari: `angular.json` non ha un target `test` |
-| `docker` | Solo su push in `main`, dopo i due job sopra: costruisce le due immagini senza pubblicarle (cache GHA) |
+| `docker` | Solo sui push (mai sulle pull request), dopo i due job sopra: costruisce le due immagini per `linux/amd64` e le pubblica su `ghcr.io/alessandrobrunoh/money-you-api` e `money-you-web` con il `GITHUB_TOKEN` (permesso `packages: write`), con provenance e SBOM. Tag: `latest` (branch di default), nome del branch, `sha-<commit>` e, per un tag `v1.2.3`, `1.2.3` e `1.2`. Cache GHA |
 
 Le versioni di Rust e Node sono in cima al workflow e vanno tenute allineate con gli `ARG` dei Dockerfile.
 
