@@ -1,5 +1,4 @@
 import { formatNumber } from '../../../shared/format';
-import { MOCK_TODAY, PLAN_MONTHLY } from './goals.mock';
 
 export const MONTHS_SHORT = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
 export const MONTHS_LONG = [
@@ -19,6 +18,27 @@ const AVG_MONTH_DAYS = 30.4375;
 export function addMonths(ym: YearMonth, n: number): YearMonth {
   const total = ym.year * 12 + ym.month + n;
   return { year: Math.floor(total / 12), month: total % 12 };
+}
+
+/** The month containing `date` (default: now). */
+export function monthOf(date: Date = new Date()): YearMonth {
+  return { year: date.getFullYear(), month: date.getMonth() };
+}
+
+/** Whole months from `from` to `to` (negative when `to` is earlier). */
+export function monthsBetween(from: YearMonth, to: YearMonth): number {
+  return to.year * 12 + to.month - (from.year * 12 + from.month);
+}
+
+/** API month (`YYYY-MM-01` or `YYYY-MM`) → {@link YearMonth}; `null` for a missing or malformed value. */
+export function parseMonth(value: string | null | undefined): YearMonth | null {
+  const m = value ? /^(\d{4})-(\d{2})/.exec(value) : null;
+  return m ? { year: Number(m[1]), month: Number(m[2]) - 1 } : null;
+}
+
+/** {@link YearMonth} → API month `YYYY-MM`. */
+export function toApiMonth(ym: YearMonth): string {
+  return `${ym.year}-${String(ym.month + 1).padStart(2, '0')}`;
 }
 
 /** "ago 2027" */
@@ -54,11 +74,25 @@ export interface GoalPlan {
   text: string;
 }
 
-export function planGoal(amount: number, monthly: number, deadline: YearMonth, today: Date = MOCK_TODAY): GoalPlan {
+/**
+ * 6.2 summary: when `amount` (still missing) is reached at `monthly` per month, against `deadline`.
+ * `planFree` is the active plan's monthly amount not yet earmarked by other goals (`null` without a plan): the
+ * text says how much of it is left once this goal takes its share.
+ */
+export function planGoal(
+  amount: number,
+  monthly: number,
+  deadline: YearMonth,
+  planFree: number | null,
+  today: Date = new Date(),
+): GoalPlan {
   const deadlineEnd = new Date(deadline.year, deadline.month + 1, 0);
   const monthsToDeadline = Math.max(0.5, (deadlineEnd.getTime() - today.getTime()) / DAY / AVG_MONTH_DAYS);
   const minMonthly = Math.round(amount / monthsToDeadline);
-  const planRest = `il resto dei versamenti al piano scende da ${formatNumber(PLAN_MONTHLY)} a ${formatNumber(Math.max(0, PLAN_MONTHLY - monthly))} €.`;
+  const planRest =
+    planFree === null
+      ? ''
+      : `; il resto dei versamenti al piano scende da ${formatNumber(planFree)} a ${formatNumber(Math.max(0, planFree - monthly))} €`;
 
   if (monthly <= 0 || amount <= 0) {
     return {
@@ -77,7 +111,7 @@ export function planGoal(amount: number, monthly: number, deadline: YearMonth, t
   const at = new Date(today.getFullYear(), today.getMonth() + whole, today.getDate());
   at.setTime(at.getTime() + (monthsNeeded - whole) * AVG_MONTH_DAYS * DAY);
   const arrival = { year: at.getFullYear(), month: at.getMonth() };
-  const monthsEarly = deadline.year * 12 + deadline.month - (arrival.year * 12 + arrival.month);
+  const monthsEarly = monthsBetween(arrival, deadline);
   const onTime = monthsEarly >= 0;
 
   const when =
@@ -97,14 +131,9 @@ export function planGoal(amount: number, monthly: number, deadline: YearMonth, t
     minMonthly,
     progress: Math.min(100, (monthsNeeded / monthsToDeadline) * 100),
     onTime,
-    title: `Ci arrivi a ${longMonth(arrival)}`,
+    title: `Ci arrivi ${/^[aeiou]/.test(longMonth(arrival)) ? 'ad' : 'a'} ${longMonth(arrival)}`,
     text: onTime
-      ? `${when} Ti servono almeno ${formatNumber(minMonthly)} €/mese; ${planRest}`
+      ? `${when} Ti servono almeno ${formatNumber(minMonthly)} €/mese${planRest}.`
       : `${when} Ti servono almeno ${formatNumber(minMonthly)} €/mese: alza l'accantonamento o sposta la scadenza.`,
   };
-}
-
-/** Months from the mock "today" to a deadline, as shown under "Scadenza" ("20 mesi"). */
-export function monthsUntil(deadline: YearMonth, today: Date = MOCK_TODAY): number {
-  return Math.max(0, deadline.year * 12 + deadline.month - (today.getFullYear() * 12 + today.getMonth()));
 }

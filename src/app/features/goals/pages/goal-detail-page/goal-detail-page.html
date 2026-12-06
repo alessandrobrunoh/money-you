@@ -1,8 +1,10 @@
 @if (goal(); as g) {
   <mu-top-app-bar [title]="g.name" backLink="/goals">
-    <a mu-icon-button icon="edit" label="Modifica obiettivo" routerLink="/goals/new"></a>
-    <button mu-icon-button icon="more_vert" label="Altre opzioni" (click)="moreMenu.toggle()"></button>
-    <mu-menu #moreMenu label="Altre opzioni" align="end" [items]="menuItems" (itemSelect)="onMenu($event.value)" />
+    @if (canEdit()) {
+      <a mu-icon-button icon="edit" label="Modifica obiettivo" routerLink="/goals/new" [queryParams]="{ edit: g.id }"></a>
+      <button mu-icon-button icon="more_vert" label="Altre opzioni" (click)="moreMenu.toggle()"></button>
+      <mu-menu #moreMenu label="Altre opzioni" align="end" [items]="menuItems" (itemSelect)="onMenu($event.value)" />
+    }
   </mu-top-app-bar>
 
   <mu-page>
@@ -56,29 +58,75 @@
       </mu-list>
     </mu-card>
 
+    @if (pendingText(); as text) {
+      <mu-callout tone="secondary" icon="hourglass_top" title="In attesa di approvazione">{{ text }}</mu-callout>
+    }
+
     <mu-callout [tone]="g.advice.tone" [icon]="g.advice.icon" [title]="g.advice.title">{{ g.advice.text }}</mu-callout>
+
+    @if (contributions().length) {
+      <mu-card [gap]="10">
+        <div class="projection-head">
+          <h2 class="mu-title-m">Versamenti</h2>
+          <span class="mu-body-s mu-text-variant">{{ contributionsSub() }}</span>
+        </div>
+        <mu-list surface="lowest" [radius]="16" class="scenarios">
+          @for (c of recentContributions(); track c.id) {
+            <mu-list-item
+              [headline]="c.label"
+              headlineStyle="dense"
+              [supporting]="c.date"
+              [value]="c.amount"
+              valueSize="s"
+              [valueTone]="c.tone"
+            />
+          }
+        </mu-list>
+      </mu-card>
+    }
   </mu-page>
 
-  <mu-bottom-actions row>
-    <a mu-button="outlined" size="m" routerLink="/goals/new">Modifica</a>
-    <button mu-button size="m" icon="add" (click)="addOpen.set(true)">Aggiungi soldi</button>
-  </mu-bottom-actions>
+  @if (canEdit()) {
+    <mu-bottom-actions row>
+      <a mu-button="outlined" size="m" routerLink="/goals/new" [queryParams]="{ edit: g.id }">Modifica</a>
+      <button mu-button size="m" icon="add" (click)="openAdd()">Aggiungi soldi</button>
+    </mu-bottom-actions>
+  }
 
   <mu-bottom-sheet [(open)]="addOpen" title="Aggiungi soldi">
     <p class="mu-body-m mu-text-variant sheet-text">
       Versamento una tantum su {{ g.name }}. Mancano {{ missing() | euro }}.
     </p>
     <mu-chip-set label="Importo" wrap [options]="addOptions" [(value)]="addAmount" />
+    @if (actionError(); as err) {
+      <p class="mu-body-s sheet-error" role="alert">{{ err }}</p>
+    }
     <ng-container actions>
       <button mu-button="outlined" size="m" (click)="addOpen.set(false)">Annulla</button>
-      <button mu-button size="m" (click)="confirmAdd()">Aggiungi {{ addAmount() | euro }}</button>
+      <button mu-button size="m" [disabled]="busy()" (click)="confirmAdd()">Aggiungi {{ addAmount() | euro }}</button>
     </ng-container>
   </mu-bottom-sheet>
+
+  <mu-bottom-sheet [(open)]="archiveOpen" title="Archiviare l'obiettivo?">
+    <p class="mu-body-m mu-text-variant sheet-text">
+      {{ g.name }} esce dalla lista e le sue fonti smettono di prenotare il piano. Lo storico dei versamenti resta salvato.
+    </p>
+    @if (actionError(); as err) {
+      <p class="mu-body-s sheet-error" role="alert">{{ err }}</p>
+    }
+    <ng-container actions>
+      <button mu-button="outlined" size="m" (click)="archiveOpen.set(false)">Annulla</button>
+      <button mu-button="danger" size="m" icon="archive" [disabled]="busy()" (click)="confirmArchive()">Archivia</button>
+    </ng-container>
+  </mu-bottom-sheet>
+} @else if (!store.loaded()) {
+  <mu-top-app-bar title="" backLink="/goals" />
+  <mu-page />
 } @else {
   <mu-top-app-bar title="Obiettivo" backLink="/goals" />
   <mu-page>
     <mu-callout tone="secondary" icon="info" title="Obiettivo non trovato">
-      Potrebbe essere stato eliminato.
+      Potrebbe essere stato archiviato.
       <ng-container actions><a mu-button="text" routerLink="/goals">Torna agli obiettivi</a></ng-container>
     </mu-callout>
   </mu-page>

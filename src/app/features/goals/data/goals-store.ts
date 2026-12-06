@@ -1,123 +1,120 @@
-import { Injectable, computed, signal } from '@angular/core';
-import { ShapeName } from '../../../shared/ui/shape/shape-paths';
+import { httpResource } from '@angular/common/http';
+import { Injectable, computed, inject } from '@angular/core';
+import { ApiClient, api } from '../../../core/api/api-client';
+import { SessionService } from '../../../core/auth/session';
 import { Goal } from './goal.model';
-import { YearMonth, addMonths, longMonth, monthsUntil, shortMonth } from './goal-plan';
-import { GOALS } from './goals.mock';
+import { toGoal } from './goal-view';
+import {
+  ApprovalRequestDto,
+  CoherenceDto,
+  ContributionResultDto,
+  CreateGoalBody,
+  FundingInput,
+  GoalDetailDto,
+  HouseholdGoalsDto,
+  UpdateGoalBody,
+  isApprovalRequest,
+} from './goals.dto';
 
-/** What 6.2 "Nuovo obiettivo" collects. */
-export interface GoalDraft {
-  name: string;
-  icon: string;
-  shape: ShapeName;
-  target: number;
-  deadline: YearMonth;
-  sources: string[];
-  monthly: number;
-  /** Arrival month computed by the form, `null` if it never gets there. */
-  arrival: YearMonth | null;
-  onTime: boolean;
+/** Result of a write: applied now, or turned into an approval request (202) other holders must sign. */
+export type GoalWrite<T> = { kind: 'applied'; value: T } | { kind: 'pending'; request: ApprovalRequestDto };
+
+function outcome<T>(body: T | ApprovalRequestDto): GoalWrite<T> {
+  return isApprovalRequest(body) ? { kind: 'pending', request: body } : { kind: 'applied', value: body as T };
 }
 
-/** Mock goals of the family (6.1 list, 6.3 detail); 6.2 adds to it. */
+/**
+ * Goals of every account the user can see in the household (`GET /goals`, 6.1 "Famiglia · N conti"), plus the goal
+ * commands of 6.2/6.3. Reloads when the session changes; each command reloads the list once it succeeds.
+ */
 @Injectable({ providedIn: 'root' })
 export class GoalsStore {
-  readonly goals = signal<Goal[]>(GOALS);
+  private readonly session = inject(SessionService);
+  private readonly client = inject(ApiClient);
 
-  /** 6.1 header tiles. */
-  readonly totalSaved = computed(() => this.goals().reduce((sum, g) => sum + g.saved, 0));
-  readonly totalMonthly = computed(() => this.goals().reduce((sum, g) => sum + g.monthly, 0));
-  readonly onTrackCount = computed(() => this.goals().filter((g) => g.onTrack).length);
+  private readonly householdRes = httpResource<HouseholdGoalsDto>(() => (this.session.me() ? api('/goals') : undefined));
+
+  private readonly data = computed(() => (this.householdRes.hasValue() ? this.householdRes.value() : null));
+
+  /** True once the list has loaded (or failed), so screens can tell "loading" from "not found". */
+  readonly loaded = computed(() => this.data() !== null || this.householdRes.error() !== undefined);
+  readonly error = computed(() => this.householdRes.error() ?? null);
+
+  readonly goals = computed<Goal[]>(() =>
+    (this.data()?.accounts ?? []).flatMap((a) => a.goals.map((g) => toGoal(g, a.accountName, a.coherence.warnings))),
+  );
+
+  /** Accounts of the household the user can see ("Famiglia · 4 conti"). */
+  readonly accountCount = computed(() => this.data()?.accounts.length ?? 0);
+
+  /** 6.1 header tiles (computed by the server). */
+  readonly totalSaved = computed(() => this.data()?.summary.totalSaved ?? 0);
+  readonly totalMonthly = computed(() => this.data()?.summary.totalMonthly ?? 0);
+  readonly onTrackCount = computed(() => this.data()?.summary.onTrack ?? 0);
 
   byId(id: string | null | undefined): Goal | undefined {
     return this.goals().find((g) => g.id === id);
   }
 
-  /** Adds a goal created in 6.2 and returns its id. */
-  add(draft: GoalDraft): string {
-    const name = draft.name.trim() || 'Nuovo obiettivo';
-    const id = this.uniqueId(slugify(name));
-    const sources = draft.sources.length ? draft.sources : ['Risparmio Revolut'];
-    const months = monthsUntil(draft.deadline);
-    const steps = 8;
-    const reach = draft.monthly > 0 ? draft.target / draft.monthly : months * 2;
-    const horizon = Math.max(months, Math.ceil(reach), 1);
-    const at = (i: number, skip = 0) =>
-      Math.round(Math.min(draft.target, Math.max(0, (horizon * i) / (steps - 1) - skip) * draft.monthly));
-
-    const goal: Goal = {
-      id,
-      name,
-      description: `Entro ${longMonth(draft.deadline)}`,
-      icon: draft.icon,
-      shape: draft.shape,
-      tone: draft.onTime ? 'primary' : 'warning',
-      saved: 0,
-      target: draft.target,
-      monthly: draft.monthly,
-      deadline: shortMonth(draft.deadline),
-      deadlineNote: months === 1 ? '1 mese' : `${months} mesi`,
-      status: draft.onTime ? `Nuovo · ${shortMonth(draft.deadline)}` : 'Da rivedere',
-      onTrack: draft.onTime,
-      sources,
-      funding: `Finanziato da ${sources.join(' · ')} · ${draft.monthly} €/mese`,
-      account: 'Personale',
-      scenarios: [
-        {
-          label: `Base · ${draft.monthly} €/mese`,
-          reachedBy: draft.arrival ? shortMonth(draft.arrival) : 'mai',
-          tone: draft.onTime ? 'success' : 'error',
-          color: 'var(--mu-primary)',
-          values: Array.from({ length: steps }, (_, i) => at(i)),
-        },
-        {
-          label: 'Se salti 3 versamenti',
-          reachedBy: draft.arrival ? shortMonth(addMonths(draft.arrival, 3)) : 'mai',
-          tone: 'warning',
-          color: 'var(--mu-tertiary)',
-          dashed: true,
-          values: Array.from({ length: steps }, (_, i) => at(i, 3)),
-        },
-      ],
-      advice: {
-        tone: 'secondary',
-        icon: 'info',
-        title: 'Obiettivo appena creato',
-        text: 'Il primo accantonamento parte con il prossimo versamento del piano. L’agente ti avvisa se resti indietro.',
-      },
-    };
-    this.goals.update((list) => [...list, goal]);
-    return id;
+  /** Account name as the goals list knows it. */
+  accountName(accountId: string | null | undefined): string {
+    return this.data()?.accounts.find((a) => a.accountId === accountId)?.accountName ?? '';
   }
 
-  /** 6.3 "Aggiungi soldi": one-off deposit into a goal. */
-  addMoney(id: string, amount: number): void {
-    this.goals.update((list) =>
-      list.map((g) => {
-        if (g.id !== id || amount <= 0) return g;
-        const saved = g.saved + amount;
-        return saved >= g.target
-          ? { ...g, saved, tone: 'success', status: 'Raggiunto', onTrack: true }
-          : { ...g, saved };
+  /** Goal funding of an account against its active plan (D6): plan id, unearmarked amount, warnings. */
+  coherence(accountId: string | null | undefined): CoherenceDto | null {
+    return this.data()?.accounts.find((a) => a.accountId === accountId)?.coherence ?? null;
+  }
+
+  reload(): void {
+    this.householdRes.reload();
+  }
+
+  /** 6.2: creates a goal on `accountId` (`POST /accounts/{a}/goals`). */
+  async create(accountId: string, body: CreateGoalBody): Promise<GoalWrite<GoalDetailDto>> {
+    const res = outcome(await this.client.post<GoalDetailDto | ApprovalRequestDto>(`/accounts/${accountId}/goals`, body));
+    this.reload();
+    return res;
+  }
+
+  /** 6.2 edit mode: changes name, icon, amount or deadline (`PATCH`). */
+  async update(accountId: string, goalId: string, body: UpdateGoalBody): Promise<GoalWrite<GoalDetailDto>> {
+    const res = outcome(
+      await this.client.patch<GoalDetailDto | ApprovalRequestDto>(`/accounts/${accountId}/goals/${goalId}`, body),
+    );
+    this.reload();
+    return res;
+  }
+
+  /** Replaces the funding sources: plan items with the monthly amount each one earmarks (D6). */
+  async putFunding(accountId: string, goalId: string, sources: FundingInput[]): Promise<GoalWrite<GoalDetailDto>> {
+    const res = outcome(
+      await this.client.put<GoalDetailDto | ApprovalRequestDto>(`/accounts/${accountId}/goals/${goalId}/funding`, {
+        sources,
       }),
     );
+    this.reload();
+    return res;
   }
 
-  remove(id: string): void {
-    this.goals.update((list) => list.filter((g) => g.id !== id));
+  /** 6.3 "Aggiungi soldi": one-off contribution (negative = withdrawal). */
+  async addMoney(accountId: string, goalId: string, amount: number, note?: string): Promise<GoalWrite<ContributionResultDto>> {
+    const res = outcome(
+      await this.client.post<ContributionResultDto | ApprovalRequestDto>(
+        `/accounts/${accountId}/goals/${goalId}/contributions`,
+        { amount, note },
+      ),
+    );
+    this.reload();
+    return res;
   }
 
-  private uniqueId(base: string): string {
-    let id = base || 'obiettivo';
-    for (let n = 2; this.byId(id) || id === 'new'; n++) id = `${base}-${n}`;
-    return id;
+  /** 6.3 menu: archives the goal (the API keeps it, it leaves the list). */
+  async archive(accountId: string, goalId: string): Promise<GoalWrite<GoalDetailDto>> {
+    const res = outcome(
+      await this.client.post<GoalDetailDto | ApprovalRequestDto>(`/accounts/${accountId}/goals/${goalId}/archive`),
+    );
+    this.reload();
+    return res;
   }
-}
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
 }

@@ -1,5 +1,9 @@
+import { httpResource } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { api } from '../../../../core/api/api-client';
+import { errorMessage } from '../../../../core/api/api-error';
+import { SessionService } from '../../../../core/auth/session';
 import { LineChart, LineSeries, ProgressRing, ReferenceLine } from '../../../../shared/charts';
 import { EuroPipe, formatEuro } from '../../../../shared/format';
 import { Badge } from '../../../../shared/ui/badge/badge';
@@ -19,9 +23,27 @@ import { StatGrid } from '../../../../shared/ui/stat-tile/stat-grid';
 import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { GOAL_TONE_COLOR, formatGoalPct, goalProgress } from '../../data/goal-format';
+import { MONTHS_SHORT } from '../../data/goal-plan';
+import { toGoal } from '../../data/goal-view';
+import { ContributionDto, GoalDetailDto } from '../../data/goals.dto';
 import { GoalsStore } from '../../data/goals-store';
 
-/** 6.3 Dettaglio obiettivo — ring, tiles, projection scenarios and advice for any goal of 6.1. */
+/** Contributions listed under the advice; the card says how many there are in total. */
+const RECENT_CONTRIBUTIONS = 5;
+
+/** "1 ott 2025" */
+function shortDate(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return `${d} ${MONTHS_SHORT[(m ?? 1) - 1]} ${y}`;
+}
+
+const PENDING_TEXT = 'Serve la firma degli altri titolari del conto: la modifica vale quando avranno approvato.';
+
+/**
+ * 6.3 Dettaglio obiettivo — ring, tiles, projection scenarios, advice and contribution history of a goal.
+ * The route carries only the goal UUID: its account comes from the household goals list (`GET /goals`), then the
+ * detail and contributions load from `/accounts/{a}/goals/{id}`.
+ */
 @Component({
   selector: 'mu-goal-detail-page',
   imports: [
@@ -33,13 +55,43 @@ import { GoalsStore } from '../../data/goals-store';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class GoalDetailPage {
-  private readonly store = inject(GoalsStore);
+  protected readonly store = inject(GoalsStore);
+  private readonly session = inject(SessionService);
   private readonly router = inject(Router);
 
-  /** Route param `:id`. */
+  /** Route param `:id` (goal UUID). */
   readonly id = input<string>();
 
-  protected readonly goal = computed(() => this.store.byId(this.id()));
+  private readonly listed = computed(() => this.store.byId(this.id()));
+  private readonly path = computed(() => {
+    const g = this.listed();
+    return g ? `/accounts/${g.accountId}/goals/${g.id}` : undefined;
+  });
+  private readonly detailRes = httpResource<GoalDetailDto>(() => {
+    const path = this.path();
+    return path ? api(path) : undefined;
+  });
+  private readonly contributionsRes = httpResource<ContributionDto[]>(() => {
+    const path = this.path();
+    return path ? api(`${path}/contributions`) : undefined;
+  });
+
+  protected readonly contributions = computed(() =>
+    this.contributionsRes.hasValue() ? this.contributionsRes.value() : [],
+  );
+
+  protected readonly goal = computed(() => {
+    const listed = this.listed();
+    if (!listed) return undefined;
+    const detail = this.detailRes.hasValue() ? this.detailRes.value() : null;
+    const warnings = detail?.coherence.warnings ?? this.store.coherence(listed.accountId)?.warnings ?? [];
+    return toGoal(detail ?? listed.dto, listed.account, warnings, this.contributions());
+  });
+
+  protected readonly canEdit = computed(() => {
+    const g = this.goal();
+    return !!g && this.session.can('goals.edit', g.accountId);
+  });
   protected readonly color = computed(() => GOAL_TONE_COLOR[this.goal()?.tone ?? 'primary']);
   protected readonly progress = computed(() => {
     const g = this.goal();
@@ -49,15 +101,12 @@ export class GoalDetailPage {
     const g = this.goal();
     return g ? formatGoalPct(g) : '';
   });
-  protected readonly missing = computed(() => {
-    const g = this.goal();
-    return g ? Math.max(0, g.target - g.saved) : 0;
-  });
+  protected readonly missing = computed(() => this.goal()?.dto.projection.missing ?? 0);
   protected readonly projectionSub = computed(() => {
     const g = this.goal();
     if (!g) return '';
     const target = `obiettivo ${formatEuro(g.target, { symbol: 'suffix' })}`;
-    return g.monthly > 0 ? `${g.monthly} €/mese · ${target}` : target;
+    return g.monthly > 0 ? `${formatEuro(g.monthly, { symbol: 'suffix' })}/mese · ${target}` : target;
   });
 
   protected readonly series = computed<LineSeries[]>(() =>
@@ -74,23 +123,81 @@ export class GoalDetailPage {
   /** Leaves room above the goal line for the end dot, as in the mockup (0 → 124px, goal → 10px). */
   protected readonly chartMax = computed(() => (this.goal()?.target ?? 0) * 1.035);
 
-  protected readonly menuItems: MenuItem<'delete'>[] = [{ value: 'delete', label: 'Elimina obiettivo', icon: 'delete', danger: true }];
+  protected readonly contributionsSub = computed(() => {
+    const list = this.contributions();
+    const last = list[0];
+    const count = list.length === 1 ? '1 versamento' : `${list.length} versamenti`;
+    return last ? `${count} · ultimo ${shortDate(last.day)}` : count;
+  });
+  protected readonly recentContributions = computed(() =>
+    this.contributions()
+      .slice(0, RECENT_CONTRIBUTIONS)
+      .map((c) => ({
+        id: c.id,
+        label: c.note ?? (c.amount < 0 ? 'Prelievo' : 'Versamento'),
+        date: shortDate(c.day),
+        amount: formatEuro(c.amount, { signed: true, decimals: 'auto' }),
+        tone: c.amount < 0 ? ('error' as const) : ('success' as const),
+      })),
+  );
+
+  protected readonly menuItems: MenuItem<'archive'>[] = [
+    { value: 'archive', label: 'Archivia obiettivo', icon: 'archive', danger: true },
+  ];
 
   protected readonly addOpen = signal(false);
+  protected readonly archiveOpen = signal(false);
   protected readonly addAmount = signal(100);
   protected readonly addOptions: ChipOption<number>[] = [50, 100, 180, 500].map((v) => ({ value: v, label: formatEuro(v) }));
 
-  protected confirmAdd(): void {
-    const g = this.goal();
-    if (g) this.store.addMoney(g.id, this.addAmount());
-    this.addOpen.set(false);
+  protected readonly busy = signal(false);
+  protected readonly actionError = signal<string | null>(null);
+  protected readonly pendingText = signal<string | null>(null);
+
+  protected openAdd(): void {
+    this.actionError.set(null);
+    this.addOpen.set(true);
   }
 
-  protected onMenu(action: 'delete'): void {
+  protected async confirmAdd(): Promise<void> {
     const g = this.goal();
-    if (action === 'delete' && g) {
-      this.store.remove(g.id);
-      void this.router.navigate(['/goals']);
+    if (!g || this.busy()) return;
+    this.busy.set(true);
+    this.actionError.set(null);
+    try {
+      const res = await this.store.addMoney(g.accountId, g.id, this.addAmount());
+      this.pendingText.set(res.kind === 'pending' ? PENDING_TEXT : null);
+      this.detailRes.reload();
+      this.contributionsRes.reload();
+      this.addOpen.set(false);
+    } catch (err) {
+      this.actionError.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected onMenu(action: 'archive'): void {
+    if (action === 'archive') {
+      this.actionError.set(null);
+      this.archiveOpen.set(true);
+    }
+  }
+
+  protected async confirmArchive(): Promise<void> {
+    const g = this.goal();
+    if (!g || this.busy()) return;
+    this.busy.set(true);
+    this.actionError.set(null);
+    try {
+      const res = await this.store.archive(g.accountId, g.id);
+      this.archiveOpen.set(false);
+      if (res.kind === 'pending') this.pendingText.set(PENDING_TEXT);
+      else void this.router.navigate(['/goals']);
+    } catch (err) {
+      this.actionError.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
     }
   }
 }
