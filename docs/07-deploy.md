@@ -19,8 +19,8 @@ browser ──► web (nginx :80)  ──/api/──►  api (money-you-api :808
 Il browser parla solo con nginx: `/api/` viene inoltrato all'API, quindi l'app e l'API hanno la stessa origine e
 il CORS non serve. L'healthcheck dell'API (`/api/v1/health`) fa anche un `SELECT 1` sul database.
 
-> Il frontend sta passando dai mock all'API (vedi "Limiti noti" in 06): le schermate già collegate chiamano `/api/v1/…`
-> sulla stessa origine, quindi passano dal proxy senza configurazione.
+> Tutte le schermate del frontend chiamano `/api/v1/…` sulla stessa origine, quindi passano dal proxy senza
+> configurazione ([01-architettura-frontend.md](01-architettura-frontend.md#flusso-dei-dati)).
 
 ## Stack locale
 
