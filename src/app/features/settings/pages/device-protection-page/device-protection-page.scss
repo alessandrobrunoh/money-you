@@ -13,6 +13,11 @@
   color: var(--mu-on-surface);
 }
 
-.note {
+.note,
+.sheet-text {
   margin: 0;
+}
+
+.others {
+  align-self: center;
 }

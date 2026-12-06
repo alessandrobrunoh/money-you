@@ -63,8 +63,8 @@ Aree: `onboarding`, `settings`, `home`, `insights`, `markets`, `positions`, `pla
 | `HouseholdStore` | root | persone, conti, conto attivo, totale famiglia, `hideAmounts` | Home, 1.6, 1.8, 8.x |
 | `PortfolioStore` | root | categorie con attuale/target, totale, storico, `outOfTarget` | Home, 2.2, 4.x |
 | `GoalsStore` | root | obiettivi, `add`, `addMoney`, `remove` | 6.x, 8.2 |
-| `SecuritySettingsStore` | root | toggle sicurezza, dispositivi, modalità AI | 1.8–1.10 |
-| `AuthSession` | root | profilo selezionato, verifica PIN mock | 1.6, 1.7 |
+| `DeviceLock` | root | PIN del dispositivo (hash PBKDF2 in `localStorage`, D8), blocco automatico, difese locali | 1.7, 1.8, 1.9 |
+| `DeviceProfiles` | root | persone che hanno fatto accesso su questo dispositivo (per il cambio profilo) | 1.4–1.7 |
 
 Gli altri dati sono costanti in `features/<area>/data/*.mock.ts`, con funzioni di calcolo pure accanto
 (es. `simulate()` del simulatore costi, `planGoal()` degli obiettivi, ammortamento del prestito, parser del piano incollato).

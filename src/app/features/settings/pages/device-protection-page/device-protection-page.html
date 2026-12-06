@@ -1,49 +1,113 @@
 <mu-top-app-bar variant="large" titleSize="m" title="Protezione dispositivo" subtitle="Se perdi il telefono" />
 
 <mu-page [gap]="12">
+  @if (notice(); as text) {
+    <mu-callout tone="success" icon="check_circle">{{ text }}</mu-callout>
+  }
+  @if (error(); as text) {
+    <mu-callout tone="error" icon="error">{{ text }}</mu-callout>
+  }
+
+  <mu-section-header title="PIN del dispositivo" />
+  <mu-list>
+    @if (lock.hasPin()) {
+      <button mu-list-item type="button" headline="Cambia PIN" supporting="Attivo su questo dispositivo" chevron (click)="pinOpen.set(true)">
+        <mu-list-icon leading icon="pin" tone="success" />
+      </button>
+      <button mu-list-item type="button" headline="Rimuovi PIN" supporting="L'app si aprirà senza chiederlo" chevron (click)="removePin()">
+        <mu-list-icon leading icon="lock_open" shape="cookie" tone="error" />
+      </button>
+    } @else {
+      <mu-list-item headline="PIN a 6 cifre" supporting="Non impostato: chi apre l'app vede i tuoi dati">
+        <mu-list-icon leading icon="pin" />
+        <button trailing mu-button type="button" (click)="pinOpen.set(true)">Imposta</button>
+      </mu-list-item>
+    }
+  </mu-list>
+
   <mu-card>
     <h2 class="card-title">Blocca l'app dopo</h2>
-    <mu-button-group label="Blocca l'app dopo" [options]="lockOptions" [(value)]="settings.lockAfter" />
-    <p class="mu-body-s mu-text-variant note">PIN a 6 cifre richiesto a ogni apertura. Niente sblocco biometrico.</p>
+    @if (lock.hasPin()) {
+      <mu-button-group
+        label="Blocca l'app dopo"
+        [options]="lockOptions"
+        [value]="lock.lockAfterSeconds()"
+        (valueChange)="lock.setLockAfter($event)"
+      />
+    }
+    <p class="mu-body-s mu-text-variant note">
+      {{ lock.hasPin()
+        ? 'Il PIN viene chiesto a ogni apertura e quando torni all\'app dopo questo tempo. Il PIN resta qui, non arriva mai al server.'
+        : 'Imposta un PIN per bloccare l\'app quando la riapri o la lasci in background.' }}
+    </p>
   </mu-card>
 
   <mu-section-header title="Difese" />
   <mu-list>
-    <mu-list-item headline="Cancella dati locali" supporting="Dopo 10 PIN errati. I dati restano cifrati sul cloud.">
+    <mu-list-item headline="Cancella dati locali" [supporting]="'Dopo ' + maxFailures + ' PIN errati esci e il PIN viene dimenticato. I dati restano sul server.'">
       <mu-list-icon leading icon="delete_forever" tone="error" />
-      <mu-switch trailing [(checked)]="settings.eraseAfterFailures" label="Cancella dati locali" />
-    </mu-list-item>
-    <mu-list-item headline="Nascondi importi" supporting="Nel multitasking e negli screenshot">
-      <mu-list-icon leading icon="visibility_off" shape="square" />
-      <mu-switch trailing [(checked)]="settings.hideInScreenshots" label="Nascondi importi" />
+      <mu-switch
+        trailing
+        [checked]="lock.prefs().eraseAfterFailures"
+        (checkedChange)="lock.setPrefs({ eraseAfterFailures: $event })"
+        label="Cancella dati locali"
+      />
     </mu-list-item>
     <mu-list-item headline="Rallenta i tentativi" supporting="Attesa crescente dopo 3 errori">
       <mu-list-icon leading icon="hourglass_top" shape="flower" />
-      <mu-switch trailing [(checked)]="settings.slowDownAttempts" label="Rallenta i tentativi" />
-    </mu-list-item>
-    <mu-list-item headline="Disconnetti dopo 14 giorni" supporting="Serve di nuovo la password principale">
-      <mu-list-icon leading icon="logout" shape="gem" />
-      <mu-switch trailing [(checked)]="settings.logoutAfter14Days" label="Disconnetti dopo 14 giorni" />
+      <mu-switch
+        trailing
+        [checked]="lock.prefs().slowDownAttempts"
+        (checkedChange)="lock.setPrefs({ slowDownAttempts: $event })"
+        label="Rallenta i tentativi"
+      />
     </mu-list-item>
   </mu-list>
 
-  <mu-section-header title="Dispositivi connessi" [count]="settings.devices().length" />
+  <mu-section-header title="Dispositivi connessi" [count]="devices().length" />
   <mu-list>
-    @for (d of settings.devices(); track d.id) {
+    @for (d of devices(); track d.id) {
       <mu-list-item [headline]="d.name" [supporting]="d.where">
         <mu-list-icon leading [icon]="d.icon" [shape]="d.shape" [tone]="d.current ? 'primary' : 'secondary'" />
         @if (d.current) {
           <mu-badge trailing tone="success">Attivo</mu-badge>
         } @else {
-          <button trailing mu-button="outlined" type="button" [attr.aria-label]="'Rimuovi ' + d.name" (click)="settings.removeDevice(d.id)">
+          <button
+            trailing
+            mu-button="outlined"
+            type="button"
+            [disabled]="busy() === d.id"
+            [attr.aria-label]="'Rimuovi ' + d.name"
+            (click)="revoke(d.id)"
+          >
             Rimuovi
           </button>
         }
       </mu-list-item>
     }
   </mu-list>
+  @if (others() > 1) {
+    <button mu-button="text" type="button" class="others" [disabled]="busy() === 'others'" (click)="revokeOthers()">
+      Disconnetti gli altri {{ others() }} dispositivi
+    </button>
+  }
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button="danger" size="m" full icon="crisis_alert" (click)="disconnectAll()">Telefono rubato? Disconnetti tutto</button>
+  <button mu-button="danger" size="m" full icon="crisis_alert" type="button" [disabled]="busy() === 'all'" (click)="stolenOpen.set(true)">
+    Telefono rubato? Disconnetti tutto
+  </button>
 </mu-bottom-actions>
+
+<mu-pin-setup-sheet [(open)]="pinOpen" (saved)="onPinSaved()" />
+
+<mu-bottom-sheet [(open)]="stolenOpen" title="Disconnettere tutto?">
+  <p class="mu-body-m mu-text-variant sheet-text">
+    Chiudiamo la sessione su tutti i dispositivi, anche su questo. Per rientrare serviranno la password e, se attiva, la
+    verifica in due passaggi. Se pensi che qualcuno conosca la password, cambiala subito dopo.
+  </p>
+  <ng-container actions>
+    <button mu-button="outlined" size="m" type="button" (click)="stolenOpen.set(false)">Annulla</button>
+    <button mu-button="danger" size="m" type="button" (click)="disconnectAll()">Disconnetti</button>
+  </ng-container>
+</mu-bottom-sheet>
