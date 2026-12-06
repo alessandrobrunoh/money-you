@@ -25,7 +25,7 @@ import {
   UpdateSettingsDto,
   WakeDto,
 } from './agent.dto';
-import { isoWithOffset, tzOffsetMinutes } from './agent-time';
+import { isoWithOffset } from './agent-time';
 
 /** The resource's value, or `fallback` while loading / on error (`value()` throws in the error state). */
 export function valueOr<T, F>(res: HttpResourceRef<T | undefined>, fallback: F): T | F {
@@ -53,7 +53,7 @@ export class AgentApi {
   // ---------- reads (call from an injection context) ----------
 
   hub(): HttpResourceRef<HubDto | undefined> {
-    return httpResource<HubDto>(this.when(() => api(`/agent/hub?tzOffsetMinutes=${tzOffsetMinutes()}`)));
+    return httpResource<HubDto>(this.when(() => api('/agent/hub')));
   }
 
   settings(): HttpResourceRef<SettingsDto | undefined> {
