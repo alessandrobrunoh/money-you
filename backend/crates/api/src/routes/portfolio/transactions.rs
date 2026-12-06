@@ -248,6 +248,29 @@ pub fn replay_holding(holding: &holdings::Model, txs: &[transactions::Model]) ->
     Ok((state, counted.into_iter().cloned().zip(realized).collect()))
 }
 
+/// The holding's state after each counted transaction, in trade order: `(trade date, state)`. A holding without
+/// transactions yields its row state on the day it was created (seeded rows have no history).
+pub fn timeline(holding: &holdings::Model, txs: &[transactions::Model]) -> ApiResult<Vec<(NaiveDate, PositionState)>> {
+    let kind = holding_kind(holding)?;
+    let counted = effective(txs);
+    if counted.is_empty() {
+        let state = PositionState {
+            quantity: holding.quantity.unwrap_or_default(),
+            avg_price: holding.avg_price,
+            balance: holding.balance.unwrap_or_default(),
+            manual_value: holding.manual_value,
+        };
+        return Ok(vec![(holding.created_at.date_naive(), state)]);
+    }
+    let mut state = PositionState::default();
+    let mut out = Vec::with_capacity(counted.len());
+    for t in counted {
+        state.apply(kind, &line(t)?).map_err(position_error)?;
+        out.push((t.trade_date, state.clone()));
+    }
+    Ok(out)
+}
+
 async fn holding_transactions(db: &impl ConnectionTrait, holding_id: Uuid) -> ApiResult<Vec<transactions::Model>> {
     Ok(transactions::Entity::find().filter(transactions::Column::HoldingId.eq(holding_id)).all(db).await?)
 }

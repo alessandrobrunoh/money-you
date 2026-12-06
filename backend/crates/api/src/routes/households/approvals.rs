@@ -1,5 +1,5 @@
 //! Multi-signature requests ("doppia firma"): closing a shared account, changing ownership shares, restricting
-//! another holder. The requester's own approval is recorded when they propose; the action is applied in the
+//! another holder, changing a child account's policy when it has several guardians. The requester's own approval is recorded when they propose; the action is applied in the
 //! same transaction as the decision that reaches `min_approvals`, and any rejection rejects the request.
 
 use std::collections::HashSet;
@@ -21,7 +21,7 @@ use uuid::Uuid;
 use validator::Validate;
 
 use super::{
-    accounts::close_account,
+    accounts::{ChildPolicyDto, apply_policy, close_account},
     members::{GrantState, ShareInput, apply_grant_state, apply_shares},
     notifications::notify,
     shared::{PersonRef, invalid, persons_by_id, user_persons},
@@ -47,6 +47,8 @@ pub const APPROVAL_TTL: Duration = Duration::days(14);
 pub const ACTION_CLOSE: &str = "account.close";
 pub const ACTION_SHARES: &str = "shares.update";
 pub const ACTION_RESTRICT: &str = "grant.restrict";
+/// Changing a child account's policy when it has more than one guardian (doc 08, 8.6).
+pub const ACTION_CHILD_POLICY: &str = "child_policy.update";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -388,15 +390,21 @@ async fn apply(db: &impl ConnectionTrait, ctx: &AccountCtx, request: &approval_r
                 .map_err(|e| anyhow::anyhow!("bad grant payload: {e}"))?;
             apply_grant_state(db, ctx, grant_id, &state).await
         }
+        ACTION_CHILD_POLICY => {
+            let policy: ChildPolicyDto = serde_json::from_value(request.payload["policy"].clone())
+                .map_err(|e| anyhow::anyhow!("bad child policy payload: {e}"))?;
+            apply_policy(db, ctx, &policy).await
+        }
         _ => Ok(()),
     }
 }
 
-fn describe(action: &str) -> &'static str {
+pub fn describe(action: &str) -> &'static str {
     match action {
         ACTION_CLOSE => "chiusura del conto",
         ACTION_SHARES => "modifica delle quote",
         ACTION_RESTRICT => "modifica dei permessi",
+        ACTION_CHILD_POLICY => "regole del conto figlio",
         _ => "richiesta",
     }
 }

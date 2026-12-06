@@ -1,4 +1,9 @@
 //! "Piano del mese" (4.4): the active plan's items frozen for one month, checked off one by one.
+//!
+//! Marking an item done (D2 "versare = registrare", D6) can record the operation on a holding (`holdingId`, with
+//! `recordTransaction` defaulting to true) through [`transactions::record`], and credits the goals funded by the
+//! item's plan item ([`credits`]); both happen in the same DB transaction. Moving the item away from `done`
+//! reverses the transaction and takes the goal credits back.
 
 use axum::{
     Json, Router,
@@ -7,11 +12,11 @@ use axum::{
     routing::{get, patch, post},
 };
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
-use entity::{asset_categories, monthly_run_items, monthly_runs, plan_versions};
-use rust_decimal::Decimal;
+use entity::{asset_categories, holdings, monthly_run_items, monthly_runs, plan_versions};
+use rust_decimal::{Decimal, RoundingStrategy};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
-    Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -22,9 +27,14 @@ use super::{ITEM_KINDS, active_plan, invalid, load_items, promote_due, resolved_
 use crate::{
     audit,
     auth::AuthUser,
-    authz::{self, Permission},
-    domain::{month, valuation::money},
+    authz::{self, AccountCtx, Permission},
+    domain::{month, position::TxKind, valuation::money},
     error::{ApiError, ApiResult},
+    routes::{
+        catalog::quotes_for,
+        goals::credits,
+        portfolio::transactions::{self, NewTransaction},
+    },
     state::AppState,
 };
 
@@ -39,6 +49,8 @@ pub fn router() -> Router<AppState> {
 }
 
 const ITEM_STATES: &[&str] = &["todo", "done", "paused", "skipped"];
+/// Decimals stored for `transactions.quantity` (`numeric(24, 8)`).
+const QUANTITY_DP: u32 = 8;
 
 // ---------- DTOs ----------
 
@@ -55,7 +67,12 @@ pub struct RunItemDto {
     pub due_day: Option<i32>,
     pub state: String,
     pub source: String,
+    /// The transaction recorded when the item was marked done on a holding.
     pub transaction_id: Option<Uuid>,
+    /// The holding the item was recorded on.
+    pub holding_id: Option<Uuid>,
+    /// The goal credited when the item was done, when it funds exactly one.
+    pub goal_id: Option<Uuid>,
     pub done_at: Option<DateTime<FixedOffset>>,
     pub sort: i32,
 }
@@ -73,6 +90,8 @@ impl From<monthly_run_items::Model> for RunItemDto {
             state: i.state,
             source: i.source,
             transaction_id: i.transaction_id,
+            holding_id: i.holding_id,
+            goal_id: i.goal_id,
             done_at: i.done_at,
             sort: i.sort,
         }
@@ -125,6 +144,10 @@ pub struct RunSummaryDto {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateItem {
     pub state: String,
+    /// A holding of the account to record the operation on when the item is marked done.
+    pub holding_id: Option<Uuid>,
+    /// Record the transaction on `holdingId` (default `true` when a holding is given).
+    pub record_transaction: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -212,27 +235,156 @@ async fn update_item(
     if !ITEM_STATES.contains(&req.state.as_str()) {
         return Err(invalid("state", format!("unknown state `{}`", req.state)));
     }
+    let record = req.record_transaction.unwrap_or(req.holding_id.is_some());
+    if record && req.holding_id.is_none() {
+        return Err(invalid("holdingId", "required to record a transaction"));
+    }
+    let holding = match req.holding_id {
+        Some(id) => Some(
+            holdings::Entity::find_by_id(id)
+                .filter(holdings::Column::AccountId.eq(account_id))
+                .one(&state.db)
+                .await?
+                .ok_or_else(|| invalid("holdingId", "not a holding of this account"))?,
+        ),
+        None => None,
+    };
     let run = resolve(&state.db, account_id, &key).await?;
     require_open(&run)?;
-    let item = monthly_run_items::Entity::find_by_id(item_id)
-        .filter(monthly_run_items::Column::RunId.eq(run.id))
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound("monthly run item"))?;
 
     let txn = state.db.begin().await?;
-    let before = item.state.clone();
+    // Lock the item so a double click cannot record twice.
+    let item = monthly_run_items::Entity::find_by_id(item_id)
+        .filter(monthly_run_items::Column::RunId.eq(run.id))
+        .lock_exclusive()
+        .one(&txn)
+        .await?
+        .ok_or(ApiError::NotFound("monthly run item"))?;
+    let before = json!({ "state": item.state, "transactionId": item.transaction_id, "holdingId": item.holding_id });
+    let (was_done, will_done) = (item.state == "done", req.state == "done");
+    let mut transaction_id = item.transaction_id;
+    let mut holding_id = item.holding_id;
+    let mut goal_id = item.goal_id;
+    let mut done_at = item.done_at;
+
+    if was_done && !will_done {
+        // Un-doing takes back what "done" recorded: the transaction and the goal credits.
+        if let Some(tx_id) = transaction_id.take() {
+            unrecord(&txn, &ctx, tx_id).await?;
+            holding_id = None;
+        }
+        credits::uncredit_run_item(&txn, &ctx, item.id).await?;
+        goal_id = None;
+        done_at = None;
+    }
+    if let Some(h) = &holding {
+        if transaction_id.is_some() && holding_id != Some(h.id) {
+            return Err(ApiError::Conflict("item already recorded on another holding: undo it first".into()));
+        }
+        holding_id = Some(h.id);
+    }
+    if will_done {
+        if !was_done {
+            done_at = Some(Utc::now().into());
+        }
+        if let (Some(h), true, None) = (&holding, record, transaction_id) {
+            transaction_id = Some(record_item(&txn, &ctx, &item, h, run.month).await?);
+        }
+        let credited = credits::credit_run_item(&txn, &ctx, &item, run.month).await?;
+        goal_id = match credited.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        };
+    }
+
     let mut am = item.into_active_model();
-    am.done_at = Set((req.state == "done").then(|| Utc::now().into()));
+    am.done_at = Set(done_at);
     am.state = Set(req.state.clone());
+    am.transaction_id = Set(transaction_id);
+    am.holding_id = Set(holding_id);
+    am.goal_id = Set(goal_id);
     let item = am.update(&txn).await?;
     audit::Event::on(&ctx, "monthly_run.item_updated", Some(item.id))
-        .before(json!({ "state": before }))
-        .after(json!({ "state": item.state, "label": item.label, "month": run.month }))
+        .before(before)
+        .after(json!({
+            "state": item.state, "label": item.label, "month": run.month,
+            "transactionId": item.transaction_id, "holdingId": item.holding_id, "goalId": item.goal_id
+        }))
         .record(&txn)
         .await?;
     txn.commit().await?;
     Ok(Json(build(&state.db, run).await?))
+}
+
+/// Record a done item on a holding (D2: the app records, it never moves money). Securities: `pac` for a plan item
+/// with a PAC day, else `buy`, with quantity = amount / latest quote (409 without a quote); cash, deposit and manual
+/// holdings: `deposit`. Negative amounts (sells from a rebalance) record a `sell` / `withdrawal`.
+async fn record_item(
+    txn: &DatabaseTransaction,
+    ctx: &AccountCtx,
+    item: &monthly_run_items::Model,
+    holding: &holdings::Model,
+    run_month: NaiveDate,
+) -> ApiResult<Uuid> {
+    let amount = money(item.amount.abs());
+    if amount.is_zero() {
+        return Err(invalid("amount", "a zero item records nothing"));
+    }
+    let outflow = item.amount < Decimal::ZERO;
+    let today = Utc::now().date_naive();
+    let mut new = if holding.kind == "security" {
+        let instrument_id = holding.instrument_id.ok_or_else(|| invalid("holdingId", "security without instrument"))?;
+        let price = quotes_for(txn, vec![instrument_id])
+            .await?
+            .get(&instrument_id)
+            .map(|q| q.price)
+            .filter(|p| *p > Decimal::ZERO)
+            .ok_or_else(|| ApiError::Conflict("no price for this instrument: record the purchase by hand".into()))?;
+        let quantity = (amount / price).round_dp_with_strategy(QUANTITY_DP, RoundingStrategy::MidpointAwayFromZero);
+        if quantity.is_zero() {
+            return Err(ApiError::Conflict("amount too small for one unit fraction".into()));
+        }
+        let kind = if outflow {
+            TxKind::Sell
+        } else if item.source == "plan" && item.due_day.is_some() {
+            TxKind::Pac
+        } else {
+            TxKind::Buy
+        };
+        let mut t = NewTransaction::new(kind, today);
+        t.quantity = Some(quantity);
+        t.unit_price = Some(price);
+        t
+    } else {
+        NewTransaction::new(if outflow { TxKind::Withdrawal } else { TxKind::Deposit }, today)
+    };
+    new.amount = Some(amount);
+    new.note = Some(format!("Piano del mese {} · {}", run_month.format("%m/%Y"), item.label));
+    new.source = "plan";
+    let (tx, holding) = transactions::record(txn, ctx.account_id(), Some(ctx.person_id()), holding.id, new).await?;
+    let dto = transactions::TransactionDto::new(tx, Some(holding.name), None);
+    audit::Event::on(ctx, "transaction.recorded", Some(dto.id)).after(&dto).record(txn).await?;
+    Ok(dto.id)
+}
+
+/// Reverse the transaction a done item recorded, unless someone already reversed it by hand.
+async fn unrecord(txn: &DatabaseTransaction, ctx: &AccountCtx, tx_id: Uuid) -> ApiResult<()> {
+    if transactions::reversals_of(txn, ctx.account_id(), &[tx_id]).await?.contains_key(&tx_id) {
+        return Ok(());
+    }
+    let exists = entity::transactions::Entity::find_by_id(tx_id)
+        .filter(entity::transactions::Column::AccountId.eq(ctx.account_id()))
+        .one(txn)
+        .await?
+        .is_some();
+    if !exists {
+        return Ok(());
+    }
+    let note = Some("Storno: voce del piano del mese non più fatta".to_owned());
+    let (tx, holding) = transactions::reverse(txn, ctx.account_id(), Some(ctx.person_id()), tx_id, note).await?;
+    let dto = transactions::TransactionDto::new(tx, Some(holding.name), None);
+    audit::Event::on(ctx, "transaction.reversed", Some(tx_id)).after(&dto).record(txn).await?;
+    Ok(())
 }
 
 /// A one-off item for this month only (not part of the plan).

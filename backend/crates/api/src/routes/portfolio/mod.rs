@@ -20,6 +20,7 @@ use crate::{
 mod alerts;
 mod categories;
 mod connections;
+mod csv_parse;
 mod holdings_routes;
 mod imports;
 pub mod jobs;

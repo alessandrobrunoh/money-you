@@ -1,29 +1,37 @@
-//! Imports (3.7): rows already parsed by the client (CSV parser or on-device AI) wait for review, then the
-//! selected ones become transactions. No file is uploaded or parsed in v1.
+//! Imports (3.7): rows wait for review, then the selected ones become transactions. Rows come either already
+//! parsed by the client (on-device AI, `POST /imports`) or from a bank/broker CSV export parsed here
+//! (`POST /imports/csv`, see [`csv_parse`]): each line is matched to the catalog by ISIN, ticker or name and gets a
+//! confidence that drops for weaker matches, inferred fields and warnings.
 //!
 //! Rows under [`REVIEW_THRESHOLD`] confidence can be confirmed only with a corrected quantity; the correction keeps
 //! the price implied by the read row (`amount / quantity`), as the mockup does.
 
+use std::collections::{HashMap, HashSet};
+
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::StatusCode,
     routing::{get, post},
 };
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
-use entity::{holdings, import_batches, import_rows};
+use entity::{holdings, import_batches, import_rows, instruments, transactions};
 use rust_decimal::{Decimal, dec};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
     QueryOrder, Set, TransactionTrait,
+    sea_query::{Expr, Func},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use validator::Validate;
 
 use super::{
-    Access, ctx, find_holding, find_instrument, find_platform,
+    Access,
+    csv_parse::{self, CsvLine, Detection},
+    ctx, find_holding, find_instrument, find_platform,
     holdings_routes::default_category,
     invalid, one_of,
     transactions::{self as tx, NewTransaction, REVERSAL_PREFIX},
@@ -41,10 +49,28 @@ pub const SOURCES: [&str; 2] = ["csv", "screenshot_ai"];
 /// Below this confidence (0–1) a row needs a correction before it can be confirmed.
 pub const REVIEW_THRESHOLD: Decimal = dec!(0.9);
 const MAX_ROWS: usize = 500;
+/// Largest CSV text accepted by `POST /imports/csv`.
+pub const MAX_CSV_BYTES: usize = 2 * 1024 * 1024;
+/// Room for the JSON envelope and escaping around the CSV text (the body limit is checked before parsing).
+const CSV_BODY_OVERHEAD: usize = 1024 * 1024;
+/// Confidence lost when the instrument is matched only by ticker, only by name, or not at all.
+const PENALTY_TICKER: Decimal = dec!(0.05);
+const PENALTY_NAME: Decimal = dec!(0.25);
+const PENALTY_UNMATCHED: Decimal = dec!(0.6);
+/// Confidence lost per field the parser had to infer and per warning.
+const PENALTY_INFERRED: Decimal = dec!(0.1);
+const PENALTY_WARNING: Decimal = dec!(0.15);
+/// Rows already imported (same external id on the holding) are kept but flagged.
+const PENALTY_DUPLICATE: Decimal = dec!(0.8);
+const MIN_CONFIDENCE: Decimal = dec!(0.05);
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/accounts/{account_id}/imports", get(list).post(create))
+        .route(
+            "/accounts/{account_id}/imports/csv",
+            post(create_csv).layer(DefaultBodyLimit::max(MAX_CSV_BYTES + CSV_BODY_OVERHEAD)),
+        )
         .route("/accounts/{account_id}/imports/{id}", get(detail))
         .route("/accounts/{account_id}/imports/{id}/confirm", post(confirm))
         .route("/accounts/{account_id}/imports/{id}/reject", post(reject))
@@ -137,6 +163,19 @@ pub struct ImportDto {
     /// Transactions created by `confirm` (only in its response).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub transaction_ids: Vec<Uuid>,
+    /// What the CSV parser detected (only in the response of `POST /imports/csv`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub csv: Option<Detection>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CsvImport {
+    #[validate(length(min = 1, max = 200))]
+    pub file_name: String,
+    pub platform_id: Option<Uuid>,
+    /// The CSV text (at most 2 MB).
+    pub content: String,
 }
 
 // ---------- helpers ----------
@@ -184,6 +223,7 @@ async fn import_dto(
         created_at: b.created_at,
         rows,
         transaction_ids,
+        csv: None,
     })
 }
 
@@ -383,6 +423,200 @@ async fn create(
         .record(&txn)
         .await?;
     txn.commit().await?;
+    Ok((StatusCode::CREATED, Json(dto)))
+}
+
+/// How a CSV line was matched to the catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MatchedBy {
+    Isin,
+    Ticker,
+    Name,
+    None,
+}
+
+impl MatchedBy {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Isin => "isin",
+            Self::Ticker => "ticker",
+            Self::Name => "name",
+            Self::None => "none",
+        }
+    }
+
+    fn penalty(self) -> Decimal {
+        match self {
+            Self::Isin => Decimal::ZERO,
+            Self::Ticker => PENALTY_TICKER,
+            Self::Name => PENALTY_NAME,
+            Self::None => PENALTY_UNMATCHED,
+        }
+    }
+}
+
+/// 1 for a line matched by ISIN with every field read; lower for weaker matches, inferred fields and warnings.
+fn csv_confidence(matched: MatchedBy, inferred: usize, warnings: usize, duplicate: bool) -> Decimal {
+    let mut c = Decimal::ONE
+        - matched.penalty()
+        - PENALTY_INFERRED * Decimal::from(inferred)
+        - PENALTY_WARNING * Decimal::from(warnings);
+    if duplicate {
+        c -= PENALTY_DUPLICATE;
+    }
+    c.clamp(MIN_CONFIDENCE, Decimal::ONE)
+}
+
+/// A stable id for a CSV line (same content → same id, repeated identical lines numbered), so importing the same
+/// file twice is caught by the unique `(holding, external_id)` index.
+fn csv_external_id(line: &CsvLine, seen: &mut HashMap<String, usize>) -> String {
+    let content: Vec<&str> = line.fields.iter().map(|(_, v)| v.trim()).collect();
+    let key = content.join("\u{1f}");
+    let n = seen.entry(key.clone()).or_default();
+    *n += 1;
+    let digest = Sha256::digest(format!("{key}\u{1e}{n}").as_bytes());
+    format!("csv:{}", &hex::encode(digest)[..24])
+}
+
+/// `POST /imports/csv`: parse a bank or broker export into a pending import (the same review and confirm flow).
+async fn create_csv(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(account_id): Path<Uuid>,
+    Json(req): Json<CsvImport>,
+) -> ApiResult<(StatusCode, Json<ImportDto>)> {
+    req.validate()?;
+    let ctx = ctx(&state, &user, account_id, Access::Write).await?;
+    if req.content.len() > MAX_CSV_BYTES {
+        return Err(invalid("content", "file too large (max 2 MB)"));
+    }
+    if req.content.trim().is_empty() {
+        return Err(invalid("content", "the file is empty"));
+    }
+    if let Some(p) = req.platform_id {
+        find_platform(&state.db, "platformId", p).await?;
+    }
+    let (detection, lines) = csv_parse::parse(&req.content).map_err(|m| invalid("content", m))?;
+    if lines.is_empty() || lines.len() > MAX_ROWS {
+        return Err(invalid("content", format!("between 1 and {MAX_ROWS} operations per import")));
+    }
+
+    // Catalog matches: ISIN, then ticker, then exact name (case-insensitive).
+    use sea_orm::sea_query::ExprTrait;
+    let db = &state.db;
+    let isins: Vec<String> = lines.iter().filter_map(|l| l.isin.clone()).collect();
+    let tickers: Vec<String> = lines.iter().filter_map(|l| l.ticker.clone()).collect();
+    let names: Vec<String> = lines.iter().filter_map(|l| l.name.as_ref().map(|n| n.to_lowercase())).collect();
+    let mut by_isin: HashMap<String, instruments::Model> = HashMap::new();
+    let mut by_ticker: HashMap<String, instruments::Model> = HashMap::new();
+    let mut by_name: HashMap<String, instruments::Model> = HashMap::new();
+    if !isins.is_empty() {
+        for i in instruments::Entity::find().filter(instruments::Column::Isin.is_in(isins)).all(db).await? {
+            if let Some(isin) = i.isin.clone() {
+                by_isin.insert(isin.to_uppercase(), i);
+            }
+        }
+    }
+    if !tickers.is_empty() {
+        let upper = Expr::expr(Func::upper(Expr::col(instruments::Column::Ticker)));
+        for i in instruments::Entity::find().filter(upper.is_in(tickers)).all(db).await? {
+            by_ticker.insert(i.ticker.to_uppercase(), i);
+        }
+    }
+    if !names.is_empty() {
+        let lower = Expr::expr(Func::lower(Expr::col(instruments::Column::Name)));
+        for i in instruments::Entity::find().filter(lower.is_in(names)).all(db).await? {
+            by_name.insert(i.name.to_lowercase(), i);
+        }
+    }
+
+    let mut seen = HashMap::new();
+    let mut prepared = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let (instrument, matched) = if let Some(i) = line.isin.as_ref().and_then(|k| by_isin.get(k)) {
+            (Some(i), MatchedBy::Isin)
+        } else if let Some(i) = line.ticker.as_ref().and_then(|k| by_ticker.get(k)) {
+            (Some(i), MatchedBy::Ticker)
+        } else if let Some(i) = line.name.as_ref().and_then(|k| by_name.get(&k.to_lowercase())) {
+            (Some(i), MatchedBy::Name)
+        } else {
+            (None, MatchedBy::None)
+        };
+        let parsed = ParsedRow {
+            holding_id: None,
+            instrument_id: instrument.map(|i| i.id),
+            category_id: None,
+            name: line.name.clone().or_else(|| instrument.map(|i| i.name.clone())),
+            kind: line.kind.to_owned(),
+            trade_date: line.date,
+            quantity: line.quantity.filter(|q| *q > Decimal::ZERO),
+            unit_price: line.price,
+            amount: line.amount.map(|a| a.abs()),
+            fees: line.fees,
+            external_id: Some(csv_external_id(line, &mut seen)),
+        };
+        prepared.push((line, parsed, matched));
+    }
+    let ids: Vec<String> = prepared.iter().filter_map(|(_, p, _)| p.external_id.clone()).collect();
+    let already: HashSet<String> = transactions::Entity::find()
+        .filter(transactions::Column::AccountId.eq(account_id))
+        .filter(transactions::Column::ExternalId.is_in(ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .filter_map(|t| t.external_id)
+        .collect();
+
+    let txn = state.db.begin().await?;
+    let batch = import_batches::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        account_id: Set(account_id),
+        platform_id: Set(req.platform_id),
+        source: Set("csv".into()),
+        file_name: Set(req.file_name.trim().to_owned()),
+        status: Set("pending".into()),
+        created_by: Set(Some(ctx.person_id())),
+        created_at: Set(Utc::now().into()),
+    }
+    .insert(&txn)
+    .await?;
+    for (line, parsed, matched) in prepared {
+        let duplicate = parsed.external_id.as_ref().is_some_and(|e| already.contains(e));
+        let mut warnings = line.warnings.clone();
+        if matched == MatchedBy::None {
+            warnings.push("strumento non trovato nel catalogo: scegli la posizione o scarta la riga".into());
+        }
+        if duplicate {
+            warnings.push("operazione già importata".into());
+        }
+        let confidence = csv_confidence(matched, line.inferred.len(), line.warnings.len(), duplicate);
+        let fields: serde_json::Map<String, Value> =
+            line.fields.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+        import_rows::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            batch_id: Set(batch.id),
+            raw: Set(serde_json::json!({
+                "line": line.line,
+                "fields": fields,
+                "matchedBy": matched.key(),
+                "inferred": line.inferred,
+                "warnings": warnings,
+                "duplicate": duplicate,
+            })),
+            parsed: Set(serde_json::to_value(&parsed).map_err(anyhow::Error::from)?),
+            confidence: Set(confidence),
+            status: Set("pending".into()),
+        }
+        .insert(&txn)
+        .await?;
+    }
+    let mut dto = import_dto(&txn, batch, Vec::new()).await?;
+    audit::Event::on(&ctx, "import.created", Some(dto.id))
+        .after(serde_json::json!({ "fileName": dto.file_name, "source": "csv", "rows": dto.rows.len() }))
+        .record(&txn)
+        .await?;
+    txn.commit().await?;
+    dto.csv = Some(detection);
     Ok((StatusCode::CREATED, Json(dto)))
 }
 

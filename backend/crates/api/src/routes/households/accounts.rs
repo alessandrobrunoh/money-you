@@ -21,7 +21,7 @@ use uuid::Uuid;
 use validator::Validate;
 
 use super::{
-    approvals::{self, ACTION_CLOSE, NewRequest},
+    approvals::{self, ACTION_CHILD_POLICY, ACTION_CLOSE, NewRequest},
     shared::{
         AccountDto, Outcome, PersonRef, account_dto, age_on, holders, household_name, invalid, persons_by_id,
         user_persons, validate_color,
@@ -94,6 +94,8 @@ pub struct ChildPolicyResponse {
     pub beneficiary: Option<PersonRef>,
     pub beneficiary_age: Option<i32>,
     pub guardians: Vec<PersonRef>,
+    /// A change waiting for the other guardians' approval, if any.
+    pub pending_change: Option<Box<approvals::ApprovalDto>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -359,7 +361,11 @@ fn default_policy() -> ChildPolicyDto {
     }
 }
 
-async fn policy_response(db: &impl ConnectionTrait, account: &accounts::Model) -> ApiResult<ChildPolicyResponse> {
+async fn policy_response(
+    db: &impl ConnectionTrait,
+    account: &accounts::Model,
+    viewer: &[Uuid],
+) -> ApiResult<ChildPolicyResponse> {
     let policy = child_account_policies::Entity::find_by_id(account.id)
         .one(db)
         .await?
@@ -387,6 +393,7 @@ async fn policy_response(db: &impl ConnectionTrait, account: &accounts::Model) -
         beneficiary_age: beneficiary.and_then(|p| p.birth_date).map(|b| age_on(b, Utc::now().date_naive())),
         beneficiary: beneficiary.map(PersonRef::from),
         guardians: guardian_ids.iter().filter_map(|id| people.get(id)).map(PersonRef::from).collect(),
+        pending_change: approvals::pending_for(db, account.id, ACTION_CHILD_POLICY, viewer).await?.map(Box::new),
     })
 }
 
@@ -400,15 +407,17 @@ async fn get_policy(
     if ctx.account.kind != "child" {
         return Err(ApiError::NotFound("child policy"));
     }
-    Ok(Json(policy_response(&state.db, &ctx.account).await?))
+    Ok(Json(policy_response(&state.db, &ctx.account, &[ctx.person_id()]).await?))
 }
 
+/// With one live guardian the policy applies at once (200); with more, every guardian must approve (202 with the
+/// approval request, applied by [`apply_policy`] when the last one signs).
 async fn put_policy(
     State(state): State<AppState>,
     user: AuthUser,
     Path(account_id): Path<Uuid>,
     Json(req): Json<ChildPolicyDto>,
-) -> ApiResult<Json<ChildPolicyResponse>> {
+) -> ApiResult<Outcome<ChildPolicyResponse>> {
     req.validate()?;
     if req.beneficiary_view_age > req.transfer_age {
         return Err(invalid("beneficiaryViewAge", "range", "cannot be after the transfer age"));
@@ -426,7 +435,34 @@ async fn put_policy(
     ctx.require(Permission::AccountManage)?;
     ctx.require_writable()?;
 
-    let existing = child_account_policies::Entity::find_by_id(account_id).one(&txn).await?;
+    let guardians = holders(&txn, account_id).await?;
+    if guardians.len() > 1 {
+        let request = approvals::create(
+            &txn,
+            &ctx,
+            &user,
+            NewRequest {
+                action: ACTION_CHILD_POLICY,
+                subject_id: None,
+                payload: serde_json::json!({ "policy": req }),
+                approvers: guardians.iter().map(|(_, p)| p.id).collect(),
+                summary: format!("Nuove regole per il conto {}", ctx.account.name),
+            },
+        )
+        .await?;
+        txn.commit().await?;
+        return Ok(Outcome::pending(request));
+    }
+    apply_policy(&txn, &ctx, &req).await?;
+    let out = policy_response(&txn, &ctx.account, &[ctx.person_id()]).await?;
+    txn.commit().await?;
+    Ok(Outcome::Applied(out))
+}
+
+/// Write the child-account policy (upsert) and record it in the audit log.
+pub async fn apply_policy(db: &impl ConnectionTrait, ctx: &authz::AccountCtx, req: &ChildPolicyDto) -> ApiResult<()> {
+    let account_id = ctx.account_id();
+    let existing = child_account_policies::Entity::find_by_id(account_id).one(db).await?;
     let before = existing.clone();
     let model = child_account_policies::ActiveModel {
         account_id: Set(account_id),
@@ -438,14 +474,12 @@ async fn put_policy(
         monthly_contribution: Set(req.monthly_contribution),
     };
     if existing.is_some() {
-        model.update(&txn).await?
+        model.update(db).await?
     } else {
-        model.insert(&txn).await?
+        model.insert(db).await?
     };
-    Event::on(&ctx, "child_policy.updated", Some(account_id)).before(before).after(&req).record(&txn).await?;
-    let out = policy_response(&txn, &ctx.account).await?;
-    txn.commit().await?;
-    Ok(Json(out))
+    Event::on(ctx, "child_policy.updated", Some(account_id)).before(before).after(req).record(db).await?;
+    Ok(())
 }
 
 // ---------- audit ----------

@@ -90,13 +90,14 @@ async fn submit(
         .await?;
     }
 
-    let plan = if pending == 0 {
-        put_in_force(&txn, plan).await?
-    } else {
-        let mut am = plan.into_active_model();
+    let mut am = plan.into_active_model();
+    am.submitted_by = Set(Some(ctx.person_id()));
+    am.submitted_at = Set(Some(now.into()));
+    if pending > 0 {
         am.status = Set("pending_approval".into());
-        am.update(&txn).await?
-    };
+    }
+    let plan = am.update(&txn).await?;
+    let plan = if pending == 0 { put_in_force(&txn, plan).await? } else { plan };
     audit::Event::on(&ctx, "plan.submitted", Some(plan.id))
         .after(json!({ "status": plan.status, "approvers": approvers.len(), "pending": pending }))
         .record(&txn)
@@ -195,7 +196,8 @@ async fn withdraw(
     ctx.require_writable()?;
     let plan = find_plan(&state.db, account_id, plan_id).await?;
     require_status(&plan, "pending_approval")?;
-    if plan.created_by != Some(ctx.person_id()) {
+    // Versions submitted before `submitted_by` existed fall back to their creator.
+    if plan.submitted_by.or(plan.created_by) != Some(ctx.person_id()) {
         return Err(ApiError::forbidden("only the submitter can withdraw"));
     }
     let txn = state.db.begin().await?;
