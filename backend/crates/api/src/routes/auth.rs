@@ -194,6 +194,7 @@ async fn register(
         totp_enabled: Set(false),
         created_at: Set(now.into()),
         updated_at: Set(now.into()),
+        ..Default::default()
     }
     .insert(&txn)
     .await?;
@@ -458,6 +459,7 @@ async fn open_session(
         last_seen_at: Set(now.into()),
         expires_at: Set((now + state.config.refresh_token_ttl).into()),
         revoked_at: Set(None),
+        ..Default::default()
     }
     .insert(db)
     .await?;

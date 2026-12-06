@@ -210,6 +210,7 @@ pub async fn insert(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<
                 note: Set(Some(note.into())),
                 created_by: Set(Some(creator)),
                 created_at: Set(at(day, 20, 0)),
+                ..Default::default()
             })
             .collect();
         goal_contributions::Entity::insert_many(rows).exec_without_returning(db).await?;

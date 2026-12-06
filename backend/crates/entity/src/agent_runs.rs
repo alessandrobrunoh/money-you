@@ -22,10 +22,28 @@ pub struct Model {
     pub cost_eur: Decimal,
     #[sea_orm(column_type = "Text", nullable)]
     pub conclusion: Option<String>,
+    pub account_id: Option<Uuid>,
+    pub automation_id: Option<Uuid>,
+    #[sea_orm(
+        belongs_to,
+        from = "account_id",
+        to = "id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    pub accounts: BelongsTo<Option<super::accounts::Entity>>,
     #[sea_orm(has_many)]
     pub agent_run_sources: HasMany<super::agent_run_sources::Entity>,
     #[sea_orm(has_many)]
     pub agent_run_steps: HasMany<super::agent_run_steps::Entity>,
+    #[sea_orm(
+        belongs_to,
+        from = "automation_id",
+        to = "id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    pub automations: BelongsTo<Option<super::automations::Entity>>,
     #[sea_orm(
         belongs_to,
         from = "household_id",

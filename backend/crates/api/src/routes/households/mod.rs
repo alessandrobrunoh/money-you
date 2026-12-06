@@ -9,6 +9,7 @@ mod accounts;
 mod approvals;
 mod household;
 mod invitations;
+pub mod jobs;
 mod members;
 mod notifications;
 mod preferences;

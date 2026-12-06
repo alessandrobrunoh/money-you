@@ -274,6 +274,7 @@ async fn add_item(
         transaction_id: Set(None),
         done_at: Set(None),
         sort: Set(sort),
+        ..Default::default()
     }
     .insert(&txn)
     .await?;
@@ -382,6 +383,7 @@ pub(super) async fn open_current(state: &AppState, account_id: Uuid) -> ApiResul
             transaction_id: Set(None),
             done_at: Set(None),
             sort: Set(sort as i32),
+            ..Default::default()
         }
         .insert(&txn)
         .await?;
@@ -499,6 +501,8 @@ mod tests {
             transaction_id: None,
             done_at: None,
             sort: 0,
+            holding_id: None,
+            goal_id: None,
         }
     }
 

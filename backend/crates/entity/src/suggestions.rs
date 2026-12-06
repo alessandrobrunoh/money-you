@@ -25,6 +25,7 @@ pub struct Model {
     pub resolved_by: Option<Uuid>,
     pub resolved_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
+    pub ignored_until: Option<DateTimeWithTimeZone>,
     #[sea_orm(
         belongs_to,
         from = "account_id",

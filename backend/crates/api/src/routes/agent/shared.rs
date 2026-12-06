@@ -36,6 +36,7 @@ pub fn default_settings(household_id: Uuid) -> agent_settings::ActiveModel {
         autonomy: Set("propose".into()),
         paused_until: Set(None),
         updated_at: Set(Utc::now().into()),
+        ..Default::default()
     }
 }
 

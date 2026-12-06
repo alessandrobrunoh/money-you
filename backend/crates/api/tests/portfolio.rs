@@ -54,6 +54,7 @@ async fn instrument(app: &TestApp, seed: Seed<'_>) -> instruments::Model {
         default_category: Set(seed.category.map(Into::into)),
         tax_regime: Set(seed.regime.into()),
         created_at: Set(Utc::now().into()),
+        ..Default::default()
     }
     .insert(&app.db)
     .await
@@ -113,6 +114,7 @@ async fn active_plan(app: &TestApp, user: &Client<'_>, targets: &[(&str, Decimal
         based_on_id: Set(None),
         created_by: Set(Some(user.person_id)),
         created_at: Set(Utc::now().into()),
+        ..Default::default()
     }
     .insert(&app.db)
     .await

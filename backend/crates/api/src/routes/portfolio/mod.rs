@@ -22,6 +22,7 @@ mod categories;
 mod connections;
 mod holdings_routes;
 mod imports;
+pub mod jobs;
 mod recurring;
 mod summary;
 mod taxes;

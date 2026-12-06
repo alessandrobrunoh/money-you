@@ -56,15 +56,11 @@ pub struct Model {
     #[sea_orm(has_many)]
     pub invitations: HasMany<super::invitations::Entity>,
     #[sea_orm(has_many)]
-    pub memory_entries: HasMany<super::memory_entries::Entity>,
-    #[sea_orm(has_many)]
     pub notifications: HasMany<super::notifications::Entity>,
     #[sea_orm(has_many)]
     pub ownership_shares: HasMany<super::ownership_shares::Entity>,
     #[sea_orm(has_many)]
     pub plan_approvals: HasMany<super::plan_approvals::Entity>,
-    #[sea_orm(has_many)]
-    pub plan_versions: HasMany<super::plan_versions::Entity>,
     #[sea_orm(has_many)]
     pub suggestions: HasMany<super::suggestions::Entity>,
     #[sea_orm(has_many)]

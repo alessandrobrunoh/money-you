@@ -20,6 +20,7 @@ pub struct Model {
     #[sea_orm(column_type = "Decimal(Some((5, 4)))")]
     pub confidence: Decimal,
     pub created_at: DateTimeWithTimeZone,
+    pub created_by: Option<Uuid>,
     #[sea_orm(
         belongs_to,
         from = "household_id",
@@ -30,12 +31,22 @@ pub struct Model {
     pub households: BelongsTo<super::households::Entity>,
     #[sea_orm(
         belongs_to,
+        relation_enum = "Persons2",
+        from = "created_by",
+        to = "id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    pub persons_2: BelongsTo<Option<super::persons::Entity>>,
+    #[sea_orm(
+        belongs_to,
+        relation_enum = "Persons1",
         from = "person_id",
         to = "id",
         on_update = "NoAction",
         on_delete = "Cascade"
     )]
-    pub persons: BelongsTo<Option<super::persons::Entity>>,
+    pub persons_1: BelongsTo<Option<super::persons::Entity>>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

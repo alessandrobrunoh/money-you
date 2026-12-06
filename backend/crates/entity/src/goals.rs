@@ -43,6 +43,8 @@ pub struct Model {
     pub goal_contributions: HasMany<super::goal_contributions::Entity>,
     #[sea_orm(has_many)]
     pub goal_funding_sources: HasMany<super::goal_funding_sources::Entity>,
+    #[sea_orm(has_many)]
+    pub monthly_run_items: HasMany<super::monthly_run_items::Entity>,
     #[sea_orm(
         belongs_to,
         from = "created_by",

@@ -18,6 +18,8 @@ pub struct Model {
     pub autonomy: String,
     pub paused_until: Option<DateTimeWithTimeZone>,
     pub updated_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text")]
+    pub timezone: String,
     #[sea_orm(
         belongs_to,
         from = "household_id",

@@ -26,6 +26,8 @@ pub struct Model {
     pub transaction_id: Option<Uuid>,
     pub done_at: Option<DateTimeWithTimeZone>,
     pub sort: i32,
+    pub holding_id: Option<Uuid>,
+    pub goal_id: Option<Uuid>,
     #[sea_orm(
         belongs_to,
         from = "category_id",
@@ -34,6 +36,24 @@ pub struct Model {
         on_delete = "SetNull"
     )]
     pub asset_categories: BelongsTo<Option<super::asset_categories::Entity>>,
+    #[sea_orm(has_many)]
+    pub goal_contributions: HasMany<super::goal_contributions::Entity>,
+    #[sea_orm(
+        belongs_to,
+        from = "goal_id",
+        to = "id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    pub goals: BelongsTo<Option<super::goals::Entity>>,
+    #[sea_orm(
+        belongs_to,
+        from = "holding_id",
+        to = "id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    pub holdings: BelongsTo<Option<super::holdings::Entity>>,
     #[sea_orm(
         belongs_to,
         from = "run_id",

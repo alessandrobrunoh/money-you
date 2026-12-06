@@ -28,6 +28,8 @@ pub struct Model {
     pub based_on_id: Option<Uuid>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
+    pub submitted_by: Option<Uuid>,
+    pub submitted_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(
         belongs_to,
         from = "account_id",
@@ -40,12 +42,22 @@ pub struct Model {
     pub monthly_runs: HasMany<super::monthly_runs::Entity>,
     #[sea_orm(
         belongs_to,
+        relation_enum = "Persons2",
         from = "created_by",
         to = "id",
         on_update = "NoAction",
         on_delete = "SetNull"
     )]
-    pub persons: BelongsTo<Option<super::persons::Entity>>,
+    pub persons_2: BelongsTo<Option<super::persons::Entity>>,
+    #[sea_orm(
+        belongs_to,
+        relation_enum = "Persons1",
+        from = "submitted_by",
+        to = "id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    pub persons_1: BelongsTo<Option<super::persons::Entity>>,
     #[sea_orm(has_many)]
     pub plan_approvals: HasMany<super::plan_approvals::Entity>,
     #[sea_orm(has_many)]

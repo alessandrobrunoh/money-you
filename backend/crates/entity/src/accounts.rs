@@ -27,6 +27,8 @@ pub struct Model {
     #[sea_orm(has_many)]
     pub account_grants: HasMany<super::account_grants::Entity>,
     #[sea_orm(has_many)]
+    pub agent_runs: HasMany<super::agent_runs::Entity>,
+    #[sea_orm(has_many)]
     pub approval_requests: HasMany<super::approval_requests::Entity>,
     #[sea_orm(has_many)]
     pub asset_categories: HasMany<super::asset_categories::Entity>,

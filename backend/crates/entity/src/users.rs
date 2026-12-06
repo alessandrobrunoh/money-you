@@ -17,6 +17,10 @@ pub struct Model {
     pub totp_enabled: bool,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    pub failed_login_count: i32,
+    pub locked_until: Option<DateTimeWithTimeZone>,
+    #[sea_orm(has_many)]
+    pub auth_tokens: HasMany<super::auth_tokens::Entity>,
     #[sea_orm(has_many)]
     pub households: HasMany<super::households::Entity>,
     #[sea_orm(has_many)]

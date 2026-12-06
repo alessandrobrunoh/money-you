@@ -157,6 +157,7 @@ async fn apply(
             transaction_id: Set(None),
             done_at: Set(None),
             sort: Set(sort),
+            ..Default::default()
         }
         .insert(&txn)
         .await?;

@@ -22,6 +22,23 @@ pub struct Config {
     pub run_migrations: bool,
     /// Insert the demo household from the mockups when the database is empty (`SEED_DEMO`, default false).
     pub seed_demo: bool,
+    /// Public URL of the web app, used in links sent by email (`PUBLIC_APP_URL`, default the Angular dev server).
+    pub public_app_url: String,
+    /// Run the background scheduler in this process (`JOBS_ENABLED`, default true).
+    pub jobs_enabled: bool,
+    /// Where quotes come from (`PRICE_PROVIDER`): `none` (default), `demo` (deterministic walk) or `coingecko`.
+    pub price_provider: String,
+    /// The agent's reasoning engine (`AI_PROVIDER`): `mock` (default) or `anthropic`.
+    pub ai_provider: String,
+    /// API key for the `anthropic` provider (`ANTHROPIC_API_KEY`).
+    pub anthropic_api_key: Option<String>,
+    /// Model id for the `anthropic` provider (`AI_MODEL`).
+    pub ai_model: String,
+    /// SMTP server for outgoing email, e.g. `smtps://user:pass@smtp.example.com` (`SMTP_URL`). Unset: emails are
+    /// only logged and kept in `outbox_emails`.
+    pub smtp_url: Option<String>,
+    /// Sender address (`MAIL_FROM`).
+    pub mail_from: String,
 }
 
 impl Config {
@@ -44,7 +61,37 @@ impl Config {
                 .collect(),
             run_migrations: parse_or("RUN_MIGRATIONS", true)?,
             seed_demo: parse_or("SEED_DEMO", false)?,
+            public_app_url: env_or("PUBLIC_APP_URL", "http://localhost:4200").trim_end_matches('/').to_owned(),
+            jobs_enabled: parse_or("JOBS_ENABLED", true)?,
+            price_provider: env_or("PRICE_PROVIDER", "none"),
+            ai_provider: env_or("AI_PROVIDER", "mock"),
+            anthropic_api_key: std::env::var("ANTHROPIC_API_KEY").ok().filter(|k| !k.is_empty()),
+            ai_model: env_or("AI_MODEL", "claude-sonnet-5-5"),
+            smtp_url: std::env::var("SMTP_URL").ok().filter(|u| !u.is_empty()),
+            mail_from: env_or("MAIL_FROM", "Money You <no-reply@money-you.app>"),
         })
+    }
+
+    /// A configuration for tests: no jobs, no external providers, emails only logged.
+    pub fn for_tests(database_url: impl Into<String>) -> Self {
+        Self {
+            addr: "127.0.0.1:0".parse().expect("valid address"),
+            database_url: database_url.into(),
+            jwt_secret: "test-secret-test-secret-test-secret!".into(),
+            access_token_ttl: Duration::from_secs(900),
+            refresh_token_ttl: Duration::from_secs(86_400),
+            cors_origins: vec!["http://localhost:4200".into()],
+            run_migrations: false,
+            seed_demo: false,
+            public_app_url: "http://localhost:4200".into(),
+            jobs_enabled: false,
+            price_provider: "none".into(),
+            ai_provider: "mock".into(),
+            anthropic_api_key: None,
+            ai_model: "claude-sonnet-5-5".into(),
+            smtp_url: None,
+            mail_from: "Money You <no-reply@money-you.app>".into(),
+        }
     }
 }
 

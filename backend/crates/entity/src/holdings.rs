@@ -65,6 +65,8 @@ pub struct Model {
         on_delete = "NoAction"
     )]
     pub instruments: BelongsTo<Option<super::instruments::Entity>>,
+    #[sea_orm(has_many)]
+    pub monthly_run_items: HasMany<super::monthly_run_items::Entity>,
     #[sea_orm(
         belongs_to,
         from = "platform_id",

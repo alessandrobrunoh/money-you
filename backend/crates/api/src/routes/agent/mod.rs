@@ -12,6 +12,7 @@ use crate::state::AppState;
 mod automations;
 mod chat;
 pub mod engine;
+pub mod jobs;
 mod memory;
 mod news;
 mod reports;

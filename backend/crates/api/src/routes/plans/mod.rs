@@ -28,6 +28,7 @@ use crate::{
     state::AppState,
 };
 
+pub mod jobs;
 mod lifecycle;
 mod monthly;
 mod rebalance;

@@ -38,6 +38,7 @@ async fn seed(app: &common::TestApp) -> (platforms::Model, instruments::Model) {
         default_category: Set(Some("etf-core".into())),
         tax_regime: Set("standard".into()),
         created_at: Set(Utc::now().into()),
+        ..Default::default()
     }
     .insert(&app.db)
     .await

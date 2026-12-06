@@ -293,6 +293,7 @@ async fn create(
         based_on_id: Set(base.as_ref().map(|b| b.id)),
         created_by: Set(Some(ctx.person_id())),
         created_at: Set(Utc::now().into()),
+        ..Default::default()
     }
     .insert(&txn)
     .await?;

@@ -28,6 +28,10 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub tax_regime: String,
     pub created_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub price_source: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub price_source_id: Option<String>,
     #[sea_orm(has_many)]
     pub holdings: HasMany<super::holdings::Entity>,
     #[sea_orm(has_many)]

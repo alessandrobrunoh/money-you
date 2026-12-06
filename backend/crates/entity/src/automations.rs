@@ -33,6 +33,8 @@ pub struct Model {
         on_delete = "Cascade"
     )]
     pub accounts: BelongsTo<Option<super::accounts::Entity>>,
+    #[sea_orm(has_many)]
+    pub agent_runs: HasMany<super::agent_runs::Entity>,
     #[sea_orm(
         belongs_to,
         from = "household_id",

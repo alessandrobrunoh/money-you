@@ -31,6 +31,7 @@ async fn insert_active_plan(app: &TestApp, account_id: Uuid, monthly_amount: i64
         based_on_id: Set(None),
         created_by: Set(None),
         created_at: Set(Utc::now().into()),
+        ..Default::default()
     }
     .insert(&app.db)
     .await

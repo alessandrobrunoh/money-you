@@ -182,6 +182,7 @@ async fn user(db: &impl ConnectionTrait, email: &str, hash: &str, created: Naive
         totp_enabled: Set(false),
         created_at: Set(created),
         updated_at: Set(created),
+        ..Default::default()
     }
     .insert(db)
     .await?

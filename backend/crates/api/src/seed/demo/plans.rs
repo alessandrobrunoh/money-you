@@ -374,6 +374,7 @@ pub async fn insert_versions(db: &impl ConnectionTrait, ctx: &mut Ctx<'_>) -> an
             based_on_id: Set(based_on),
             created_by: Set(Some(ctx.person(v.author)?)),
             created_at: Set(at(v.created, 21, 0)),
+            ..Default::default()
         }
         .insert(db)
         .await?;
@@ -476,6 +477,7 @@ pub async fn insert_runs(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Re
                 transaction_id: Set(transaction_id),
                 done_at: Set((state == "done").then(|| at(day.min(TODAY), 9, 30))),
                 sort: Set(sort as i32),
+                ..Default::default()
             }
             .insert(db)
             .await?;

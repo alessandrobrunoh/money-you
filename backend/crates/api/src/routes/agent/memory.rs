@@ -123,6 +123,7 @@ async fn create(
         source: Set(if household_wide { author_tag(scope.person_id()) } else { "user".into() }),
         confidence: Set(Decimal::ONE),
         created_at: Set(Utc::now().into()),
+        created_by: Set(Some(scope.person_id())),
     }
     .insert(&txn)
     .await?;

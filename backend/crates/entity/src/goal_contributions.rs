@@ -17,6 +17,7 @@ pub struct Model {
     pub note: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
+    pub monthly_run_item_id: Option<Uuid>,
     #[sea_orm(
         belongs_to,
         from = "goal_id",
@@ -25,6 +26,14 @@ pub struct Model {
         on_delete = "Cascade"
     )]
     pub goals: BelongsTo<super::goals::Entity>,
+    #[sea_orm(
+        belongs_to,
+        from = "monthly_run_item_id",
+        to = "id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    pub monthly_run_items: BelongsTo<Option<super::monthly_run_items::Entity>>,
     #[sea_orm(
         belongs_to,
         from = "created_by",

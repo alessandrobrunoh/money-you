@@ -152,6 +152,7 @@ async fn settings(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()
         autonomy: Set("propose".into()),
         paused_until: Set(None),
         updated_at: Set(ts(date(2026, 10, 12), 21, 0)),
+        ..Default::default()
     }
     .insert(db)
     .await?;
@@ -421,6 +422,7 @@ async fn run(
         finished_at: Set(Some(start + chrono::Duration::seconds(seconds))),
         cost_eur: Set(cost),
         conclusion: Set(Some(conclusion.into())),
+        ..Default::default()
     }
     .insert(db)
     .await?;
@@ -869,6 +871,7 @@ async fn memory(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()> 
             source: Set(source.into()),
             confidence: Set(confidence),
             created_at: Set(ts(day, 21, 0)),
+            created_by: Set(Some(papa)),
         }
         .insert(db)
         .await?;
@@ -975,6 +978,7 @@ async fn suggestions(db: &impl ConnectionTrait, ctx: &Ctx<'_>, runs: &RunIds, n:
             resolved_by: Set(resolved.map(|_| papa)),
             resolved_at: Set(resolved.map(|d| ts(d, 20, 15))),
             created_at: Set(ts(created, 7, 5)),
+            ..Default::default()
         }
         .insert(db)
         .await?;

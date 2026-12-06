@@ -237,6 +237,7 @@ pub async fn execute(db: &DatabaseConnection, scope: &AgentScope, spec: RunSpec<
                 finished_at: Set(Some(Utc::now().into())),
                 cost_eur: Set(Decimal::ZERO),
                 conclusion: Set(Some("Il giro non è riuscito: riprova più tardi.".into())),
+                ..Default::default()
             }
             .insert(&txn)
             .await?
@@ -284,6 +285,7 @@ async fn record_outcome(
         finished_at: Set(Some(Utc::now().into())),
         cost_eur: Set(outcome.cost_eur),
         conclusion: Set(Some(outcome.conclusion.clone())),
+        ..Default::default()
     }
     .insert(txn)
     .await?;
@@ -386,6 +388,7 @@ async fn record_outcome(
                     resolved_by: Set(None),
                     resolved_at: Set(None),
                     created_at: Set(Utc::now().into()),
+                    ..Default::default()
                 }
                 .insert(txn)
                 .await?;

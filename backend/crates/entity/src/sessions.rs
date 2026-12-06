@@ -24,6 +24,8 @@ pub struct Model {
     pub last_seen_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,
     pub revoked_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub previous_refresh_token_hash: Option<String>,
     #[sea_orm(
         belongs_to,
         from = "user_id",

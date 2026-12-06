@@ -3,8 +3,6 @@
 
 #![allow(dead_code)]
 
-use std::time::Duration;
-
 use api::{config::Config, state::AppState};
 use axum::{
     Router,
@@ -27,24 +25,24 @@ pub fn database_url() -> String {
 pub struct TestApp {
     pub router: Router,
     pub db: DatabaseConnection,
+    /// The state behind the router, for calling services and background jobs directly.
+    pub state: AppState,
 }
 
 impl TestApp {
     pub async fn new() -> Self {
+        Self::with_config(|_| {}).await
+    }
+
+    /// Like [`TestApp::new`], adjusting the test configuration first (see `Config::for_tests`).
+    pub async fn with_config(adjust: impl FnOnce(&mut Config)) -> Self {
         let db = Database::connect(database_url()).await.expect("connect to test database");
         MIGRATED.get_or_init(|| async { Migrator::up(&db, None).await.expect("migrate test database") }).await;
-        let config = Config {
-            addr: "127.0.0.1:0".parse().unwrap(),
-            database_url: database_url(),
-            jwt_secret: "test-secret-test-secret-test-secret!".into(),
-            access_token_ttl: Duration::from_secs(900),
-            refresh_token_ttl: Duration::from_secs(86_400),
-            cors_origins: vec!["http://localhost:4200".into()],
-            run_migrations: false,
-            seed_demo: false,
-        };
-        let router = api::app::router(AppState::new(db.clone(), config));
-        Self { router, db }
+        let mut config = Config::for_tests(database_url());
+        adjust(&mut config);
+        let state = AppState::new(db.clone(), config);
+        let router = api::app::router(state.clone());
+        Self { router, db, state }
     }
 
     /// Send a request; returns the status and the JSON body (`Null` when empty).

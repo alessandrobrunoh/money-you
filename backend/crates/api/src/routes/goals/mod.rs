@@ -551,6 +551,7 @@ async fn contribute(
         note: Set(req.note.filter(|n| !n.trim().is_empty())),
         created_by: Set(Some(ctx.person_id())),
         created_at: Set(Utc::now().into()),
+        ..Default::default()
     }
     .insert(&txn)
     .await?;
