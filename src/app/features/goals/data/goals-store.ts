@@ -16,7 +16,11 @@ import {
   isApprovalRequest,
 } from './goals.dto';
 
-/** Result of a write: applied now, or turned into an approval request (202) other holders must sign. */
+/**
+ * Result of a write: applied now, or turned into an approval request (202) other holders must sign. The goal
+ * endpoints apply at once today (`routes/goals` never answers 202); the pending branch is kept as a harmless guard in
+ * case goal changes on joint accounts start requiring signatures.
+ */
 export type GoalWrite<T> = { kind: 'applied'; value: T } | { kind: 'pending'; request: ApprovalRequestDto };
 
 function outcome<T>(body: T | ApprovalRequestDto): GoalWrite<T> {
