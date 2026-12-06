@@ -220,8 +220,11 @@ export class AllocationDetailPage {
     const s = this.suggestion();
     const key = this.cat().id;
     if (!s || this.applied().has(key)) return;
-    await this.suggestions.apply(s);
+    const res = await this.suggestions.apply(s);
     this.applied.update((m) => new Map(m).set(key, s));
+    // Like Home (2.1): nothing is executed by the server, so open the screen where the change is completed,
+    // unless the suggestion was already carried out (added to this month's plan).
+    if (s.kind !== 'add_to_monthly_run') void this.router.navigateByUrl(res.nextStep.link);
   }
 
   protected openMenuItem(item: MenuItem<string>): void {
