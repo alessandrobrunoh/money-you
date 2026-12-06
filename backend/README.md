@@ -1,0 +1,50 @@
+# Money You — backend
+
+Rust API for Money You: Axum 0.8, SeaORM 2, PostgreSQL 17. Architecture and decisions:
+[`docs/06-architettura-backend.md`](../docs/06-architettura-backend.md); domain model:
+[`docs/04-modello-dominio.md`](../docs/04-modello-dominio.md).
+
+```
+backend/
+├── crates/
+│   ├── api/         # HTTP API (binary `money-you-api`)
+│   ├── entity/      # SeaORM entities, generated from the schema
+│   └── migration/   # schema: plain SQL per bounded context in sql/, wrapped as SeaORM migrations
+├── docker-compose.yml
+└── .env.example
+```
+
+## Run it
+
+```sh
+cd backend
+docker compose up -d postgres          # or any PostgreSQL 17
+cp .env.example .env                   # set JWT_SECRET
+cargo run -p api                       # migrates, seeds the demo household (SEED_DEMO=true), listens on :8080
+curl localhost:8080/api/v1/health
+```
+
+The Angular dev server (`npm start` at the repo root, port 4200) is already allowed by `CORS_ORIGINS`.
+
+## Schema changes
+
+1. Add `crates/migration/sql/NNN_name.up.sql` and `.down.sql`, register them in `crates/migration/src/lib.rs`.
+2. Apply: `cargo run -p migration -- up` (`down`, `fresh`, `status` also work).
+3. Regenerate entities from the migrated database:
+
+   ```sh
+   sea-orm-cli generate entity -u "$DATABASE_URL" -o crates/entity/src -l \
+     --entity-format dense --with-serde serialize --date-time-crate chrono
+   ```
+
+Never edit generated entities by hand; change the SQL and regenerate.
+
+## Tests
+
+```sh
+cargo test -p api                      # unit + integration tests
+```
+
+Integration tests run the real router against PostgreSQL (`TEST_DATABASE_URL`, default
+`postgres://postgres@127.0.0.1:54329/money_you`). Each test registers fresh users, so tests do not interfere and
+the database does not need resetting.
