@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
-import { InstrumentType } from '../../data/instruments.mock';
+import { InstrumentType } from '../../data/instruments';
 
 export interface CategoryTile {
   type: InstrumentType;

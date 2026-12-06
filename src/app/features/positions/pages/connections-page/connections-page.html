@@ -1,67 +1,118 @@
-<mu-top-app-bar variant="large" title="Collegamenti" [subtitle]="subtitle" />
+<mu-top-app-bar variant="large" title="Collegamenti" [subtitle]="loaded() ? subtitle() : ''" />
 
 <mu-page [gap]="12" fab>
-  <!-- Kraken: read-only API key with its permissions -->
-  <mu-card [radius]="32">
-    <mu-media [title]="kraken.name" [subtitle]="kraken.detail" titleSize="m">
-      <mu-avatar leading initials="K" shape="cookie" tone="primary" filled [size]="52" label="Kraken" />
-      <mu-badge trailing tone="success" icon="sync">{{ kraken.lastSync }}</mu-badge>
-    </mu-media>
-    <mu-list class="permissions" surface="lowest" [radius]="16" aria-label="Permessi della chiave Kraken">
-      @for (p of kraken.permissions; track p.label) {
-        <mu-list-item [headline]="p.label" headlineStyle="dense">
-          <mu-list-icon
-            leading
-            [icon]="p.granted ? 'check' : 'close'"
-            [tone]="p.granted ? 'success' : 'error'"
-            [size]="28"
-          />
-          <span class="mu-visually-hidden">{{ p.granted ? 'consentito' : 'non consentito' }}</span>
-        </mu-list-item>
-      }
-    </mu-list>
-    <mu-callout tone="success" variant="plain" icon="verified_user">Verificato: la chiave non può muovere soldi</mu-callout>
-  </mu-card>
+  @if (error(); as message) {
+    <mu-callout tone="error" icon="error" role="alert">{{ message }}</mu-callout>
+  }
 
-  <!-- Revolut: PSD2 consent close to expiry -->
-  <mu-card [radius]="32">
-    <mu-media [title]="revolut.name" [subtitle]="revolut.detail" titleSize="m">
-      <mu-avatar leading initials="R" shape="square" tone="inverse" [size]="52" label="Revolut" />
-      @if (consentLeft() > 30) {
-        <mu-badge trailing tone="success" icon="check">Rinnovato</mu-badge>
-      } @else {
-        <button trailing mu-button (click)="renewConsent()">Rinnova</button>
+  @for (c of cards(); track c.id) {
+    @switch (c.variant) {
+      @case ('api') {
+        <!-- read-only API key (or public wallet address) with its permissions -->
+        <mu-card [radius]="32">
+          <mu-media [title]="c.name" [subtitle]="c.detail" titleSize="m">
+            <mu-platform-avatar leading [mark]="c.mark" [size]="52" [label]="c.name" />
+            @if (c.problem) {
+              <mu-badge trailing tone="error" icon="sync_problem">Da ricollegare</mu-badge>
+            } @else {
+              <mu-badge trailing tone="success" icon="sync">{{ c.lastSync }}</mu-badge>
+            }
+          </mu-media>
+          <mu-list class="permissions" surface="lowest" [radius]="16" [attr.aria-label]="'Permessi della chiave ' + c.name">
+            @for (p of c.permissions; track p.label) {
+              <mu-list-item [headline]="p.label" headlineStyle="dense">
+                <mu-list-icon
+                  leading
+                  [icon]="p.granted ? 'check' : 'close'"
+                  [tone]="p.granted ? 'success' : 'error'"
+                  [size]="28"
+                />
+                <span class="mu-visually-hidden">{{ p.granted ? 'consentito' : 'non consentito' }}</span>
+              </mu-list-item>
+            }
+          </mu-list>
+          @if (c.verified) {
+            <mu-callout tone="success" variant="plain" icon="verified_user">Verificato: la chiave non può muovere soldi</mu-callout>
+          }
+          @if (canWrite()) {
+            <ng-container *ngTemplateOutlet="disconnectButton; context: { $implicit: c }" />
+          }
+        </mu-card>
       }
-    </mu-media>
-    <div class="consent">
-      <div class="consent-row">
-        <span class="mu-body-s" [class.mu-text-warning]="consentLeft() <= 30" [class.mu-text-success]="consentLeft() > 30">
-          Consenso scade tra {{ consentLeft() }} giorni
-        </span>
-        <span class="mu-label-s mu-text-variant">{{ consentElapsed() }} / {{ revolut.consentDays }} gg</span>
-      </div>
-      <mu-progress-bar
-        wavy
-        [value]="consentElapsed()"
-        [max]="revolut.consentDays"
-        [color]="consentLeft() <= 30 ? 'var(--mu-warning)' : 'var(--mu-success)'"
-        [trackColor]="consentLeft() <= 30 ? 'var(--mu-warning-container)' : 'var(--mu-success-container)'"
-        ariaLabel="Durata del consenso PSD2"
-        [valueText]="consentElapsed() + ' giorni su ' + revolut.consentDays"
-      />
-    </div>
-  </mu-card>
-
-  <!-- Trade Republic: manual import, data stale -->
-  <mu-card tone="warning" [radius]="32" [gap]="12">
-    <mu-media [title]="tradeRepublic.name" [subtitle]="tradeRepublic.detail" titleSize="m">
-      <mu-avatar leading initials="T" shape="flower" tone="tertiary" [size]="52" label="Trade Republic" />
-      <a trailing mu-button icon="upload_file" routerLink="/positions/import">Importa</a>
-    </mu-media>
-    <mu-callout tone="warning" variant="plain" icon="schedule">
-      <span class="on-warning">Ultimo import {{ tradeRepublic.daysSinceImport }} giorni fa · dati non aggiornati</span>
-    </mu-callout>
-  </mu-card>
+      @case ('psd2') {
+        <!-- PSD2 consent and its expiry -->
+        <mu-card [radius]="32">
+          <mu-media [title]="c.name" [subtitle]="c.detail" titleSize="m">
+            <mu-platform-avatar leading [mark]="c.mark" [size]="52" [label]="c.name" />
+            @if (c.consentLeft > warningDays && !c.problem) {
+              <mu-badge trailing tone="success" icon="check">Attivo</mu-badge>
+            } @else if (canWrite()) {
+              <button trailing mu-button [disabled]="busy() === c.id" (click)="renewConsent(c)">Rinnova</button>
+            } @else {
+              <mu-badge trailing tone="warning" icon="schedule">In scadenza</mu-badge>
+            }
+          </mu-media>
+          <div class="consent">
+            <div class="consent-row">
+              <span
+                class="mu-body-s"
+                [class.mu-text-warning]="c.consentLeft <= warningDays"
+                [class.mu-text-success]="c.consentLeft > warningDays"
+              >
+                @if (c.consentLeft > 0) {
+                  Consenso scade tra {{ c.consentLeft }} giorni
+                } @else {
+                  Consenso scaduto
+                }
+              </span>
+              <span class="mu-label-s mu-text-variant">{{ c.consentElapsed }} / {{ consentDays }} gg</span>
+            </div>
+            <mu-progress-bar
+              wavy
+              [value]="c.consentElapsed"
+              [max]="consentDays"
+              [color]="c.consentLeft <= warningDays ? 'var(--mu-warning)' : 'var(--mu-success)'"
+              [trackColor]="c.consentLeft <= warningDays ? 'var(--mu-warning-container)' : 'var(--mu-success-container)'"
+              ariaLabel="Durata del consenso PSD2"
+              [valueText]="c.consentElapsed + ' giorni su ' + consentDays"
+            />
+          </div>
+          @if (canWrite()) {
+            <ng-container *ngTemplateOutlet="disconnectButton; context: { $implicit: c }" />
+          }
+        </mu-card>
+      }
+      @default {
+        <!-- manual import (CSV / screenshot): data freshness -->
+        <mu-card [tone]="c.stale ? 'warning' : 'surface'" [radius]="32" [gap]="12">
+          <mu-media [title]="c.name" [subtitle]="c.detail" titleSize="m">
+            <mu-platform-avatar leading [mark]="c.mark" [size]="52" [label]="c.name" />
+            @if (canWrite()) {
+              <a trailing mu-button icon="upload_file" routerLink="/positions/import">Importa</a>
+            }
+          </mu-media>
+          <mu-callout [tone]="c.stale ? 'warning' : 'success'" variant="plain" [icon]="c.stale ? 'schedule' : 'check'">
+            <span [class.on-warning]="c.stale">
+              @if (c.daysSinceImport === null) {
+                Nessun import ancora · dati non aggiornati
+              } @else if (c.stale) {
+                Ultimo import {{ c.daysSinceImport }} giorni fa · dati non aggiornati
+              } @else {
+                Ultimo import {{ c.lastSync }}
+              }
+            </span>
+          </mu-callout>
+          @if (canWrite()) {
+            <ng-container *ngTemplateOutlet="disconnectButton; context: { $implicit: c }" />
+          }
+        </mu-card>
+      }
+    }
+  } @empty {
+    @if (loaded()) {
+      <p class="empty mu-body-m mu-text-variant" role="status">Nessuna piattaforma collegata.</p>
+    }
+  }
 
   <mu-list>
     <a
@@ -77,3 +128,18 @@
 </mu-page>
 
 <a mu-fab icon="link" label="Collega" float="bottom" routerLink="/connections/new"></a>
+
+<ng-template #disconnectButton let-c>
+  <button mu-button="text" size="s" icon="link_off" class="disconnect" (click)="askDisconnect(c)">Scollega</button>
+</ng-template>
+
+<mu-bottom-sheet [(open)]="sheetOpen" [title]="'Scollega ' + (confirming()?.name ?? '')">
+  <p class="mu-body-m mu-text-variant sheet-text">
+    Money You smette di aggiornare i dati da {{ confirming()?.name }}. Le posizioni restano, con il loro storico: potrai
+    aggiornarle a mano o ricollegare la piattaforma.
+  </p>
+  <ng-container actions>
+    <button mu-button="outlined" size="m" (click)="sheetOpen.set(false)">Annulla</button>
+    <button mu-button size="m" [disabled]="busy() !== null" (click)="disconnect()">Scollega</button>
+  </ng-container>
+</mu-bottom-sheet>

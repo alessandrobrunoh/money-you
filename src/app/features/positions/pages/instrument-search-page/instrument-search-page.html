@@ -15,7 +15,7 @@
           [queryParams]="{ instrument: r.instrument.id }"
           [headline]="r.instrument.name"
           [supporting]="r.caption"
-          [value]="r.instrument.price | euro: { decimals: 2 }"
+          [value]="r.price === null ? '' : (r.price | euro: { decimals: 2 })"
           valueSize="s"
           [valueSub]="r.terText"
           [valueSubTone]="r.terTone"
@@ -25,6 +25,7 @@
       }
     </mu-list>
   } @empty {
+    @if (loaded()) {
     <div class="empty" role="status">
       <span class="mu-title-m">Nessun risultato</span>
       <span class="mu-body-m mu-text-variant">
@@ -32,6 +33,7 @@
         <a routerLink="/positions/new">aggiungilo a mano</a>.
       </span>
     </div>
+    }
   }
 
   <mu-section-header title="Sapevi che esistono anche" />

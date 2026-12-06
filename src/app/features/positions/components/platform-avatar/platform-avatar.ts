@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
-import { PlatformMark } from '../../data/platforms.mock';
+import { PlatformMark } from '../../data/platforms';
 
 /** Institution logo placeholder: its initial on an expressive shape (3.1, 3.2, 3.3). */
 @Component({

@@ -1,21 +1,25 @@
 <mu-top-app-bar variant="large" leading="none" title="Posizioni" [subtitle]="updated()">
   <a mu-icon-button icon="search" label="Cerca strumento" routerLink="/positions/search"></a>
-  <button mu-icon-button icon="sync" label="Aggiorna" [class.spin]="syncing()" (click)="sync()"></button>
+  @if (canWrite()) {
+    <button mu-icon-button icon="sync" label="Aggiorna" [class.spin]="syncing()" (click)="sync()"></button>
+  }
 </mu-top-app-bar>
 
-<mu-page [gap]="12" fab>
+<mu-page [gap]="12" [fab]="canWrite()">
   <mu-card tone="primary" [radius]="32" [gap]="12">
-    <span class="mu-title-s">Totale su {{ segments.length }} piattaforme</span>
-    <span class="total">{{ total | euro: { decimals: 2 } }}</span>
-    <mu-stacked-bar [segments]="segments" ariaLabel="Ripartizione per piattaforma" />
-    <mu-legend orientation="horizontal" [items]="legend" textColor="var(--mu-on-primary-container)" />
+    <span class="mu-title-s">
+      {{ segments().length === 1 ? 'Totale su 1 piattaforma' : 'Totale su ' + segments().length + ' piattaforme' }}
+    </span>
+    <span class="total">{{ total() | euro: { decimals: 2 } }}</span>
+    <mu-stacked-bar [segments]="segments()" ariaLabel="Ripartizione per piattaforma" />
+    <mu-legend orientation="horizontal" [items]="legend()" textColor="var(--mu-on-primary-container)" />
   </mu-card>
 
-  <mu-chip-set label="Filtra per piattaforma" bleed [options]="platformOptions" [(value)]="platformFilter" />
+  <mu-chip-set label="Filtra per piattaforma" bleed [options]="platformOptions()" [(value)]="platformFilter" />
 
-  @for (g of visibleGroups(); track g.platform.id) {
-    <mu-section-header [title]="g.platform.name" [trailing]="g.total | euro: { decimals: 2 }">
-      <mu-platform-avatar leading [mark]="g.platform.mark" [size]="32" />
+  @for (g of visibleGroups(); track g.id) {
+    <mu-section-header [title]="g.name" [trailing]="g.total | euro: { decimals: 2 }">
+      <mu-platform-avatar leading [mark]="g.mark" [size]="32" />
     </mu-section-header>
     <mu-list>
       @for (p of g.positions; track p.id) {
@@ -31,6 +35,14 @@
       }
     </mu-list>
   }
+
+  @if (empty()) {
+    <p class="empty mu-body-m mu-text-variant" role="status">
+      Nessuna posizione ancora: aggiungi la prima o collega una piattaforma.
+    </p>
+  }
 </mu-page>
 
-<a mu-fab icon="add" label="Aggiungi" float="above-nav" routerLink="/positions/new"></a>
+@if (canWrite()) {
+  <a mu-fab icon="add" label="Aggiungi" float="above-nav" routerLink="/positions/new"></a>
+}

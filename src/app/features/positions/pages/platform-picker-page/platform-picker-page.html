@@ -4,6 +4,10 @@
   <mu-search-bar placeholder="Cerca banca, broker, exchange…" [(value)]="query" />
   <mu-chip-set label="Tipo di istituto" bleed [options]="filterOptions" [(value)]="filter" />
 
+  @if (error(); as message) {
+    <mu-callout tone="error" icon="error" role="alert">{{ message }}</mu-callout>
+  }
+
   @if (connected().length) {
     <mu-section-header title="Collegati" [count]="connected().length" />
     <mu-list>
@@ -20,9 +24,24 @@
     <mu-section-header [title]="s.title" />
     <mu-list>
       @for (p of s.items; track p.id) {
-        <a mu-list-item routerLink="/connections" [headline]="p.name" [supporting]="p.detail" chevron>
-          <mu-platform-avatar leading [mark]="p.mark" [label]="p.name" />
-        </a>
+        @if (canWrite()) {
+          <button
+            mu-list-item
+            type="button"
+            [headline]="p.name"
+            [supporting]="p.detail"
+            chevron
+            [disabled]="busy() !== null"
+            [attr.aria-busy]="busy() === p.id"
+            (click)="connect(p)"
+          >
+            <mu-platform-avatar leading [mark]="p.mark" [label]="p.name" />
+          </button>
+        } @else {
+          <mu-list-item [headline]="p.name" [supporting]="p.detail">
+            <mu-platform-avatar leading [mark]="p.mark" [label]="p.name" />
+          </mu-list-item>
+        }
       }
     </mu-list>
   }
@@ -31,11 +50,13 @@
     <p class="empty mu-body-m mu-text-variant" role="status">Nessun istituto trovato per “{{ query() }}”.</p>
   }
 
-  <a class="not-found" routerLink="/positions/new">
-    <mu-list-icon icon="add" tone="primary" [size]="44" [iconSize]="22" />
-    <span class="not-found-text">
-      <span class="mu-title-m">Non trovi la tua?</span>
-      <span class="mu-body-s mu-text-variant">Aggiungila a mano: nome, tipo, valuta</span>
-    </span>
-  </a>
+  @if (canWrite()) {
+    <a class="not-found" routerLink="/positions/new">
+      <mu-list-icon icon="add" tone="primary" [size]="44" [iconSize]="22" />
+      <span class="not-found-text">
+        <span class="mu-title-m">Non trovi la tua?</span>
+        <span class="mu-body-s mu-text-variant">Aggiungila a mano: nome, tipo, valuta</span>
+      </span>
+    </a>
+  }
 </mu-page>
