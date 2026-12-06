@@ -1,4 +1,53 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">5.2</p>
-  <h1 class="mu-headline-m">Costi ricorrenti</h1>
-</section>
+<mu-top-app-bar variant="large" title="Costi ricorrenti" subtitle="Previsti, non da ricordare" />
+
+<mu-page fab>
+  <mu-button-group label="Periodicità dei costi" [options]="filterOptions" [(value)]="filter" />
+
+  <div class="totals">
+    <mu-card tone="primary" [radius]="24" [padding]="16" [gap]="4">
+      <span class="mu-label-m">Al mese</span>
+      <span class="mu-headline-m">{{ totals().monthly | euro }}</span>
+    </mu-card>
+    <mu-card tone="secondary" [radius]="24" [padding]="16" [gap]="4">
+      <span class="mu-label-m">All'anno</span>
+      <span class="mu-headline-m">{{ totals().yearly | euro }}</span>
+    </mu-card>
+  </div>
+
+  <mu-card [gap]="12">
+    <h2 class="mu-title-m card-title">Dove vanno</h2>
+    <mu-stacked-bar [height]="16" [segments]="mix()" />
+    <mu-legend orientation="horizontal" textColor="var(--mu-on-surface-variant)" [items]="legend()" />
+  </mu-card>
+
+  @for (g of groups(); track g.group.id) {
+    <mu-section-header [title]="g.group.title" [count]="g.badge" />
+    <mu-list>
+      @for (item of g.items; track item.id) {
+        @if (item.link) {
+          <a
+            mu-list-item
+            [routerLink]="item.link"
+            [headline]="item.label"
+            [supporting]="item.detail"
+            [value]="amountLabel(item)"
+            valueSize="s"
+          >
+            <mu-list-icon leading [icon]="g.group.icon" [shape]="item.shape" [color]="g.group.color" />
+          </a>
+        } @else {
+          <mu-list-item [headline]="item.label" [supporting]="item.detail" [value]="amountLabel(item)" valueSize="s">
+            <mu-list-icon leading [icon]="g.group.icon" [shape]="item.shape" [color]="g.group.color" />
+          </mu-list-item>
+        }
+      }
+    </mu-list>
+  }
+
+  <mu-callout tone="warning" icon="event">
+    Prossimo grosso costo: {{ nextCost.label }} {{ nextCost.amount | euro }} il {{ nextCost.date }}. Accantonati
+    {{ nextCost.setAsideMonthly | euro }}/mese per gli annuali.
+  </mu-callout>
+</mu-page>
+
+<button mu-fab icon="add" label="Nuovo costo" float="above-nav"></button>

@@ -1,4 +1,77 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">5.6</p>
-  <h1 class="mu-headline-m">Simulatore costi</h1>
-</section>
+@let r = result();
+
+<mu-top-app-bar variant="large" title="Simulatore costi">
+  <button mu-icon-button icon="restart_alt" label="Ripristina valori" (click)="reset()"></button>
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="primary" [radius]="36" [padding]="22" [gap]="12">
+    <span class="mu-title-s">Tra {{ inputs().years }} {{ inputs().years === 1 ? 'anno' : 'anni' }}</span>
+    <div class="results" aria-live="polite">
+      <div class="result">
+        <span class="mu-body-s">Senza costi</span>
+        <span class="result-value muted">{{ r.gross | euro }}</span>
+      </div>
+      <div class="result">
+        <span class="mu-body-s">Netto reale</span>
+        <span class="result-value">{{ r.net | euro }}</span>
+      </div>
+    </div>
+    <mu-line-chart
+      [height]="120"
+      [series]="series()"
+      [labels]="r.axisLabels"
+      labelColor="rgb(33 0 93 / 67%)"
+      [ariaLabel]="'Proiezione: lordo ' + (r.gross | euro) + ', netto ' + (r.net | euro)"
+    />
+    <mu-legend orientation="horizontal" marker="line" textColor="var(--mu-on-primary-container)" [items]="legend" />
+  </mu-card>
+
+  <mu-card tone="error" [radius]="28" direction="row" align="center" [gap]="12">
+    <div class="loss-text">
+      <span class="mu-title-s">Costi e tasse ti costano</span>
+      <span class="mu-body-s">{{ subscriptionsNote() }}</span>
+    </div>
+    <span class="loss-value">{{ -r.loss | euro }}</span>
+  </mu-card>
+
+  <div class="fields">
+    <mu-text-field label="Capitale di partenza" inputmode="decimal" strong [(value)]="fields.initial" (blurred)="normalize('initial')" />
+    <mu-text-field label="Versamento mensile" inputmode="decimal" strong [(value)]="fields.monthly" (blurred)="normalize('monthly')" />
+    <mu-text-field label="Rendimento lordo" inputmode="decimal" strong [(value)]="fields.rate" (blurred)="normalize('rate')" />
+    <mu-text-field label="Orizzonte" inputmode="numeric" strong [(value)]="fields.years" (blurred)="normalize('years')" />
+  </div>
+
+  <mu-section-header title="Costi inclusi" />
+  <mu-list>
+    @for (c of costs; track c.id) {
+      <mu-list-item [headline]="c.label" headlineStyle="dense" [value]="c.valueLabel" valueSize="s">
+        <mu-checkbox
+          trailing
+          [label]="c.label"
+          [checked]="included().has(c.id)"
+          (checkedChange)="setIncluded(c.id, $event)"
+        />
+      </mu-list-item>
+    }
+  </mu-list>
+
+  <mu-section-header title="Se cambi qualcosa" />
+  <mu-list>
+    @for (s of scenarios; track s.id) {
+      <mu-list-item
+        [headline]="s.label"
+        [supporting]="s.detail"
+        [value]="scenarioGainLabel(s.id)"
+        [valueTone]="r.scenarioGains[s.id] > 0 ? 'success' : 'variant'"
+      >
+        <mu-list-icon leading [icon]="s.icon" [shape]="s.shape" tone="success" />
+        <mu-switch trailing [label]="s.label" [checked]="active().has(s.id)" (checkedChange)="setActive(s.id, $event)" />
+      </mu-list-item>
+    }
+  </mu-list>
+</mu-page>
+
+<mu-bottom-actions>
+  <a mu-button size="l" full routerLink="/plans/monthly">Applica scenari al piano mensile</a>
+</mu-bottom-actions>

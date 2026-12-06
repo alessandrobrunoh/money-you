@@ -1,9 +1,70 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.hero-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.hero-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ring-value {
+  font-size: 22px;
+  font-weight: 500;
+  line-height: normal;
+  color: var(--mu-on-surface);
+}
+
+/* tiles keep their own height, as in the mockup */
+.kpis {
+  align-items: start;
+}
+
+.card-title {
+  margin: 0;
+  line-height: normal;
+}
+
+.interest-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.interest-legend {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* capital vs interest split under each instalment */
+.split {
+  display: flex;
+  gap: 2px;
+  width: 180px;
+  max-width: 100%;
+
+  > span {
+    flex-basis: 0;
+    height: 6px;
+    border-radius: 3px;
+  }
+  .capital {
+    background: var(--mu-primary);
+  }
+  .interest {
+    background: var(--mu-tertiary);
+  }
+}
+
+.sheet-intro {
+  margin: 0;
 }

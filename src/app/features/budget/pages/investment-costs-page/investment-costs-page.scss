@@ -1,9 +1,50 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
+.hero-value {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+
+  .mu-display-l {
+    line-height: normal;
+  }
+  .mu-body-m {
+    line-height: normal;
+    padding-bottom: 8px;
+  }
+}
+
+.hero-sub {
+  line-height: normal;
+}
+
+.tiles {
   display: grid;
-  gap: 8px;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 8px;
+}
+
+.tile-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: normal;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.tile-value {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: normal;
+  white-space: nowrap;
 }

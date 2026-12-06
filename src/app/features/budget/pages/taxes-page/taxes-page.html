@@ -1,4 +1,73 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">5.4</p>
-  <h1 class="mu-headline-m">Tasse e costi</h1>
-</section>
+<mu-top-app-bar variant="large" title="Tasse e costi">
+  <button mu-icon-button icon="download" label="Esporta report" (click)="exportReport()"></button>
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="tertiary" [radius]="36" [padding]="22" [gap]="12">
+    <span class="mu-title-s">Se vendessi tutto oggi</span>
+    <span class="mu-display-l hero-value">≈ {{ totalTax() | euro }}</span>
+    <span class="mu-body-s">di imposte stimate</span>
+    <mu-stacked-bar [height]="14" [segments]="taxSegments" ariaLabel="Imposte stimate per tipo di strumento" />
+  </mu-card>
+
+  <mu-list>
+    @for (t of taxLines; track t.id) {
+      <mu-list-item [headline]="t.label" [supporting]="t.detail" [value]="t.tax | euro">
+        <mu-list-icon leading [icon]="t.icon" [shape]="t.shape" [tone]="t.tone" />
+      </mu-list-item>
+    }
+  </mu-list>
+
+  <mu-card [gap]="12">
+    <div class="costs-head">
+      <mu-donut-chart [size]="92" [thickness]="18" [segments]="annualSegments">
+        <span class="mu-title-m donut-value">{{ annualTotal | euro }}</span>
+        <span class="mu-body-s mu-text-variant">anno</span>
+      </mu-donut-chart>
+      <div class="costs-text">
+        <h2 class="mu-title-m">Costi annui</h2>
+        <span class="mu-body-s mu-text-variant">{{ annualCostsPct | pct: { decimals: 2 } }} del patrimonio</span>
+      </div>
+    </div>
+    <mu-list surface="lowest" [radius]="16">
+      @for (c of annualCosts; track c.id) {
+        <mu-list-item [headline]="c.label" headlineStyle="dense" [value]="oneDecimal(c.amount)" valueSize="s">
+          <span leading class="dot" [style.background]="c.color"></span>
+        </mu-list-item>
+      }
+    </mu-list>
+  </mu-card>
+
+  @if (showSuggestion()) {
+    <mu-callout icon="stars">
+      {{ suggestion }}
+      <ng-container actions>
+        <button mu-button="text" (click)="showSuggestion.set(false)">Più tardi</button>
+        <a mu-button routerLink="/agent/chat">Confronta</a>
+      </ng-container>
+    </mu-callout>
+  }
+
+  <mu-section-header title="Dichiarazione dei redditi" />
+  <mu-list>
+    @for (d of documents; track d.id) {
+      <button mu-list-item type="button" [headline]="d.label" [supporting]="d.detail" chevron>
+        <mu-list-icon leading [icon]="d.icon" [shape]="d.shape" />
+      </button>
+    }
+    <mu-list-item headline="Report per il commercialista" supporting="PDF + CSV con tutti i movimenti">
+      <mu-list-icon leading icon="download" shape="cookie" tone="primary" />
+      <button
+        trailing
+        mu-button
+        [icon]="exportState() === 'done' ? 'check' : undefined"
+        [disabled]="exportState() === 'busy'"
+        (click)="exportReport()"
+      >
+        {{ exportState() === 'idle' ? 'Esporta' : exportState() === 'busy' ? 'Preparo…' : 'Pronto' }}
+      </button>
+    </mu-list-item>
+  </mu-list>
+
+  <p class="mu-body-s mu-text-variant disclaimer">{{ disclaimer }}</p>
+</mu-page>

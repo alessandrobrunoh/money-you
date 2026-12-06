@@ -1,9 +1,30 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.hero-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.hero-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ring-value {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: normal;
+  color: var(--mu-on-surface);
+}
+
+.cap-bar {
+  width: 170px;
+  max-width: 100%;
 }

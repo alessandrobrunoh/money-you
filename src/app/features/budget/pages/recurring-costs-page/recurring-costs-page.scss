@@ -1,9 +1,15 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
+.totals {
   display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.card-title {
+  margin: 0;
+  line-height: normal;
 }

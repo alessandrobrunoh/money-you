@@ -1,4 +1,101 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">5.3</p>
-  <h1 class="mu-headline-m">Dettaglio prestito</h1>
-</section>
+@let l = loan();
+
+<mu-top-app-bar variant="large" titleSize="m" [title]="l.title" [subtitle]="l.subtitle" backLink="/budget/recurring">
+  <button mu-icon-button icon="more_vert" label="Altre opzioni"></button>
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="primary" [radius]="36" [padding]="22">
+    <div class="hero-row">
+      <div class="hero-text">
+        <span class="mu-title-s">Debito residuo</span>
+        <mu-amount [value]="l.residual" size="xl" />
+        <span class="mu-body-s">di {{ l.principal | euro }}</span>
+      </div>
+      <mu-progress-ring [value]="paidPct()" [size]="100" [thickness]="8" trackColor="#fff" ariaLabel="Prestito estinto">
+        <span class="ring-value">{{ paidPct() | pct: { decimals: 0 } }}</span>
+        <span class="mu-body-s mu-text-variant">estinto</span>
+      </mu-progress-ring>
+    </div>
+    <mu-segmented-progress
+      [segments]="pills"
+      [filled]="filledPills()"
+      trackColor="rgb(255 255 255 / 60%)"
+      ariaLabel="Rate pagate"
+      [valueText]="l.paidInstalments + ' rate pagate su ' + l.totalInstalments"
+    />
+    <span class="mu-body-s">{{ l.paidInstalments }} rate pagate su {{ l.totalInstalments }} · ultima il {{ l.lastInstalmentLabel }}</span>
+  </mu-card>
+
+  <mu-stat-grid class="kpis" [columns]="3">
+    <mu-stat-tile size="m" label="Rata" [value]="l.instalment | euro" sub="al mese" />
+    <mu-stat-tile size="m" label="TAN" [value]="l.tan | pct" />
+    <mu-stat-tile size="m" label="TAEG" [value]="l.taeg | pct" />
+  </mu-stat-grid>
+
+  <mu-card [gap]="12">
+    <h2 class="mu-title-m card-title">Interessi totali che pagherai</h2>
+    <div class="interest-row">
+      <mu-donut-chart [size]="88" [thickness]="14" [segments]="interestSegments()">
+        <span class="mu-title-s">{{ interestTotal() | euro }}</span>
+      </mu-donut-chart>
+      <mu-legend class="interest-legend" [items]="interestLegend()" />
+    </div>
+  </mu-card>
+
+  <mu-callout icon="stars">
+    Anticipando {{ l.prepayment.amount | euro }} ora risparmi {{ l.prepayment.savedInterest | euro }} di interessi e
+    finisci {{ l.prepayment.monthsEarlier }} mesi prima.
+    <ng-container actions>
+      <button mu-button (click)="simOpen.set(true)">Simula</button>
+    </ng-container>
+  </mu-callout>
+
+  <mu-section-header title="Prossime rate" />
+  <mu-list>
+    @for (r of instalments(); track r.date; let i = $index) {
+      <mu-list-item
+        [headline]="r.date"
+        [supporting]="'Quota capitale ' + (r.capital | euro) + ' · interessi ' + (r.interest | euro)"
+        [value]="r.total | euro"
+        valueSize="s"
+      >
+        <mu-list-icon leading icon="event" [shape]="shapes[i % shapes.length]" />
+        <span class="split" aria-hidden="true">
+          <span class="capital" [style.flex-grow]="r.capital"></span>
+          <span class="interest" [style.flex-grow]="r.interest"></span>
+        </span>
+      </mu-list-item>
+    }
+  </mu-list>
+
+  <mu-list>
+    <mu-list-item [headline]="'Addebito automatico su ' + l.autopayAccount" supporting="incluso nei costi fissi del budget">
+      <mu-list-icon leading icon="autorenew" tone="success" />
+    </mu-list-item>
+  </mu-list>
+</mu-page>
+
+<mu-bottom-sheet [(open)]="simOpen" title="Simula un anticipo">
+  <p class="mu-body-m mu-text-variant sheet-intro">
+    Quanto vuoi versare oggi? La rata resta di {{ l.instalment | euro }}, il prestito finisce prima.
+  </p>
+  <mu-key-value size="total" label="Anticipo" [value]="prepay() | euro" />
+  <mu-slider
+    label="Importo da anticipare"
+    [min]="0"
+    [max]="l.residual"
+    [step]="250"
+    [format]="euroFormat"
+    [labels]="['€ 0', (l.residual | euro)]"
+    [(value)]="prepay"
+  />
+  <mu-card tone="success" soft [radius]="24" [padding]="16" [gap]="8">
+    <mu-key-value label="Interessi risparmiati" [value]="prepayEffect().savedInterest | euro" />
+    <mu-key-value label="Finisci prima di" [value]="prepayEffect().monthsEarlier + ' mesi'" />
+    <mu-key-value label="Debito residuo dopo l'anticipo" [value]="l.residual - prepay() | euro" />
+  </mu-card>
+  <ng-container actions>
+    <button mu-button size="m" (click)="simOpen.set(false)">Fatto</button>
+  </ng-container>
+</mu-bottom-sheet>

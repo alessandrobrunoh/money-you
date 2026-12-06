@@ -1,4 +1,53 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">5.5</p>
-  <h1 class="mu-headline-m">Costi degli investimenti</h1>
-</section>
+<mu-top-app-bar variant="large" title="Costi mensili" [subtitle]="'Famiglia · ' + ctx.accounts + ' conti'" />
+
+<mu-page>
+  <mu-card tone="primary" [radius]="36" [padding]="22" [gap]="12">
+    <span class="mu-title-s">Totale al mese · {{ ctx.monthName }}</span>
+    <div class="hero-value">
+      <span class="mu-display-l">{{ cents(total()) }}</span>
+      <span class="mu-body-m">≈ {{ yearly() | euro }} / anno</span>
+    </div>
+    <span class="mu-body-s hero-sub">
+      {{ contributionPct() | pct }} di quanto versi ogni mese · {{ ctx.annualPortfolioPct | pct: { decimals: 2 } }} del patrimonio
+      l'anno
+    </span>
+    <mu-stacked-bar [height]="16" [segments]="segments()" ariaLabel="Costi del mese per tipo" />
+  </mu-card>
+
+  <div class="tiles">
+    @for (b of buckets(); track b.id) {
+      <mu-card [radius]="20" [padding]="14" [gap]="4">
+        <span class="tile-label mu-body-s mu-text-variant">
+          <span class="dot" [style.background]="b.color"></span>
+          {{ b.label }}
+        </span>
+        <span class="tile-value">{{ cents(b.amount) }}</span>
+      </mu-card>
+    }
+  </div>
+
+  @for (s of sections; track s.id) {
+    <mu-section-header [title]="s.title" [count]="cents(s.total)" />
+    <mu-list>
+      @for (c of s.items; track c.id) {
+        <mu-list-item
+          [headline]="c.label"
+          [supporting]="c.detail"
+          [value]="cents(c.amount)"
+          [valueSub]="c.note ?? ''"
+          [valueSubTone]="c.noteTone ?? 'variant'"
+        >
+          <mu-list-icon leading [icon]="c.icon" [shape]="c.shape" [tone]="c.tone" />
+        </mu-list-item>
+      }
+    </mu-list>
+  }
+
+  <mu-callout icon="stars">
+    TradingView e Il Sole costano {{ cents(rarelyUsedTotal) }} al mese e li usi poco. Tagliandoli, in 20 anni avresti circa
+    {{ ctx.cutGain20y | euro }} in più.
+    <ng-container actions>
+      <a mu-button routerLink="/costs/simulator">Apri nel simulatore</a>
+    </ng-container>
+  </mu-callout>
+</mu-page>

@@ -1,4 +1,112 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">5.1</p>
-  <h1 class="mu-headline-m">Budget mensile</h1>
-</section>
+<mu-top-app-bar variant="large" [title]="'Budget di ' + month.monthName" subtitle="Entrate, spese e limiti">
+  <button mu-icon-button icon="edit" label="Modifica budget"></button>
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="primary" [radius]="36" [padding]="22">
+    <div class="hero-row">
+      <div class="hero-text">
+        <span class="mu-title-s">Restano da spendere</span>
+        <mu-amount [value]="remaining()" size="xl" />
+        <span class="mu-body-s">su {{ variableBudget() | euro }} di budget variabile</span>
+      </div>
+      <mu-progress-ring
+        [value]="spentPct()"
+        [size]="96"
+        [thickness]="7.68"
+        trackColor="#fff"
+        ariaLabel="Budget variabile speso"
+        [valueText]="(spent() | euro) + ' su ' + (variableBudget() | euro) + ', ' + month.daysPassed + ' giorni passati'"
+      >
+        <span class="ring-value">{{ month.daysPassed }}</span>
+        <span class="mu-body-s mu-text-variant">giorni</span>
+      </mu-progress-ring>
+    </div>
+    <mu-progress-bar
+      [value]="spentPct()"
+      wavy
+      trackColor="#fff"
+      ariaLabel="Budget variabile speso"
+    />
+    <span class="mu-body-s">Speso {{ spent() | euro }} · {{ month.daysPassed }} giorni passati su {{ month.daysInMonth }}</span>
+  </mu-card>
+
+  <mu-section-header title="Il mese in breve" />
+  <mu-list>
+    <mu-list-item
+      headline="Entrate previste"
+      supporting="Stipendio + affitto box"
+      [value]="month.income | euro"
+      valueTone="success"
+    >
+      <mu-list-icon leading icon="south_west" tone="success" />
+    </mu-list-item>
+    <mu-list-item
+      headline="Costi fissi"
+      supporting="Affitto, bollette, rate, tasse"
+      [value]="-month.fixedCosts | euro"
+    >
+      <mu-list-icon leading icon="home" shape="square" />
+    </mu-list-item>
+    <mu-list-item
+      headline="Budget variabile"
+      supporting="Tetto per le categorie"
+      [value]="-variableBudget() | euro"
+    >
+      <mu-list-icon leading icon="shopping_bag" shape="flower" />
+    </mu-list-item>
+    <mu-list-item
+      headline="Risparmio previsto → investimenti"
+      [supporting]="savings() > 0 ? 'Da investire a fine mese' : 'Niente da investire se non cambi'"
+      [value]="savings() | euro"
+      [valueTone]="savings() > 0 ? 'success' : 'error'"
+    >
+      <mu-list-icon leading icon="savings" shape="cookie" [tone]="savings() > 0 ? 'success' : 'error'" />
+    </mu-list-item>
+  </mu-list>
+
+  @if (alertText()) {
+    @if (capCut() > 0) {
+      <mu-callout tone="success" icon="check_circle">
+        {{ alertText() }}
+        <ng-container actions>
+          <button mu-button="text" (click)="resetCaps()">Annulla</button>
+        </ng-container>
+      </mu-callout>
+    } @else {
+      <mu-callout tone="error" icon="error">
+        {{ alertText() }}
+        <ng-container actions>
+          <button mu-button (click)="reduceCaps()">Riduci tetti</button>
+        </ng-container>
+      </mu-callout>
+    }
+  }
+
+  <mu-section-header title="Categorie · tetto in €" action="Modifica" />
+  <mu-list>
+    @for (c of rows(); track c.id) {
+      <mu-list-item
+        [headline]="c.label"
+        [value]="c.spent | euro"
+        [valueSub]="'di ' + c.cap"
+        [valueTone]="c.state === 'over' ? 'error' : 'default'"
+        [tone]="c.state === 'over' ? 'error' : 'default'"
+      >
+        <mu-list-icon leading [icon]="c.icon" [shape]="c.shape" [tone]="categoryIconTone(c.state)" />
+        <mu-progress-bar
+          class="cap-bar"
+          [value]="c.pct"
+          [thickness]="6"
+          [color]="barColor[c.state]"
+          [ariaLabel]="c.label + ': ' + (c.spent | euro) + ' di ' + (c.cap | euro)"
+        />
+      </mu-list-item>
+    }
+  </mu-list>
+
+  <mu-callout tone="secondary" icon="trending_up">
+    Costi fissi +{{ month.fixedCostsTrendPct }}% rispetto a 6 mesi fa. Obiettivo: non oltre il
+    {{ month.fixedCostsTargetPct }}% delle entrate.
+  </mu-callout>
+</mu-page>
