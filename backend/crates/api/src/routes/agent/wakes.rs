@@ -77,7 +77,7 @@ pub struct RangeQuery {
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateWake {
-    #[validate(length(min = 1, max = 120))]
+    #[validate(length(min = 1, max = 120, message = "Il nome deve avere da 1 a 120 caratteri"))]
     pub label: String,
     pub scheduled_at: DateTime<FixedOffset>,
     /// `manual` (default) or `scheduled` (needs `automationId`).
@@ -88,7 +88,7 @@ pub struct CreateWake {
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateWake {
-    #[validate(length(min = 1, max = 120))]
+    #[validate(length(min = 1, max = 120, message = "Il nome deve avere da 1 a 120 caratteri"))]
     pub label: Option<String>,
     #[serde(alias = "scheduledFor")]
     pub scheduled_at: Option<DateTime<FixedOffset>>,
@@ -110,10 +110,10 @@ async fn list(
         None => from + Duration::days(7),
     };
     if to <= from {
-        return Err(ApiError::BadRequest("`to` must be after `from`".into()));
+        return Err(ApiError::BadRequest("`to` deve essere successivo a `from`".into()));
     }
     if to - from > Duration::days(92) {
-        return Err(ApiError::BadRequest("range is limited to 92 days".into()));
+        return Err(ApiError::BadRequest("L'intervallo può coprire al massimo 92 giorni".into()));
     }
     let rows = wakes::Entity::find()
         .filter(wakes::Column::HouseholdId.eq(scope.household_id()))
@@ -136,9 +136,9 @@ async fn create(
         ("manual", _) => {}
         ("scheduled", Some(_)) => {}
         ("scheduled", None) => {
-            return Err(validation("automationId", "a scheduled wake needs its automation"));
+            return Err(validation("automationId", "Una sveglia programmata richiede la sua automazione"));
         }
-        _ => return Err(validation("kind", "must be `manual` or `scheduled`")),
+        _ => return Err(validation("kind", "Usa `manual` o `scheduled`")),
     }
     ensure_future(req.scheduled_at)?;
     let scope = shared::scope(&state.db, &user).await?;
@@ -182,10 +182,10 @@ async fn update(
     req.validate()?;
     let label = req.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
     if req.label.is_some() && label.is_none() {
-        return Err(validation("label", "non può essere vuota"));
+        return Err(validation("label", "Il nome non può essere vuoto"));
     }
     if label.is_none() && req.scheduled_at.is_none() {
-        return Err(ApiError::BadRequest("indica almeno `label` o `scheduledAt`".into()));
+        return Err(ApiError::BadRequest("Indica almeno `label` o `scheduledAt`".into()));
     }
     let scope = shared::scope(&state.db, &user).await?;
     let wake = find_wake(&state.db, &scope, id).await?;
@@ -210,7 +210,7 @@ async fn update(
     }
     // Guarded on `pending`: the scheduler may have claimed the wake since it was read.
     if update.exec(&txn).await?.rows_affected != 1 {
-        return Err(ApiError::Conflict("la sveglia è già partita".into()));
+        return Err(ApiError::Conflict("La sveglia è già partita".into()));
     }
     let saved = wakes::Entity::find_by_id(wake.id).one(&txn).await?.ok_or(ApiError::NotFound("wake"))?;
     let before = WakeDto::from(wake);
@@ -256,11 +256,19 @@ async fn find_wake(db: &impl ConnectionTrait, scope: &AgentScope, id: Uuid) -> A
 }
 
 fn ensure_pending(wake: &wakes::Model) -> ApiResult<()> {
-    if wake.status == "pending" { Ok(()) } else { Err(ApiError::Conflict(format!("wake is {}", wake.status))) }
+    let message = match wake.status.as_str() {
+        "pending" => return Ok(()),
+        "running" => "La sveglia è già partita",
+        "done" => "La sveglia è già stata eseguita",
+        "skipped" => "La sveglia è stata saltata",
+        "cancelled" => "La sveglia è stata annullata",
+        _ => "La sveglia non è più in programma",
+    };
+    Err(ApiError::Conflict(message.into()))
 }
 
 fn ensure_future(at: DateTime<FixedOffset>) -> ApiResult<()> {
-    if at <= Utc::now() { Err(validation("scheduledAt", "must be in the future")) } else { Ok(()) }
+    if at <= Utc::now() { Err(validation("scheduledAt", "Scegli un momento nel futuro")) } else { Ok(()) }
 }
 
 /// The automation exists in the household and the caller may use the agent on its account; 404 otherwise.
@@ -280,7 +288,7 @@ fn ensure_not_quiet(settings: &agent_settings::Model, at: DateTime<Utc>) -> ApiR
         return Err(validation(
             "scheduledAt",
             format!(
-                "falls in quiet hours {}–{} ({})",
+                "Cade nelle ore di silenzio {}–{} ({})",
                 fmt_time(settings.quiet_from),
                 fmt_time(settings.quiet_to),
                 tz.name()
@@ -308,7 +316,10 @@ async fn ensure_day_has_room(
         query = query.filter(wakes::Column::Id.ne(id));
     }
     if query.count(db).await? >= settings.max_wakes_per_day.max(0) as u64 {
-        return Err(ApiError::Conflict(format!("max {} wakes per day already reached", settings.max_wakes_per_day)));
+        return Err(ApiError::Conflict(format!(
+            "Hai già raggiunto il limite di {} sveglie al giorno",
+            settings.max_wakes_per_day
+        )));
     }
     Ok(())
 }
@@ -317,7 +328,7 @@ async fn ensure_day_has_room(
 fn pending_conflict(e: DbErr) -> ApiError {
     match e.sql_err() {
         Some(SqlErr::UniqueConstraintViolation(_)) => {
-            ApiError::Conflict("questa automazione ha già una sveglia in programma".into())
+            ApiError::Conflict("Questa automazione ha già una sveglia in programma".into())
         }
         _ => e.into(),
     }

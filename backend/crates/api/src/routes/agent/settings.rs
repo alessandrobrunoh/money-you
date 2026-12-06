@@ -185,13 +185,13 @@ async fn put_settings(
     let mut am = current.clone().into_active_model();
     if let Some(b) = req.monthly_budget_eur {
         if b < Decimal::ZERO || b > Decimal::from(1000) {
-            return Err(validation("monthlyBudgetEur", "must be between 0 and 1000"));
+            return Err(validation("monthlyBudgetEur", "Il budget mensile deve essere tra 0 e 1.000 €"));
         }
         am.monthly_budget_eur = Set(b);
     }
     if let Some(n) = req.max_wakes_per_day {
         if !(1..=48).contains(&n) {
-            return Err(validation("maxWakesPerDay", "must be between 1 and 48"));
+            return Err(validation("maxWakesPerDay", "Le sveglie al giorno devono essere da 1 a 48"));
         }
         am.max_wakes_per_day = Set(n);
     }
@@ -206,7 +206,7 @@ async fn put_settings(
     }
     if let Some(a) = &req.autonomy {
         if !matches!(a.as_str(), "observe" | "propose") {
-            return Err(validation("autonomy", "must be `observe` or `propose`"));
+            return Err(validation("autonomy", "Usa `observe` o `propose`"));
         }
         am.autonomy = Set(a.clone());
     }
@@ -234,13 +234,13 @@ async fn pause(
     let req = req.map(|Json(r)| r).unwrap_or_default();
     let scope = shared::scope(&state.db, &user).await?;
     let until: DateTime<FixedOffset> = match (req.until, req.hours) {
-        (Some(_), Some(_)) => return Err(validation("until", "pass either `until` or `hours`")),
+        (Some(_), Some(_)) => return Err(validation("until", "Indica `until` oppure `hours`, non entrambi")),
         (Some(u), None) if u <= Utc::now() => {
-            return Err(validation("until", "must be in the future"));
+            return Err(validation("until", "Scegli un momento nel futuro"));
         }
         (Some(u), None) => u,
         (None, Some(h)) if !(1..=24 * 90).contains(&h) => {
-            return Err(validation("hours", "must be between 1 and 2160"));
+            return Err(validation("hours", "La pausa può durare da 1 a 2160 ore (90 giorni)"));
         }
         (None, Some(h)) => (Utc::now() + Duration::hours(h)).into(),
         (None, None) => Utc.with_ymd_and_hms(9999, 12, 31, 0, 0, 0).single().unwrap_or_else(Utc::now).into(),
@@ -373,7 +373,7 @@ async fn usage(
 ) -> ApiResult<Json<Vec<UsageMonth>>> {
     let months = q.months.unwrap_or(6);
     if !(1..=24).contains(&months) {
-        return Err(validation("months", "must be between 1 and 24"));
+        return Err(validation("months", "Indica da 1 a 24 mesi"));
     }
     let scope = shared::scope(&state.db, &user).await?;
     let s = shared::load_settings(&state.db, scope.household_id()).await?;

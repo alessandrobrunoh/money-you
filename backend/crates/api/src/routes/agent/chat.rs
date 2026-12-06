@@ -90,14 +90,14 @@ const UNAVAILABLE: &str = "In questo momento non riesco a ragionare sui tuoi dat
 #[derive(Debug, Default, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateThread {
-    #[validate(length(min = 1, max = 120))]
+    #[validate(length(min = 1, max = 120, message = "Il titolo deve avere da 1 a 120 caratteri"))]
     pub title: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SendMessage {
-    #[validate(length(min = 1, max = 4000))]
+    #[validate(length(min = 1, max = 4000, message = "Il messaggio deve avere da 1 a 4000 caratteri"))]
     pub content: String,
     /// Account the question is about; defaults to the active account.
     pub account_id: Option<Uuid>,
@@ -171,7 +171,7 @@ async fn send(
     req.validate()?;
     let content = req.content.trim().to_owned();
     if content.is_empty() {
-        return Err(shared::validation("content", "must not be blank"));
+        return Err(shared::validation("content", "Il messaggio non può essere vuoto"));
     }
     let db = &state.db;
     let scope = shared::scope(db, &user).await?;

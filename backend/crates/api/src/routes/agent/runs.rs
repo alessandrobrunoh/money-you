@@ -118,7 +118,7 @@ pub struct ListQuery {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRun {
     pub account_id: Option<Uuid>,
-    #[validate(length(min = 1, max = 120))]
+    #[validate(length(min = 1, max = 120, message = "L'etichetta deve avere da 1 a 120 caratteri"))]
     pub label: Option<String>,
 }
 
@@ -179,6 +179,9 @@ async fn create(
 
 // ---------- executor ----------
 
+/// 409 of [`execute`] when another worker already completed the scheduled wake; the scheduler matches it.
+pub const WAKE_NOT_RUNNING: &str = "La sveglia non è più in esecuzione";
+
 pub struct RunSpec<'a> {
     pub trigger_label: String,
     pub account: Option<(accounts::Model, Vec<Permission>)>,
@@ -232,7 +235,7 @@ pub async fn execute(
                 .exec(&txn)
                 .await?;
             if done.rows_affected != 1 {
-                return Err(ApiError::Conflict("wake is not running".into()));
+                return Err(ApiError::Conflict(WAKE_NOT_RUNNING.into()));
             }
             w.id
         }

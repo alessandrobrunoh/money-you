@@ -57,7 +57,7 @@ pub struct MemoryDto {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateMemory {
     pub kind: String,
-    #[validate(length(min = 1, max = 500))]
+    #[validate(length(min = 1, max = 500, message = "Il ricordo deve avere da 1 a 500 caratteri"))]
     pub text: String,
     /// `personal` (default) or `household`.
     pub scope: Option<String>,
@@ -67,7 +67,7 @@ pub struct CreateMemory {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateMemory {
     pub kind: Option<String>,
-    #[validate(length(min = 1, max = 500))]
+    #[validate(length(min = 1, max = 500, message = "Il ricordo deve avere da 1 a 500 caratteri"))]
     pub text: Option<String>,
 }
 
@@ -75,7 +75,7 @@ fn validate_kind(kind: &str) -> ApiResult<()> {
     if matches!(kind, "preference" | "pattern" | "fact") {
         Ok(())
     } else {
-        Err(validation("kind", "must be preference, pattern or fact"))
+        Err(validation("kind", "Usa `preference`, `pattern` o `fact`"))
     }
 }
 
@@ -139,7 +139,7 @@ async fn create(
     let household_wide = match req.scope.as_deref() {
         None | Some("personal") => false,
         Some("household") => true,
-        Some(_) => return Err(validation("scope", "must be personal or household")),
+        Some(_) => return Err(validation("scope", "Usa `personal` o `household`")),
     };
     let scope = shared::scope(&state.db, &user).await?;
     let txn = state.db.begin().await?;
@@ -190,10 +190,10 @@ async fn update(
     }
     let text = req.text.as_deref().map(str::trim);
     if text.is_some_and(str::is_empty) {
-        return Err(validation("text", "non può essere vuoto"));
+        return Err(validation("text", "Il ricordo non può essere vuoto"));
     }
     if text.is_none() && req.kind.is_none() {
-        return Err(ApiError::BadRequest("indica almeno `text` o `kind`".into()));
+        return Err(ApiError::BadRequest("Indica almeno `text` o `kind`".into()));
     }
     let scope = shared::scope(&state.db, &user).await?;
     let entry = editable_entry(&state, &scope, id).await?;

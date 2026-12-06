@@ -151,7 +151,7 @@ async fn list(
         .filter(scope.visible_condition(reports::Column::AccountId));
     if let Some(kind) = &q.kind {
         if !KINDS.contains(&kind.as_str()) {
-            return Err(validation("kind", "must be morning, weekly, special or briefing"));
+            return Err(validation("kind", "Usa `morning`, `weekly`, `special` o `briefing`"));
         }
         query = query.filter(reports::Column::Kind.eq(kind.as_str()));
     }
@@ -241,7 +241,7 @@ async fn list_predictions(
 ) -> ApiResult<Json<PredictionsDto>> {
     if let Some(o) = &q.outcome {
         if !matches!(o.as_str(), "pending" | "right" | "wrong") {
-            return Err(validation("outcome", "must be pending, right or wrong"));
+            return Err(validation("outcome", "Usa `pending`, `right` o `wrong`"));
         }
     }
     let scope = shared::scope(&state.db, &user).await?;
@@ -259,7 +259,7 @@ async fn set_outcome(
     Json(req): Json<OutcomeRequest>,
 ) -> ApiResult<Json<PredictionDto>> {
     if !matches!(req.outcome.as_str(), "right" | "wrong") {
-        return Err(validation("outcome", "must be right or wrong"));
+        return Err(validation("outcome", "Usa `right` o `wrong`"));
     }
     let scope = shared::scope(&state.db, &user).await?;
     let prediction = visible_predictions(&state.db, &scope)
@@ -268,7 +268,8 @@ async fn set_outcome(
         .find(|p| p.id == id)
         .ok_or(ApiError::NotFound("prediction"))?;
     if prediction.outcome != "pending" {
-        return Err(ApiError::Conflict(format!("prediction already marked {}", prediction.outcome)));
+        let marked = if prediction.outcome == "right" { "giusta" } else { "sbagliata" };
+        return Err(ApiError::Conflict(format!("La previsione è già segnata come {marked}")));
     }
     let mut am = prediction.into_active_model();
     am.outcome = Set(req.outcome.clone());

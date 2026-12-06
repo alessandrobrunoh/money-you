@@ -278,12 +278,14 @@ const MONEY_MOVEMENT: &[&str] = &[
     "execute",
 ];
 
+const MAX_LINES_1_10: &str = "Le righe (`maxLines`) devono essere da 1 a 10";
+
 fn errors(field: &str, messages: Vec<String>) -> ApiError {
     ApiError::Validation(json!({ field: messages }))
 }
 
 fn parse_block<T: serde::de::DeserializeOwned>(field: &str, value: &Value) -> ApiResult<T> {
-    serde_json::from_value(value.clone()).map_err(|e| errors(field, vec![e.to_string()]))
+    serde_json::from_value(value.clone()).map_err(|e| errors(field, vec![format!("Formato non riconosciuto ({e})")]))
 }
 
 /// Validate and normalise the three blocks. `has_account` says whether the automation is tied to an account.
@@ -293,7 +295,8 @@ pub fn parse_rule(trigger: &Value, action: &Value, notify: Option<&Value>, has_a
             return Err(errors(
                 "action",
                 vec![format!(
-                    "action `{kind}` is not allowed: the agent never moves money, it only reports, suggests or notifies"
+                    "L'azione `{kind}` non è consentita: l'agente non muove mai denaro, può solo scrivere report, \
+                     proporre o avvisare"
                 )],
             ));
         }
@@ -309,40 +312,40 @@ pub fn parse_rule(trigger: &Value, action: &Value, notify: Option<&Value>, has_a
     match &trigger {
         TriggerSpec::Schedule { time, .. } => {
             if NaiveTime::parse_from_str(time, "%H:%M").is_err() {
-                trigger_errors.push(format!("time `{time}` must be HH:MM"));
+                trigger_errors.push(format!("L'orario `{time}` deve essere nel formato HH:MM"));
             }
         }
         TriggerSpec::Price { condition, value, window_hours, .. } => {
             if *value <= Decimal::ZERO {
-                trigger_errors.push("value must be positive".into());
+                trigger_errors.push("Il valore deve essere positivo".into());
             }
             match condition {
                 PriceCondition::Move => {
                     if *value > Decimal::ONE_HUNDRED {
-                        trigger_errors.push("a move is a percentage up to 100".into());
+                        trigger_errors.push("Una variazione è una percentuale fino a 100".into());
                     }
                     if window_hours.is_some_and(|h| !(1..=168).contains(&h)) {
-                        trigger_errors.push("windowHours must be between 1 and 168".into());
+                        trigger_errors.push("La finestra (`windowHours`) deve essere tra 1 e 168 ore".into());
                     }
                 }
                 PriceCondition::Above | PriceCondition::Below => {
                     if window_hours.is_some() {
-                        trigger_errors.push("windowHours only applies to `move`".into());
+                        trigger_errors.push("La finestra (`windowHours`) vale solo per una variazione (`move`)".into());
                     }
                 }
             }
         }
         TriggerSpec::WeightDrift { threshold_pts, .. } => {
             if *threshold_pts <= Decimal::ZERO || *threshold_pts > Decimal::ONE_HUNDRED {
-                trigger_errors.push("thresholdPts must be in (0, 100]".into());
+                trigger_errors.push("La soglia (`thresholdPts`) deve essere maggiore di 0 e al massimo 100".into());
             }
             if !has_account {
-                trigger_errors.push("weight_drift needs an accountId".into());
+                trigger_errors.push("Lo scostamento dal target richiede un conto (`accountId`)".into());
             }
         }
         TriggerSpec::News { instrument_ids, .. } => {
             if instrument_ids.len() > 50 {
-                trigger_errors.push("at most 50 instruments".into());
+                trigger_errors.push("Indica al massimo 50 strumenti".into());
             }
         }
     }
@@ -351,16 +354,20 @@ pub fn parse_rule(trigger: &Value, action: &Value, notify: Option<&Value>, has_a
     }
 
     let action_error = match &action {
-        ActionSpec::Report { max_lines: Some(n), .. } if !(1..=20).contains(n) => Some("maxLines must be 1–20"),
-        ActionSpec::Notify { max_lines: Some(n) } if !(1..=10).contains(n) => Some("maxLines must be 1–10"),
-        ActionSpec::SuggestRebalance {} if !has_account => Some("suggest_rebalance needs an accountId"),
+        ActionSpec::Report { max_lines: Some(n), .. } if !(1..=20).contains(n) => {
+            Some("Le righe (`maxLines`) devono essere da 1 a 20")
+        }
+        ActionSpec::Notify { max_lines: Some(n) } if !(1..=10).contains(n) => Some(MAX_LINES_1_10),
+        ActionSpec::SuggestRebalance {} if !has_account => {
+            Some("La proposta di ribilanciamento richiede un conto (`accountId`)")
+        }
         _ => None,
     };
     if let Some(msg) = action_error {
         return Err(errors("action", vec![msg.into()]));
     }
     if notify.max_lines.is_some_and(|n| !(1..=10).contains(&n)) {
-        return Err(errors("notify", vec!["maxLines must be 1–10".into()]));
+        return Err(errors("notify", vec![MAX_LINES_1_10.into()]));
     }
     Ok(Rule { trigger, action, notify })
 }
@@ -420,7 +427,7 @@ mod tests {
     #[test]
     fn refuses_money_movement_and_unknown_shapes() {
         let v = err(json!({"type": "schedule", "time": "07:00"}), json!({"type": "buy", "amount": 100}), true);
-        assert!(v["action"][0].as_str().unwrap().contains("never moves money"));
+        assert!(v["action"][0].as_str().unwrap().contains("non muove mai denaro"));
         let v = err(
             json!({"type": "schedule", "time": "07:00"}),
             json!({"type": "report", "kind": "morning", "execute": true}),
@@ -442,7 +449,7 @@ mod tests {
     #[test]
     fn account_bound_rules_need_an_account() {
         let v = err(json!({"type": "weight_drift", "thresholdPts": 2}), json!({"type": "notify"}), false);
-        assert!(v.get("trigger").is_some());
+        assert_eq!(v["trigger"][0], "Lo scostamento dal target richiede un conto (`accountId`)");
         let v = err(json!({"type": "schedule", "time": "07:00"}), json!({"type": "suggest_rebalance"}), false);
         assert!(v.get("action").is_some());
     }

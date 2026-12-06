@@ -117,7 +117,7 @@ async fn list(
         .filter(scope.visible_condition(suggestions::Column::AccountId));
     if let Some(status) = &q.status {
         if !STATUSES.contains(&status.as_str()) {
-            return Err(validation("status", "must be open, ignored, applied or expired"));
+            return Err(validation("status", "Usa `open`, `ignored`, `applied` o `expired`"));
         }
         query = query.filter(suggestions::Column::Status.eq(status.as_str()));
     }
@@ -135,7 +135,14 @@ async fn find(db: &impl ConnectionTrait, scope: &AgentScope, id: Uuid) -> ApiRes
 }
 
 fn ensure_open(s: &suggestions::Model) -> ApiResult<()> {
-    if s.status == "open" { Ok(()) } else { Err(ApiError::Conflict(format!("suggestion is {}", s.status))) }
+    let message = match s.status.as_str() {
+        "open" => return Ok(()),
+        "ignored" => "La proposta è già stata ignorata",
+        "applied" => "La proposta è già stata applicata",
+        "expired" => "La proposta è scaduta",
+        _ => "La proposta non è più aperta",
+    };
+    Err(ApiError::Conflict(message.into()))
 }
 
 /// "Ignora": anyone who may use the agent on the account can dismiss a proposal, optionally snoozing the kind.
@@ -154,7 +161,7 @@ async fn ignore(
             Some(shared::start_of_next_month(Utc::now(), shared::household_tz(&settings)).fixed_offset())
         }
         Some("forever") => Some(forever()),
-        Some(_) => return Err(validation("snooze", "must be `month` or `forever`")),
+        Some(_) => return Err(validation("snooze", "Usa `month` o `forever`")),
     };
     let s = find(&state.db, &scope, id).await?;
     ensure_open(&s)?;

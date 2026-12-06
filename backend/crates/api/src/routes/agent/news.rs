@@ -63,7 +63,7 @@ async fn list(
 ) -> ApiResult<Json<Vec<ArticleDto>>> {
     if let Some(level) = &q.impact {
         if !matches!(level.as_str(), "high" | "medium" | "low") {
-            return Err(validation("impact", "must be high, medium or low"));
+            return Err(validation("impact", "Usa `high`, `medium` o `low`"));
         }
     }
     let db = &state.db;

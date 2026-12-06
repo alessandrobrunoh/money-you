@@ -206,9 +206,9 @@ async fn process(state: &AppState, wake: &wakes::Model) -> ApiResult<Outcome> {
     let spec = RunSpec { trigger_label, account, automation: automation.as_ref().zip(rule) };
     match runs::execute(state, &scope, spec, Some(wake.clone())).await {
         Ok(_) => Ok(Outcome::Ran),
-        Err(ApiError::Conflict(msg)) if msg.contains("budget") => skipped("budget"),
-        Err(ApiError::Conflict(msg)) if msg.contains("paused") => skipped("paused"),
-        Err(ApiError::Conflict(msg)) if msg.contains("not running") => Ok(Outcome::Gone),
+        Err(ApiError::Conflict(msg)) if msg == shared::BUDGET_EXHAUSTED => skipped("budget"),
+        Err(ApiError::Conflict(msg)) if msg == shared::AGENT_PAUSED => skipped("paused"),
+        Err(ApiError::Conflict(msg)) if msg == runs::WAKE_NOT_RUNNING => Ok(Outcome::Gone),
         Err(e) => Err(e),
     }
 }

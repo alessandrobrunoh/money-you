@@ -84,7 +84,9 @@ pub fn household_tz(s: &agent_settings::Model) -> Tz {
 }
 
 pub fn parse_timezone(field: &str, s: &str) -> ApiResult<Tz> {
-    s.trim().parse::<Tz>().map_err(|_| validation(field, format!("`{s}` is not an IANA time zone")))
+    s.trim()
+        .parse::<Tz>()
+        .map_err(|_| validation(field, format!("`{s}` non è un fuso orario valido (es. Europe/Rome)")))
 }
 
 /// Local midnight of `date` as a UTC instant (the first valid instant when DST skips midnight).
@@ -147,13 +149,18 @@ pub async fn ensure_budget(
 ) -> ApiResult<()> {
     let (spent, _) = month_usage(db, settings.household_id).await?;
     if spent + estimate > settings.monthly_budget_eur {
-        return Err(ApiError::Conflict("monthly AI budget exhausted".into()));
+        return Err(ApiError::Conflict(BUDGET_EXHAUSTED.into()));
     }
     Ok(())
 }
 
+/// 409 message of [`ensure_budget`]; the scheduler matches it to skip a wake with reason `budget`.
+pub const BUDGET_EXHAUSTED: &str = "Il budget AI di questo mese è esaurito";
+/// 409 message of [`ensure_not_paused`]; the scheduler matches it to skip a wake with reason `paused`.
+pub const AGENT_PAUSED: &str = "L'agente è in pausa";
+
 pub fn ensure_not_paused(settings: &agent_settings::Model) -> ApiResult<()> {
-    if is_paused(settings) { Err(ApiError::Conflict("the agent is paused".into())) } else { Ok(()) }
+    if is_paused(settings) { Err(ApiError::Conflict(AGENT_PAUSED.into())) } else { Ok(()) }
 }
 
 // ---------- scope ----------
@@ -600,8 +607,9 @@ pub async fn audit_household(
 // ---------- parsing ----------
 
 pub fn parse_time(field: &str, s: &str) -> ApiResult<NaiveTime> {
-    NaiveTime::parse_from_str(s, "%H:%M")
-        .map_err(|_| ApiError::Validation(serde_json::json!({ field: [format!("`{s}` must be HH:MM")] })))
+    NaiveTime::parse_from_str(s, "%H:%M").map_err(|_| {
+        ApiError::Validation(serde_json::json!({ field: [format!("L'orario `{s}` deve essere nel formato HH:MM")] }))
+    })
 }
 
 pub fn validation(field: &str, msg: impl Into<String>) -> ApiError {
@@ -618,7 +626,9 @@ pub fn parse_instant(field: &str, s: &str) -> ApiResult<DateTime<FixedOffset>> {
                 .and_then(|d| d.and_hms_opt(0, 0, 0))
                 .map(|dt| dt.and_utc().fixed_offset())
         })
-        .ok_or_else(|| ApiError::BadRequest(format!("invalid `{field}`: expected RFC 3339 or YYYY-MM-DD")))
+        .ok_or_else(|| {
+            ApiError::BadRequest(format!("Data non valida in `{field}`: usa il formato RFC 3339 o AAAA-MM-GG"))
+        })
 }
 
 #[cfg(test)]

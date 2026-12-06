@@ -83,9 +83,9 @@ fn to_dto(a: automations::Model) -> AutomationDto {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateAutomation {
     pub account_id: Option<Uuid>,
-    #[validate(length(min = 1, max = 80))]
+    #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
     pub name: String,
-    #[validate(length(max = 2000))]
+    #[validate(length(max = 2000, message = "La richiesta può avere al massimo 2000 caratteri"))]
     #[serde(default)]
     pub prompt: String,
     pub trigger: Value,
@@ -97,7 +97,7 @@ pub struct CreateAutomation {
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParseAutomation {
-    #[validate(length(min = 1, max = 500))]
+    #[validate(length(min = 1, max = 500, message = "La frase deve avere da 1 a 500 caratteri"))]
     pub text: String,
     /// Account the rule is about; defaults to the active account.
     pub account_id: Option<Uuid>,
@@ -122,9 +122,9 @@ pub struct DraftDto {
 #[derive(Debug, Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateAutomation {
-    #[validate(length(min = 1, max = 80))]
+    #[validate(length(min = 1, max = 80, message = "Il nome deve avere da 1 a 80 caratteri"))]
     pub name: Option<String>,
-    #[validate(length(max = 2000))]
+    #[validate(length(max = 2000, message = "La richiesta può avere al massimo 2000 caratteri"))]
     pub prompt: Option<String>,
     pub trigger: Option<Value>,
     pub action: Option<Value>,
@@ -301,7 +301,7 @@ async fn parse_text(
     req.validate()?;
     let text = req.text.trim().to_owned();
     if text.is_empty() {
-        return Err(validation("text", "must not be blank"));
+        return Err(validation("text", "Scrivi cosa deve fare l'automazione"));
     }
     let db = &state.db;
     let scope = shared::scope(db, &user).await?;
@@ -349,7 +349,7 @@ async fn parse_text(
     let Some(draft) = outcome.draft else {
         return Err(validation(
             "text",
-            "non ho capito la regola: indica quando (un orario, un prezzo, un peso, una notizia) e cosa fare",
+            "Non ho capito la regola: indica quando (un orario, un prezzo, un peso, una notizia) e cosa fare",
         ));
     };
     let rule = rules::parse_rule(&draft.trigger, &draft.action, Some(&draft.notify), draft.account_id.is_some())?;
@@ -441,7 +441,7 @@ async fn check_instruments(db: &impl ConnectionTrait, rule: &Rule) -> ApiResult<
     let found =
         instruments::Entity::find().filter(instruments::Column::Id.is_in(ids.iter().copied())).count(db).await?;
     if found as usize != ids.len() {
-        return Err(validation("trigger", "unknown instrument"));
+        return Err(validation("trigger", "Strumento non trovato nel catalogo"));
     }
     Ok(())
 }
