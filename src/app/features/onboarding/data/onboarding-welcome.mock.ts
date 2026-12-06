@@ -34,7 +34,7 @@ export const WELCOME_SLIDES: readonly WelcomeSlide[] = [
     features: [
       { icon: 'donut_large', text: 'Controlli se il portafoglio segue le tue percentuali' },
       { icon: 'stars', text: 'Un agente legge mercati e notizie al posto tuo' },
-      { icon: 'encrypted', text: 'Dati cifrati sul telefono, nessun accesso ai tuoi soldi' },
+      { icon: 'encrypted', text: 'Legge e propone, non sposta mai i tuoi soldi' },
     ],
     shapes: [
       { shape: 'cookie', size: 150, x: 30, y: 20, color: 'var(--mu-primary-container)', contentColor: 'var(--mu-on-primary-container)', icon: 'pie_chart', iconSize: 57, spin: true },
