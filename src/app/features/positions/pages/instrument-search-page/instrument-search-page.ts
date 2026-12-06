@@ -1,5 +1,16 @@
-import { afterNextRender, ChangeDetectionStrategy, Component, computed, signal, viewChild } from '@angular/core';
+import { httpResource } from '@angular/common/http';
+import {
+  afterNextRender,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  linkedSignal,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { api } from '../../../../core/api/api-client';
 import { EuroPipe, formatPercent } from '../../../../shared/format';
 import { ChipOption, ChipSet } from '../../../../shared/ui/chip/chip-set';
 import { List } from '../../../../shared/ui/list/list';
@@ -12,20 +23,27 @@ import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { CategoryTile, CategoryTiles } from '../../components/category-tiles/category-tiles';
 import {
   INSTRUMENT_TYPES,
-  INSTRUMENTS,
-  Instrument,
   InstrumentType,
   LOW_TER,
   RESULT_SHAPES,
+  TYPE_TO_KIND,
   instrumentCaption,
-} from '../../data/instruments.mock';
+  instrumentType,
+  isUcits,
+} from '../../data/instruments';
+import { InstrumentDto } from '../../data/positions.dto';
 
 type TypeFilter = InstrumentType | 'all';
 type Attribute = 'acc' | 'ucits' | 'lowTer' | 'dist';
 
+/** Typing pause before the catalogue is queried. */
+const DEBOUNCE_MS = 250;
+const MAX_RESULTS = 100;
+
 interface ResultRow {
-  instrument: Instrument;
+  instrument: InstrumentDto;
   caption: string;
+  price: number | null;
   terText: string;
   terTone: 'success' | 'warning' | 'variant';
 }
@@ -37,7 +55,7 @@ interface ResultSection {
   rows: ResultRow[];
 }
 
-/** 3.5 Cerca strumento — live search of the instrument catalogue with type / attribute chips. */
+/** 3.5 Cerca strumento — live search of the instrument catalogue (`GET /instruments`) with type / attribute chips. */
 @Component({
   selector: 'mu-instrument-search-page',
   imports: [
@@ -63,11 +81,33 @@ export class InstrumentSearchPage {
   constructor() {
     // the screen opens ready to type, as in the mockup (focused search field)
     afterNextRender(() => this.searchBar().focus());
+    effect((onCleanup) => {
+      const q = this.query();
+      const timer = setTimeout(() => this.debouncedQuery.set(q), DEBOUNCE_MS);
+      onCleanup(() => clearTimeout(timer));
+    });
   }
 
   protected readonly query = signal('msci world');
   protected readonly type = signal<TypeFilter>('etf');
   protected readonly attributes = signal<readonly Attribute[]>(['acc', 'ucits', 'lowTer']);
+
+  private readonly debouncedQuery = signal(this.query());
+
+  private readonly results = httpResource<InstrumentDto[]>(() => {
+    const type = this.type();
+    const kind = type === 'all' ? undefined : TYPE_TO_KIND[type];
+    return {
+      url: api('/instruments'),
+      params: { q: this.debouncedQuery().trim(), limit: MAX_RESULTS, ...(kind ? { kind } : {}) },
+    };
+  });
+
+  /** Last results, kept while the next query loads so the list does not flicker. */
+  private readonly found = linkedSignal<InstrumentDto[] | undefined, InstrumentDto[] | null>({
+    source: () => (this.results.hasValue() ? this.results.value() : undefined),
+    computation: (value, previous) => value ?? previous?.value ?? null,
+  });
 
   protected readonly typeOptions: ChipOption<TypeFilter>[] = INSTRUMENT_TYPES.map(({ value, label }) => ({ value, label }));
   protected readonly attributeOptions: ChipOption<Attribute>[] = [
@@ -86,23 +126,24 @@ export class InstrumentSearchPage {
     { type: 'other', title: 'Altro', text: 'Fondi · Certificati · Polizze · Immobili · Liquidità', icon: 'category', shape: 'gem', tone: 'success' },
   ];
 
+  /** Server results narrowed by the type chip ("Altro" spans several kinds) and the ETF attributes. */
   private readonly matches = computed(() => {
-    const tokens = this.query().toLocaleLowerCase('it').split(/\s+/).filter(Boolean);
     const type = this.type();
     const attrs = this.attributes();
     const policies = (['acc', 'dist'] as const).filter((p) => attrs.includes(p));
-    return INSTRUMENTS.filter((i) => {
-      if (type !== 'all' && i.type !== type) return false;
-      const haystack = `${i.name} ${i.isin} ${i.ticker} ${i.keywords}`.toLocaleLowerCase('it');
-      if (!tokens.every((t) => haystack.includes(t))) return false;
+    return (this.found() ?? []).filter((i) => {
+      if (type !== 'all' && instrumentType(i.kind) !== type) return false;
       // ETF attributes: distribution policy (either selected one) and UCITS
-      if (i.type === 'etf') {
-        if (policies.length && !policies.includes(i.policy!)) return false;
-        if (attrs.includes('ucits') && !i.ucits) return false;
+      if (i.kind === 'etf') {
+        if (policies.length && (!i.distribution || !policies.includes(i.distribution))) return false;
+        if (attrs.includes('ucits') && !isUcits(i)) return false;
       }
       return true;
     });
   });
+
+  /** `false` until the first answer arrives: the empty state waits for it. */
+  protected readonly loaded = computed(() => this.found() !== null);
 
   protected readonly count = computed(() => this.matches().length);
 
@@ -114,16 +155,16 @@ export class InstrumentSearchPage {
         title: t.section,
         icon: t.icon,
         rows: this.matches()
-          .filter((i) => i.type === t.value)
+          .filter((i) => instrumentType(i.kind) === t.value)
           .map((i) => this.toRow(i, lowTer)),
       }))
       .filter((s) => s.rows.length > 0);
   });
 
-  private toRow(i: Instrument, lowTer: boolean): ResultRow {
-    const terText = i.ter === undefined ? '' : `TER ${formatPercent(i.ter, { decimals: 2 })}`;
-    const terTone = i.ter === undefined || !lowTer ? 'variant' : i.ter <= LOW_TER ? 'success' : 'warning';
-    return { instrument: i, caption: instrumentCaption(i), terText, terTone };
+  private toRow(i: InstrumentDto, lowTer: boolean): ResultRow {
+    const terText = i.terPct === null ? '' : `TER ${formatPercent(i.terPct, { decimals: 2 })}`;
+    const terTone = i.terPct === null || !lowTer ? 'variant' : i.terPct <= LOW_TER ? 'success' : 'warning';
+    return { instrument: i, caption: instrumentCaption(i), price: i.quote?.price ?? null, terText, terTone };
   }
 
   protected countLabel(n: number): string {

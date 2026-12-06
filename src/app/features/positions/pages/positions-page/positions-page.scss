@@ -11,6 +11,11 @@
   white-space: nowrap;
 }
 
+.empty {
+  margin: 0;
+  padding: 8px 4px;
+}
+
 .spin {
   animation: spin 0.9s linear infinite;
 }

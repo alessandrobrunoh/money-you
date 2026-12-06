@@ -1,5 +1,19 @@
-import { ChangeDetectionStrategy, Component, computed, input, linkedSignal, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { httpResource } from '@angular/common/http';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  inject,
+  input,
+  resource,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { api } from '../../../../core/api/api-client';
+import { errorMessage } from '../../../../core/api/api-error';
+import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { Legend, LegendItem, LineChart, LineSeries, ProgressRing } from '../../../../shared/charts';
 import { EuroPipe, formatEuro, formatPercent } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
@@ -8,6 +22,7 @@ import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actio
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
+import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
@@ -20,16 +35,35 @@ import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { MuTone } from '../../../../shared/ui/tone/tone';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { relativeTime, shortDate } from '../../data/dates';
+import { formatQty, holdingHeroLine, holdingUnit, unitPriceText } from '../../data/holdings';
 import { parseItNumber, toFieldText } from '../../data/parse-number';
-import {
-  ChartRange,
-  PORTFOLIO_TOTAL,
-  PositionEvent,
-  PositionEventKind,
-  findPosition,
-} from '../../data/positions.mock';
+import { ChartRange, buildSeries, effectiveTransactions, rangeStart } from '../../data/position-history';
+import { PositionsApi } from '../../data/positions-api';
+import { HoldingDetailDto, PriceSeriesDto, TransactionDto, TxKind } from '../../data/positions.dto';
 
-const EVENT_ICONS: Record<PositionEventKind, { icon: string; shape: ShapeName; tone: MuTone }> = {
+type EventKind = 'buy' | 'sell' | 'update' | 'move' | 'interest' | 'deposit' | 'withdraw';
+
+interface PositionEvent {
+  id: string;
+  kind: EventKind;
+  title: string;
+  detail: string;
+  /** `null` = no money involved (shown as "—"). */
+  amount: number | null;
+}
+
+interface PositionMetric {
+  label: string;
+  value: string;
+}
+
+/** Items of the active plan, used for the position's target share. */
+interface PlanItemsDto {
+  items: { instrumentId: string | null; platformId: string | null; categoryId: string | null; pct: number | null }[];
+}
+
+const EVENT_ICONS: Record<EventKind, { icon: string; shape: ShapeName; tone: MuTone }> = {
   buy: { icon: 'add_shopping_cart', shape: 'circle', tone: 'success' },
   sell: { icon: 'sell', shape: 'circle', tone: 'warning' },
   update: { icon: 'edit', shape: 'square', tone: 'secondary' },
@@ -39,13 +73,37 @@ const EVENT_ICONS: Record<PositionEventKind, { icon: string; shape: ShapeName; t
   withdraw: { icon: 'north_east', shape: 'circle', tone: 'secondary' },
 };
 
+const TX_VIEW: Record<TxKind, { kind: EventKind; title: string; sign: 1 | -1 }> = {
+  buy: { kind: 'buy', title: 'Acquisto', sign: 1 },
+  pac: { kind: 'buy', title: 'PAC mensile', sign: 1 },
+  gift: { kind: 'buy', title: 'Regalo', sign: 1 },
+  transfer_in: { kind: 'move', title: 'Trasferimento in entrata', sign: 1 },
+  sell: { kind: 'sell', title: 'Vendita', sign: 1 },
+  transfer_out: { kind: 'move', title: 'Trasferimento in uscita', sign: -1 },
+  value_update: { kind: 'update', title: 'Valore aggiornato', sign: 1 },
+  interest: { kind: 'interest', title: 'Interessi', sign: 1 },
+  dividend: { kind: 'interest', title: 'Dividendo', sign: 1 },
+  deposit: { kind: 'deposit', title: 'Versamento', sign: 1 },
+  withdrawal: { kind: 'withdraw', title: 'Prelievo', sign: -1 },
+  fee: { kind: 'withdraw', title: 'Commissione', sign: -1 },
+  tax: { kind: 'withdraw', title: 'Imposta', sign: -1 },
+};
+
+const SOURCE_LABEL: Record<string, string> = {
+  manual: 'manuale',
+  sync: 'sincronizzato',
+  import: 'import',
+  plan: 'piano',
+  agent: 'agente',
+};
+
 const RANGE_LABELS: Record<ChartRange, string> = {
   '3m': 'negli ultimi 3 mesi',
   '1a': "nell'ultimo anno",
   tutto: 'dal primo acquisto',
 };
 
-/** 3.4 Dettaglio posizione — value chart, prices, weight vs target and history of one position. */
+/** 3.4 Dettaglio posizione — value chart, prices, weight vs target and history of one holding. */
 @Component({
   selector: 'mu-position-detail-page',
   imports: [
@@ -58,6 +116,7 @@ const RANGE_LABELS: Record<ChartRange, string> = {
     Card,
     Amount,
     Badge,
+    Callout,
     LineChart,
     Legend,
     ButtonGroup,
@@ -76,15 +135,60 @@ const RANGE_LABELS: Record<ChartRange, string> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PositionDetailPage {
-  /** Route param `:id`. */
+  private readonly positions = inject(PositionsApi);
+  private readonly store = inject(PortfolioStore);
+  private readonly router = inject(Router);
+
+  /** Route param `:id` (holding UUID). */
   readonly id = input<string>();
 
-  protected readonly position = computed(() => findPosition(this.id()));
+  protected readonly canWrite = this.positions.canWrite;
 
-  /** Current value (editable with "Aggiorna valore"). */
-  protected readonly value = linkedSignal(() => this.position()?.value ?? 0);
-  protected readonly events = linkedSignal<PositionEvent[]>(() => [...(this.position()?.events ?? [])]);
+  private readonly detailRes = httpResource<HoldingDetailDto>(() => {
+    const a = this.positions.accountId();
+    const id = this.id();
+    return a && id ? api(`/accounts/${a}/holdings/${id}`) : undefined;
+  });
 
+  /** Every transaction of the holding (the detail only carries the last 20), for the chart. */
+  private readonly txRes = resource({
+    params: () => {
+      const accountId = this.positions.accountId();
+      const id = this.id();
+      return accountId && id ? { accountId, id } : undefined;
+    },
+    loader: ({ params }) => this.positions.transactions(params.id, params.accountId),
+  });
+
+  protected readonly position = computed(() => (this.detailRes.hasValue() ? this.detailRes.value() : null));
+  protected readonly loading = computed(() => this.detailRes.isLoading() && !this.position());
+  private readonly transactions = computed<TransactionDto[]>(() =>
+    this.txRes.hasValue() ? this.txRes.value() : (this.position()?.recentTransactions ?? []),
+  );
+  private readonly firstDay = computed(() => effectiveTransactions(this.transactions())[0]?.tradeDate ?? null);
+
+  private readonly pricesRes = httpResource<PriceSeriesDto>(() => {
+    const iid = this.position()?.instrument?.id;
+    if (!iid || !this.txRes.hasValue()) return undefined;
+    return { url: api(`/instruments/${iid}/prices`), params: { from: rangeStart('tutto', this.firstDay()) } };
+  });
+
+  private readonly planRes = httpResource<PlanItemsDto>(() => {
+    const a = this.positions.accountId();
+    const planId = this.store.summary()?.activePlan?.id;
+    return a && planId ? api(`/accounts/${a}/plans/${planId}`) : undefined;
+  });
+
+  protected readonly heroLine = computed(() => {
+    const p = this.position();
+    return p ? holdingHeroLine(p) : '';
+  });
+  protected readonly isCash = computed(() => this.position()?.kind === 'cash');
+  protected readonly isSecurity = computed(() => this.position()?.kind === 'security');
+
+  protected readonly value = computed(() => this.position()?.value ?? 0);
+
+  /* ───────── chart ───────── */
   protected readonly range = signal<ChartRange>('tutto');
   protected readonly rangeOptions: ButtonGroupOption<ChartRange>[] = [
     { value: '3m', label: '3M' },
@@ -95,9 +199,8 @@ export class PositionDetailPage {
   private readonly rangeData = computed(() => {
     const p = this.position();
     if (!p) return { valore: [], versato: [] };
-    const { valore, versato } = p.history[this.range()];
-    // the last point always follows the current (possibly updated) value
-    return { valore: [...valore.slice(0, -1), this.value()], versato };
+    const bars = this.pricesRes.hasValue() ? this.pricesRes.value().bars : [];
+    return buildSeries(p, this.transactions(), bars, this.range());
   });
 
   protected readonly series = computed<LineSeries[]>(() => {
@@ -117,12 +220,12 @@ export class PositionDetailPage {
   });
 
   protected readonly legend = computed<LegendItem[]>(() =>
-    this.position()?.cash
-      ? [{ color: 'var(--mu-primary)', label: 'Saldo' }]
-      : [
+    this.rangeData().versato.length
+      ? [
           { color: 'var(--mu-primary)', label: 'Valore' },
           { color: 'rgb(33 0 93 / 53%)', label: 'Versato' },
-        ],
+        ]
+      : [{ color: 'var(--mu-primary)', label: 'Saldo' }],
   );
 
   /** Gain for the selected range: since the first purchase, or change of (value − paid-in). */
@@ -130,19 +233,22 @@ export class PositionDetailPage {
     const p = this.position();
     if (!p) return { amount: 0, pct: 0, label: '' };
     const { valore, versato } = this.rangeData();
+    const first = valore[0] ?? 0;
+    const last = valore[valore.length - 1] ?? 0;
     let amount: number;
     let base: number;
-    if (p.cash) {
-      amount = valore[valore.length - 1] - valore[0];
-      base = valore[0];
+    if (!versato.length) {
+      amount = last - first;
+      base = first;
     } else if (this.range() === 'tutto') {
-      amount = this.value() - p.invested;
-      base = p.invested;
+      const invested = p.cost ?? versato[versato.length - 1];
+      amount = this.value() - invested;
+      base = invested;
     } else {
-      amount = valore[valore.length - 1] - versato[versato.length - 1] - (valore[0] - versato[0]);
-      base = valore[0];
+      amount = last - versato[versato.length - 1] - (first - versato[0]);
+      base = first;
     }
-    const label = p.cash && this.range() === 'tutto' ? "dall'apertura" : RANGE_LABELS[this.range()];
+    const label = !versato.length && this.range() === 'tutto' ? "dall'apertura" : RANGE_LABELS[this.range()];
     return { amount, pct: base ? (amount / base) * 100 : 0, label };
   });
 
@@ -151,11 +257,80 @@ export class PositionDetailPage {
     return `${formatEuro(g.amount, { decimals: 2, signed: true })} · ${formatPercent(g.pct, { signed: true })}`;
   });
 
-  /** Share of the whole portfolio vs the plan target. */
+  /* ───────── metrics ───────── */
+  protected readonly metrics = computed<PositionMetric[]>(() => {
+    const p = this.position();
+    if (!p) return [];
+    const txs = effectiveTransactions(this.transactions());
+    switch (p.kind) {
+      case 'security':
+        return [
+          { label: 'Prezzo medio', value: p.avgPrice === null ? '—' : unitPriceText(p.avgPrice, p) },
+          { label: 'Prezzo attuale', value: unitPriceText(p.price ?? p.avgPrice ?? 0, p) },
+        ];
+      case 'cash': {
+        const month = new Date().toISOString().slice(0, 7);
+        const sum = (kinds: TxKind[]) =>
+          txs.filter((t) => t.tradeDate.startsWith(month) && kinds.includes(t.kind)).reduce((s, t) => s + t.amount, 0);
+        return [
+          { label: 'Entrate del mese', value: formatEuro(sum(['deposit', 'interest', 'dividend', 'transfer_in'])) },
+          { label: 'Uscite del mese', value: formatEuro(sum(['withdrawal', 'fee', 'tax', 'transfer_out'])) },
+        ];
+      }
+      case 'deposit': {
+        const interest = txs.filter((t) => t.kind === 'interest').reduce((s, t) => s + t.amount - t.taxes, 0);
+        return [
+          { label: 'Tasso lordo', value: p.interestRate === null ? '—' : formatPercent(p.interestRate, { decimals: 2 }) },
+          { label: 'Interessi maturati', value: formatEuro(interest, { decimals: 2 }) },
+        ];
+      }
+      default: {
+        const first = txs[0];
+        const last = txs[txs.length - 1];
+        return [
+          { label: 'Valore iniziale', value: first ? formatEuro(first.amount) : '—' },
+          { label: 'Ultimo aggiornamento', value: last ? shortDate(last.tradeDate) : '—' },
+        ];
+      }
+    }
+  });
+
+  /* ───────── weight vs target ───────── */
+
+  /**
+   * Target share of the whole portfolio: the category target split by the plan items of that category
+   * (by value when the position has no item of its own).
+   */
+  private readonly target = computed<number | null>(() => {
+    const p = this.position();
+    const cat = this.store.summary()?.allocation.categories.find((c) => c.categoryId === p?.categoryId);
+    if (!p || !cat || cat.targetPct === null) return null;
+    const items = (this.planRes.hasValue() ? this.planRes.value().items : []).filter((i) => i.categoryId === p.categoryId);
+    const own = p.instrument
+      ? items.find((i) => i.instrumentId === p.instrument!.id && (!i.platformId || i.platformId === p.platform?.id))
+      : undefined;
+    const itemsTotal = items.reduce((s, i) => s + (i.pct ?? 0), 0);
+    if (own?.pct && itemsTotal > 0) return (cat.targetPct * own.pct) / itemsTotal;
+    return cat.value > 0 ? (cat.targetPct * p.value) / cat.value : null;
+  });
+
   protected readonly weight = computed(() => {
     const p = this.position();
-    const pct = (this.value() / PORTFOLIO_TOTAL) * 100;
-    const target = p?.targetPct ?? 0;
+    const pct = p?.weightPct ?? 0;
+    const target = this.target();
+    const asOf = p?.priceAsOf ?? p?.updatedAt;
+    const updated = asOf ? `aggiornato ${relativeTime(asOf)}` : '';
+    if (target === null) {
+      return {
+        pct,
+        max: Math.max(pct * 2, 1),
+        text: formatPercent(pct),
+        sub: ['Nessun target nel piano', updated].filter(Boolean).join(' · '),
+        tone: 'secondary' as const,
+        color: 'var(--mu-secondary)',
+        title: 'Peso nel portafoglio',
+      };
+    }
     const tolerance = Math.max(target * 0.15, 0.2);
     const state: 'above' | 'below' | 'ok' = pct > target + tolerance ? 'above' : pct < target - tolerance ? 'below' : 'ok';
     const view = {
@@ -163,49 +338,187 @@ export class PositionDetailPage {
       below: { tone: 'warning' as const, color: 'var(--mu-warning)', title: 'Peso attuale sotto il target' },
       ok: { tone: 'success' as const, color: 'var(--mu-success)', title: 'Peso in linea con il target' },
     }[state];
+    const targetText = formatPercent(target, { decimals: Math.round(target * 10) % 10 ? 1 : 0 });
     return {
       pct,
-      target,
       // ring scale: 3× the target, as in the mockup (4,3% on a 2% target ≈ 72%)
       max: Math.max(target * 3, pct),
       text: formatPercent(pct),
-      sub: `Target ${formatPercent(target, { decimals: target % 1 ? 1 : 0 })} · aggiornato 2 giorni fa`,
+      sub: [`Target ${targetText}`, updated].filter(Boolean).join(' · '),
       ...view,
     };
   });
 
+  /* ───────── history ───────── */
   protected readonly eventIcon = EVENT_ICONS;
 
-  protected readonly newPurchaseQuery = computed(() => {
-    const id = this.position()?.instrumentId;
-    return id ? { instrument: id } : {};
+  protected readonly events = computed<PositionEvent[]>(() => {
+    const p = this.position();
+    if (!p) return [];
+    const unit = holdingUnit(p);
+    return p.recentTransactions.map((t) => {
+      const view = TX_VIEW[t.kind];
+      const title = t.kind === 'value_update' && p.kind !== 'manual' && p.kind !== 'security' ? 'Saldo aggiornato' : view.title;
+      const sign = view.sign < 0 || t.kind === 'sell' ? '−' : '+';
+      const what =
+        t.quantity !== null && p.kind === 'security'
+          ? `${sign}${formatQty(t.quantity)} ${unit}`.trim()
+          : (t.note && !t.note.startsWith('Piano') ? t.note : SOURCE_LABEL[t.source] ?? t.source);
+      const cancelled = t.reversedBy || t.reversalOf ? ' · annullato' : '';
+      const amount = t.kind === 'transfer_in' || t.kind === 'transfer_out' ? null : t.amount * view.sign;
+      return { id: t.id, kind: view.kind, title, detail: `${shortDate(t.tradeDate)} · ${what}${cancelled}`, amount };
+    });
   });
 
-  /* ───────── more menu ───────── */
-  protected readonly menuItems: MenuItem<string>[] = [
-    { value: 'move', label: 'Sposta su un altro conto', icon: 'swap_horiz' },
-    { value: 'export', label: 'Esporta storico', icon: 'download' },
-    { value: 'delete', label: 'Elimina posizione', icon: 'delete', danger: true },
-  ];
+  protected readonly newPurchaseQuery = computed(() => {
+    const p = this.position();
+    return p?.instrument ? { instrument: p.instrument.id, ...(p.platform ? { platform: p.platform.id } : {}) } : {};
+  });
 
-  /* ───────── "Aggiorna valore" sheet ───────── */
+  protected readonly error = signal<string | null>(null);
+  protected readonly busy = signal(false);
+
+  private reload(): void {
+    this.detailRes.reload();
+    this.txRes.reload();
+  }
+
+  private async run(action: () => Promise<unknown>): Promise<boolean> {
+    if (this.busy()) return false;
+    this.busy.set(true);
+    this.error.set(null);
+    try {
+      await action();
+      return true;
+    } catch (err) {
+      this.error.set(errorMessage(err));
+      return false;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /* ───────── more menu ───────── */
+  protected readonly menuItems = computed<MenuItem<string>[]>(() => [
+    ...(this.canWrite() ? [{ value: 'move', label: 'Sposta su un altro conto', icon: 'swap_horiz' }] : []),
+    { value: 'export', label: 'Esporta storico', icon: 'download' },
+    ...(this.canWrite() ? [{ value: 'delete', label: 'Elimina posizione', icon: 'delete', danger: true }] : []),
+  ]);
+
+  /** The "more" button also anchors the "Sposta su" menu. */
+  protected readonly moreButton = viewChild('more', { read: ElementRef<HTMLElement> });
+
+  protected readonly platformItems = computed<MenuItem<string>[]>(() =>
+    this.positions.platforms().map((p) => ({ value: p.id, label: p.name })),
+  );
+
+  protected onMenu(action: string, moveMenu: Menu): void {
+    if (action === 'move') moveMenu.open.set(true);
+    else if (action === 'export') this.exportHistory();
+    else if (action === 'delete') this.deleteOpen.set(true);
+  }
+
+  protected async move(platformId: string): Promise<void> {
+    const p = this.position();
+    if (!p || platformId === p.platform?.id) return;
+    if (await this.run(() => this.positions.updateHolding(p.id, { platformId }))) this.reload();
+  }
+
+  /** Downloads the transactions as a CSV file. */
+  private exportHistory(): void {
+    const p = this.position();
+    if (!p) return;
+    const header = ['data', 'tipo', 'quantita', 'prezzo', 'importo', 'commissioni', 'tasse', 'nota'];
+    const rows = this.transactions().map((t) =>
+      [t.tradeDate, t.kind, t.quantity ?? '', t.unitPrice ?? '', t.amount, t.fees, t.taxes, t.note ?? ''].map((v) =>
+        /[";\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v),
+      ),
+    );
+    const csv = [header, ...rows].map((r) => r.join(';')).join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${p.name.replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase()}-storico.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  /* ───────── delete (close) ───────── */
+  protected readonly deleteOpen = signal(false);
+
+  protected async confirmDelete(): Promise<void> {
+    const p = this.position();
+    if (!p) return;
+    const ok = await this.run(() => this.positions.closeHolding(p.id));
+    this.deleteOpen.set(false);
+    if (ok) this.router.navigate(['/positions']);
+  }
+
+  /* ───────── "Aggiorna valore" / "Modifica" sheet ───────── */
   protected readonly sheetOpen = signal(false);
+  protected readonly editLabel = computed(() => {
+    const kind = this.position()?.kind;
+    return kind === 'security' ? 'Modifica' : kind === 'manual' ? 'Aggiorna valore' : 'Aggiorna saldo';
+  });
   protected readonly draft = signal('');
+  protected readonly draftName = signal('');
+  protected readonly draftLocation = signal('');
   protected readonly draftValue = computed(() => parseItNumber(this.draft()));
   protected readonly draftError = computed(() =>
     this.draft() && !(this.draftValue() >= 0) ? 'Inserisci un importo valido' : null,
   );
+  protected readonly draftValid = computed(() =>
+    this.isSecurity() ? !!this.draftName().trim() : this.draftValue() >= 0,
+  );
 
   protected openUpdate(): void {
+    const p = this.position();
+    if (!p) return;
     this.draft.set(toFieldText(this.value()));
+    this.draftName.set(p.name);
+    this.draftLocation.set(p.location);
     this.sheetOpen.set(true);
   }
 
-  protected saveUpdate(): void {
-    const v = this.draftValue();
-    if (!(v >= 0)) return;
-    this.value.set(v);
-    this.events.update((list) => [{ kind: 'update', title: 'Valore aggiornato', detail: 'oggi · manuale', amount: v }, ...list]);
+  protected async saveUpdate(): Promise<void> {
+    const p = this.position();
+    if (!p || !this.draftValid()) return;
+    const body = this.isSecurity()
+      ? { name: this.draftName().trim(), location: this.draftLocation().trim() }
+      : p.kind === 'manual'
+        ? { manualValue: this.draftValue() }
+        : { balance: this.draftValue() };
+    const ok = await this.run(() => this.positions.updateHolding(p.id, body));
     this.sheetOpen.set(false);
+    if (ok) this.reload();
+  }
+
+  /* ───────── "Nuovo movimento" sheet (cash, deposit, manual) ───────── */
+  protected readonly movementOpen = signal(false);
+  protected readonly movementKind = signal<'deposit' | 'withdrawal'>('deposit');
+  protected readonly movementOptions: ButtonGroupOption<'deposit' | 'withdrawal'>[] = [
+    { value: 'deposit', label: 'Entrata' },
+    { value: 'withdrawal', label: 'Uscita' },
+  ];
+  protected readonly movementText = signal('');
+  protected readonly movementAmount = computed(() => parseItNumber(this.movementText()));
+  protected readonly movementError = computed(() =>
+    this.movementText() && !(this.movementAmount() > 0) ? 'Inserisci un importo valido' : null,
+  );
+
+  protected openMovement(): void {
+    this.movementText.set('');
+    this.movementKind.set('deposit');
+    this.movementOpen.set(true);
+  }
+
+  protected async saveMovement(): Promise<void> {
+    const p = this.position();
+    if (!p || !(this.movementAmount() > 0)) return;
+    const ok = await this.run(() =>
+      this.positions.createTransaction({ holdingId: p.id, kind: this.movementKind(), amount: this.movementAmount() }),
+    );
+    this.movementOpen.set(false);
+    if (ok) this.reload();
   }
 }

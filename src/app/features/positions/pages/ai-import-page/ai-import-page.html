@@ -4,8 +4,8 @@
   <mu-card [radius]="32" direction="row" align="center">
     <div class="thumb" aria-hidden="true"><mu-icon name="image" [size]="28" /></div>
     <div class="preview">
-      <span class="mu-title-m">{{ file.name }}</span>
-      <mu-badge class="recognised" tone="success" icon="check">{{ file.platform }} · {{ rows().length }} asset</mu-badge>
+      <span class="mu-title-m">{{ fileName }}</span>
+      <mu-badge class="recognised" tone="success" icon="check">{{ platformName() }} · {{ rows().length }} asset</mu-badge>
       <span class="local mu-body-s mu-text-variant">
         <mu-icon name="memory" [size]="16" />
         Elaborato sul dispositivo, poi eliminato
@@ -54,29 +54,35 @@
     <span class="mu-title-m">Cosa cambia</span>
     <mu-list surface="lowest" [radius]="16">
       <mu-list-item
-        [headline]="file.platform"
+        [headline]="platformName()"
         [supporting]="totalChange()"
         [value]="totalDeltaText()"
         [valueTone]="totalDelta() > 0 ? 'success' : totalDelta() < 0 ? 'error' : 'variant'"
       >
-        <mu-avatar leading initials="K" shape="cookie" tone="primary" filled [label]="file.platform" />
+        <mu-platform-avatar leading [mark]="mark()" [label]="platformName()" />
       </mu-list-item>
-      <mu-list-item headline="Data aggiornamento" [supporting]="file.lastUpdate + ' → oggi'">
+      <mu-list-item headline="Data aggiornamento" [supporting]="lastUpdate() + ' → oggi'">
         <mu-list-icon leading icon="event" />
       </mu-list-item>
     </mu-list>
   </mu-card>
+
+  @if (error(); as message) {
+    <mu-callout tone="error" icon="error" role="alert">{{ message }}</mu-callout>
+  }
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full [disabled]="selectedCount() === 0" (click)="save()">{{ saveLabel() }}</button>
+  <button mu-button size="l" full [disabled]="selectedCount() === 0 || saving() || !canWrite()" (click)="save()">
+    {{ saveLabel() }}
+  </button>
   <button mu-button="text" size="m" full icon="add_photo_alternate" (click)="picker.click()">Importa un altro screenshot</button>
   <input #picker type="file" accept="image/*" hidden (change)="anotherScreenshot(picker)" />
 </mu-bottom-actions>
 
 <mu-bottom-sheet [(open)]="sheetOpen" [title]="'Correggi ' + (editing()?.name ?? '')">
   <p class="mu-body-m mu-text-variant sheet-text">
-    Nello screenshot la quantità non si legge bene. Controlla sull'app di {{ file.platform }} e scrivila qui.
+    Nello screenshot la quantità non si legge bene. Controlla sull'app di {{ platformName() }} e scrivila qui.
   </p>
   <mu-text-field
     label="Quantità"

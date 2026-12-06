@@ -24,3 +24,17 @@
 .on-warning {
   color: var(--mu-on-warning-container);
 }
+
+.disconnect {
+  align-self: flex-end;
+  margin: -6px -8px -8px 0;
+}
+
+.empty {
+  margin: 0;
+  padding: 8px 4px;
+}
+
+.sheet-text {
+  margin: 0;
+}

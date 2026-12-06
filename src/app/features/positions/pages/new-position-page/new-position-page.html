@@ -2,53 +2,116 @@
 
 <mu-page [gap]="14">
   <div class="stepper">
-    <span class="mu-label-m mu-text-primary">Passo 3 di 3</span>
-    <mu-progress-bar [value]="100" wavy ariaLabel="Avanzamento" valueText="Passo 3 di 3" />
+    <span class="mu-label-m mu-text-primary">{{ manual() ? 'Passo 2 di 2' : 'Passo 3 di 3' }}</span>
+    <mu-progress-bar [value]="100" wavy ariaLabel="Avanzamento" [valueText]="manual() ? 'Passo 2 di 2' : 'Passo 3 di 3'" />
   </div>
 
-  <mu-card tone="primary" [radius]="32" [gap]="12">
-    <mu-media [title]="instrument().name" [subtitle]="caption()" titleSize="m">
-      <mu-avatar leading [initials]="instrument().initials" shape="cookie" tone="primary" filled [size]="52" [fontSize]="16" />
-    </mu-media>
-    <mu-callout tone="glass" size="s" icon="stars">{{ instrument().aiNote }}</mu-callout>
-  </mu-card>
+  @if (manual()) {
+    <mu-card tone="primary" [radius]="32" [gap]="12">
+      <mu-media [title]="manualTitle()" [subtitle]="manualCaption()" titleSize="m">
+        <mu-avatar
+          leading
+          [initials]="manualInitials()"
+          shape="cookie"
+          tone="primary"
+          filled
+          [size]="52"
+          [fontSize]="16"
+        />
+      </mu-media>
+      <mu-callout tone="glass" size="s" icon="edit_note">Aggiunta a mano: aggiorni tu il valore quando cambia.</mu-callout>
+    </mu-card>
+  } @else if (instrument(); as i) {
+    <mu-card tone="primary" [radius]="32" [gap]="12">
+      <mu-media [title]="i.name" [subtitle]="caption()" titleSize="m">
+        <mu-avatar leading [initials]="initials()" shape="cookie" tone="primary" filled [size]="52" [fontSize]="16" />
+      </mu-media>
+      <mu-callout tone="glass" size="s" icon="stars">{{ aiNote() }}</mu-callout>
+    </mu-card>
+  } @else if (notFound()) {
+    <mu-callout tone="error" icon="error">Strumento non trovato nel catalogo.</mu-callout>
+  }
 
   <mu-list>
-    <button mu-list-item type="button" [headline]="venue().name" [supporting]="venue().detail" chevron (click)="venueMenu.toggle()">
-      <mu-platform-avatar leading [mark]="venue().mark" [label]="venue().name" />
-      <span overline class="overline">Comprato su</span>
+    <button
+      mu-list-item
+      type="button"
+      [headline]="venue()?.name ?? 'Scegli dove'"
+      [supporting]="venue()?.detail ?? ''"
+      chevron
+      (click)="venueMenu.toggle()"
+    >
+      @if (venue(); as v) {
+        <mu-platform-avatar leading [mark]="v.mark" [label]="v.name" />
+      }
+      <span overline class="overline">{{ manual() ? 'Si trova su' : 'Comprato su' }}</span>
     </button>
+    @if (needsCategory()) {
+      <button mu-list-item type="button" [headline]="categoryLabel()" chevron (click)="categoryMenu.toggle()">
+        <mu-list-icon leading icon="category" shape="square" />
+        <span overline class="overline">Categoria</span>
+      </button>
+    }
   </mu-list>
-  <mu-menu #venueMenu [items]="venueItems" [selected]="venueId()" label="Comprato su" (itemSelect)="venueId.set($event.value)" />
+  <mu-menu
+    #venueMenu
+    [items]="venueItems()"
+    [selected]="venueId()"
+    [label]="manual() ? 'Si trova su' : 'Comprato su'"
+    (itemSelect)="venueId.set($event.value)"
+  />
+  <mu-menu #categoryMenu [items]="categoryItems()" [selected]="categoryId()" label="Categoria" (itemSelect)="categoryId.set($event.value)" />
 
-  <mu-button-group label="Tipo di operazione" [options]="operationOptions" [(value)]="operation" />
+  @if (manual()) {
+    <mu-button-group label="Tipo di posizione" [options]="manualOptions" [(value)]="manualKind" />
 
-  <div class="fields">
-    <mu-text-field label="Quantità" inputmode="decimal" suffix="pz" [error]="qtyError()" [(value)]="quantity" />
-    <mu-text-field label="Prezzo" inputmode="decimal" suffix="€" [error]="priceError()" [(value)]="price" />
-    <mu-text-field label="Data" inputmode="numeric" trailingIcon="calendar_month" [error]="dateError()" [(value)]="date" />
-    <mu-text-field label="Commissioni" inputmode="decimal" suffix="€" [error]="feeError()" [(value)]="commission" />
-  </div>
+    <mu-text-field label="Nome" [(value)]="name" />
+    <div class="fields">
+      <mu-text-field [label]="amountLabel()" inputmode="decimal" suffix="€" [error]="amountError()" [(value)]="amountText" />
+      <mu-text-field label="Data" inputmode="numeric" trailingIcon="calendar_month" [error]="dateError()" [(value)]="date" />
+      <mu-text-field label="Dettaglio" [(value)]="location" />
+      @if (manualKind() === 'deposit') {
+        <mu-text-field label="Tasso lordo" inputmode="decimal" suffix="%" [error]="rateError()" [(value)]="rateText" />
+      }
+    </div>
+  } @else {
+    <mu-button-group label="Tipo di operazione" [options]="operationOptions" [(value)]="operation" />
 
-  <mu-section-header title="Tasse e costi dell'operazione" />
-  <mu-list>
-    <mu-list-item headline="Imposta di bollo" supporting="0,20% annuo · stimata" [value]="stampText()" valueSize="s">
-      <mu-list-icon leading icon="receipt_long" tone="warning" />
-    </mu-list-item>
-    <mu-list-item headline="Tassazione plusvalenze" [supporting]="capitalGains().rate">
-      <mu-list-icon leading icon="percent" shape="square" />
-      <span trailing class="mu-body-m">{{ capitalGains().value }}</span>
-    </mu-list-item>
-    <mu-list-item headline="Tobin tax" [supporting]="tobin().note" [value]="tobinText()" valueSize="s">
-      <mu-list-icon leading icon="block" shape="flower" />
-    </mu-list-item>
-  </mu-list>
+    <div class="fields">
+      <mu-text-field label="Quantità" inputmode="decimal" suffix="pz" [error]="qtyError()" [(value)]="quantity" />
+      <mu-text-field label="Prezzo" inputmode="decimal" suffix="€" [error]="priceError()" [(value)]="price" />
+      <mu-text-field label="Data" inputmode="numeric" trailingIcon="calendar_month" [error]="dateError()" [(value)]="date" />
+      <mu-text-field label="Commissioni" inputmode="decimal" suffix="€" [error]="feeError()" [(value)]="commission" />
+    </div>
+
+    @if (sellError(); as message) {
+      <mu-callout tone="warning" icon="info">{{ message }}</mu-callout>
+    }
+
+    <mu-section-header title="Tasse e costi dell'operazione" />
+    <mu-list>
+      <mu-list-item headline="Imposta di bollo" supporting="0,20% annuo · stimata" [value]="stampText()" valueSize="s">
+        <mu-list-icon leading icon="receipt_long" tone="warning" />
+      </mu-list-item>
+      <mu-list-item headline="Tassazione plusvalenze" [supporting]="capitalGains().rate">
+        <mu-list-icon leading icon="percent" shape="square" />
+        <span trailing class="mu-body-m">{{ capitalGains().value }}</span>
+      </mu-list-item>
+      <mu-list-item headline="Tobin tax" [supporting]="tobin().note" [value]="tobinText()" valueSize="s">
+        <mu-list-icon leading icon="block" shape="flower" />
+      </mu-list-item>
+    </mu-list>
+  }
 
   <mu-card tone="secondary" [radius]="28" direction="row" align="center">
     <mu-key-value class="total" size="total" [label]="totalLabel()" [value]="totalText()" />
   </mu-card>
+
+  @if (error(); as message) {
+    <mu-callout tone="error" icon="error" role="alert">{{ message }}</mu-callout>
+  }
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full icon="check" [disabled]="!valid()" (click)="save()">Salva posizione</button>
+  <button mu-button size="l" full icon="check" [disabled]="!valid() || saving()" (click)="save()">Salva posizione</button>
 </mu-bottom-actions>

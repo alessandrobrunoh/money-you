@@ -1,5 +1,10 @@
+import { httpResource } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { api } from '../../../../core/api/api-client';
+import { errorMessage } from '../../../../core/api/api-error';
+import { HoldingDto } from '../../../../core/data/portfolio.models';
+import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { ProgressBar } from '../../../../shared/charts';
 import { formatEuro } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
@@ -19,39 +24,43 @@ import { SectionHeader } from '../../../../shared/ui/section-header/section-head
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
-import { INSTRUMENTS, findInstrument } from '../../data/instruments.mock';
+import { fieldDate, isoDay, parseFieldDate } from '../../data/dates';
+import { TYPE_LABELS, instrumentInitials, instrumentNote, instrumentType } from '../../data/instruments';
 import { parseItNumber, toFieldText } from '../../data/parse-number';
-import { PlatformMark } from '../../data/platforms.mock';
+import { KIND_LABEL, METHOD_LABEL, NO_PLATFORM, PlatformMark, platformMark } from '../../data/platforms';
+import { PositionsApi } from '../../data/positions-api';
+import { InstrumentDto, PlatformDto } from '../../data/positions.dto';
 
 type Operation = 'buy' | 'sell' | 'pac' | 'gift';
+/** Positions without a catalogue instrument ("aggiungila a mano"). */
+type ManualKind = 'cash' | 'deposit' | 'manual';
 
 interface Venue {
   id: string;
   name: string;
   detail: string;
   mark: PlatformMark;
+  kind: PlatformDto['kind'] | null;
+  connectionId: string | null;
 }
 
-const VENUES: readonly Venue[] = [
-  { id: 'scalable', name: 'Scalable Capital', detail: 'Conto titoli · Piano PRIME+', mark: { initials: 'S', shape: 'square', tone: 'inverse' } },
-  { id: 'trade-republic', name: 'Trade Republic', detail: 'Conto titoli · Deposito', mark: { initials: 'T', shape: 'flower', tone: 'primary', filled: true } },
-  { id: 'kraken', name: 'Kraken', detail: 'Exchange · Spot', mark: { initials: 'K', shape: 'cookie', tone: 'tertiary', filled: true } },
-  { id: 'revolut', name: 'Revolut', detail: 'Conto · Investimenti', mark: { initials: 'R', shape: 'square', tone: 'inverse' } },
-];
+/** "Nessuna piattaforma": a position kept at home or anywhere else. */
+const NO_VENUE: Venue = {
+  id: NO_PLATFORM.id,
+  name: 'Nessuna piattaforma',
+  detail: 'A casa, in cassaforte, altrove',
+  mark: platformMark(NO_PLATFORM),
+  kind: null,
+  connectionId: null,
+};
 
 /** Italian stamp duty on financial products, yearly. */
 const STAMP_DUTY = 0.002;
 /** Italian financial transaction tax on Italian shares. */
 const TOBIN_TAX = 0.001;
 
-const TYPE_LABELS: Record<string, string> = {
-  etf: 'ETF',
-  etp: 'ETC/ETP',
-  stock: 'Azione',
-  crypto: 'Crypto',
-  bond: 'Obbligazione',
-  other: 'Altro',
-};
+/** Category keys proposed by default for manual positions. */
+const MANUAL_CATEGORY: Record<ManualKind, string> = { cash: 'liquidita', deposit: 'liquidita', manual: 'altro' };
 
 /** 3.6 Nuova posizione — last step: operation details and the computed cost of the trade. */
 @Component({
@@ -82,24 +91,122 @@ const TYPE_LABELS: Record<string, string> = {
 })
 export class NewPositionPage {
   private readonly router = inject(Router);
+  private readonly positions = inject(PositionsApi);
+  private readonly store = inject(PortfolioStore);
 
-  /** Query param `?instrument=<id>` from 3.5 / 3.4. */
+  /** Query param `?instrument=<uuid>` from 3.5 / 3.4; without it the position is added by hand. */
   readonly instrumentId = input<string | undefined>(undefined, { alias: 'instrument' });
+  /** Query param `?platform=<uuid>` from 3.4: the platform of the position being topped up. */
+  readonly platformId = input<string | undefined>(undefined, { alias: 'platform' });
 
-  protected readonly instrument = computed(() => findInstrument(this.instrumentId()) ?? INSTRUMENTS[0]);
+  private readonly instrumentRes = httpResource<InstrumentDto>(() => {
+    const id = this.instrumentId();
+    return id ? api(`/instruments/${id}`) : undefined;
+  });
+
+  protected readonly instrument = computed(() => (this.instrumentRes.hasValue() ? this.instrumentRes.value() : null));
+  protected readonly manual = computed(() => !this.instrumentId());
+  protected readonly notFound = computed(() => !!this.instrumentRes.error());
+  protected readonly canWrite = this.positions.canWrite;
 
   protected readonly caption = computed(() => {
     const i = this.instrument();
-    const policy = i.policy ? (i.policy === 'acc' ? 'Acc' : 'Dist') : null;
-    return [TYPE_LABELS[i.type], i.isin !== '—' ? i.isin : i.ticker, policy, i.currency].filter(Boolean).join(' · ');
+    if (!i) return '';
+    const policy = i.distribution ? (i.distribution === 'acc' ? 'Acc' : 'Dist') : null;
+    return [TYPE_LABELS[instrumentType(i.kind)], i.isin ?? i.ticker, policy, i.currency].filter(Boolean).join(' · ');
+  });
+  protected readonly initials = computed(() => {
+    const i = this.instrument();
+    return i ? instrumentInitials(i) : '';
+  });
+  protected readonly aiNote = computed(() => {
+    const i = this.instrument();
+    return i ? instrumentNote(i) : '';
   });
 
   /* ───────── venue ───────── */
-  protected readonly venueId = linkedSignal(() => (this.instrument().type === 'crypto' ? 'kraken' : 'scalable'));
-  protected readonly venue = computed(() => VENUES.find((v) => v.id === this.venueId()) ?? VENUES[0]);
-  protected readonly venueItems: MenuItem<string>[] = VENUES.map((v) => ({ value: v.id, label: v.name, meta: v.detail }));
 
-  /* ───────── operation + fields ───────── */
+  /** Connected platforms first, then the platforms already holding positions, then the rest of the catalogue. */
+  protected readonly venues = computed<Venue[]>(() => {
+    const connections = new Map(this.positions.activeConnections().map((c) => [c.platformId, c]));
+    const held = new Set(this.store.holdings().map((h) => h.platform?.id));
+    const rank = (p: PlatformDto) => (connections.has(p.id) ? 0 : held.has(p.id) ? 1 : 2);
+    const list = [...this.positions.platforms()]
+      .sort((a, b) => rank(a) - rank(b))
+      .map((p) => {
+        const c = connections.get(p.id);
+        return {
+          id: p.id,
+          name: p.name,
+          detail: c ? `${KIND_LABEL[p.kind]} · ${METHOD_LABEL[c.method]}` : KIND_LABEL[p.kind],
+          mark: platformMark(p, !!c),
+          kind: p.kind,
+          connectionId: c?.id ?? null,
+        };
+      });
+    return this.manual() ? [...list, NO_VENUE] : list;
+  });
+
+  protected readonly venueId = linkedSignal(() => {
+    const venues = this.venues();
+    const wanted = this.platformId();
+    if (wanted && venues.some((v) => v.id === wanted)) return wanted;
+    const i = this.instrument();
+    const owned = i && this.store.holdings().find((h) => h.instrument?.id === i.id && h.platform);
+    if (owned?.platform) return owned.platform.id;
+    const connected = venues.filter((v) => v.connectionId);
+    const preferred: PlatformDto['kind'][] = this.manual()
+      ? ['bank']
+      : i?.kind === 'crypto'
+        ? ['exchange', 'wallet']
+        : ['broker'];
+    return (
+      connected.find((v) => v.kind && preferred.includes(v.kind))?.id ??
+      venues.find((v) => v.kind && preferred.includes(v.kind))?.id ??
+      venues[0]?.id ??
+      ''
+    );
+  });
+  protected readonly venue = computed(() => this.venues().find((v) => v.id === this.venueId()) ?? null);
+  protected readonly venueItems = computed<MenuItem<string>[]>(() =>
+    this.venues().map((v) => ({ value: v.id, label: v.name, meta: v.detail })),
+  );
+
+  /** Open position on the same instrument and platform: the operation is recorded on it. */
+  protected readonly existing = computed<HoldingDto | null>(() => {
+    const i = this.instrument();
+    if (!i) return null;
+    const venue = this.venueId();
+    return (
+      this.store.holdings().find((h) => h.instrument?.id === i.id && (h.platform?.id ?? NO_PLATFORM.id) === venue) ?? null
+    );
+  });
+
+  /* ───────── category (only when the catalogue gives none) ───────── */
+
+  private readonly categories = computed(() => this.store.summary()?.allocation.categories ?? []);
+  protected readonly categoryItems = computed<MenuItem<string>[]>(() =>
+    this.categories().map((c) => ({ value: c.categoryId, label: c.label })),
+  );
+
+  /** The instrument's default category exists in this account: the server picks it. */
+  private readonly defaultCategory = computed(() => {
+    const key = this.instrument()?.defaultCategory;
+    return key ? (this.categories().find((c) => c.key === key) ?? null) : null;
+  });
+
+  protected readonly needsCategory = computed(() => this.manual() || (!this.existing() && !this.defaultCategory()));
+
+  protected readonly categoryId = linkedSignal(() => {
+    const cats = this.categories();
+    const key = this.manual() ? MANUAL_CATEGORY[this.manualKind()] : undefined;
+    return (key && cats.find((c) => c.key === key)?.categoryId) || cats[0]?.categoryId || '';
+  });
+  protected readonly categoryLabel = computed(
+    () => this.categories().find((c) => c.categoryId === this.categoryId())?.label ?? 'Scegli una categoria',
+  );
+
+  /* ───────── operation + fields (security) ───────── */
   protected readonly operation = signal<Operation>('buy');
   protected readonly operationOptions: ButtonGroupOption<Operation>[] = [
     { value: 'buy', label: 'Acquisto' },
@@ -108,10 +215,13 @@ export class NewPositionPage {
     { value: 'gift', label: 'Regalo' },
   ];
 
-  protected readonly quantity = signal('12,5');
-  protected readonly price = linkedSignal(() => toFieldText(this.instrument().price));
-  protected readonly date = signal('03/12/26');
-  protected readonly commission = signal('0,99');
+  protected readonly quantity = signal('');
+  protected readonly price = linkedSignal(() => {
+    const p = this.instrument()?.quote?.price;
+    return p === undefined ? '' : toFieldText(p, p < 1 ? 4 : 2);
+  });
+  protected readonly date = signal(fieldDate());
+  protected readonly commission = signal('');
 
   private readonly qty = computed(() => parseItNumber(this.quantity()));
   private readonly unitPrice = computed(() => parseItNumber(this.price()));
@@ -119,18 +229,28 @@ export class NewPositionPage {
     const v = parseItNumber(this.commission());
     return Number.isNaN(v) ? 0 : v;
   });
+  private readonly tradeDate = computed(() => parseFieldDate(this.date()));
 
-  protected readonly qtyError = computed(() => (this.quantity() && !(this.qty() > 0) ? 'Quantità non valida' : null));
+  protected readonly qtyError = computed(() => {
+    if (this.quantity() && !(this.qty() > 0)) return 'Quantità non valida';
+    const held = this.existing()?.quantity ?? 0;
+    return this.operation() === 'sell' && this.qty() > held + 1e-9 ? 'Più di quanto possiedi' : null;
+  });
   protected readonly priceError = computed(() => (this.price() && !(this.unitPrice() > 0) ? 'Prezzo non valido' : null));
   protected readonly feeError = computed(() =>
-    this.commission() && Number.isNaN(parseItNumber(this.commission())) ? 'Importo non valido' : null,
+    this.commission() && !(parseItNumber(this.commission()) >= 0) ? 'Importo non valido' : null,
   );
-  protected readonly dateError = computed(() =>
-    /^\d{2}\/\d{2}\/\d{2}(\d{2})?$/.test(this.date().trim()) ? null : 'Usa il formato gg/mm/aa',
-  );
+  protected readonly dateError = computed(() => {
+    const day = this.tradeDate();
+    if (!day) return 'Usa il formato gg/mm/aa';
+    return day > isoDay(new Date()) ?'La data non può essere futura' : null;
+  });
 
-  protected readonly valid = computed(
-    () => this.qty() > 0 && this.unitPrice() > 0 && !this.feeError() && !this.dateError(),
+  /** Selling needs a position on that platform. */
+  protected readonly sellError = computed(() =>
+    this.operation() === 'sell' && !this.existing() && this.instrument()
+      ? `Non hai ${this.instrument()!.name} su ${this.venue()?.name ?? 'questa piattaforma'}: non c'è niente da vendere.`
+      : null,
   );
 
   private readonly gross = computed(() => (this.qty() > 0 && this.unitPrice() > 0 ? this.qty() * this.unitPrice() : 0));
@@ -140,25 +260,68 @@ export class NewPositionPage {
 
   protected readonly capitalGains = computed(() => {
     const i = this.instrument();
-    if (i.type === 'bond') return { rate: '12,5% · titoli di Stato', value: 'dal broker' };
-    if (i.type === 'crypto') return { rate: '33% · regime dichiarativo', value: 'in dichiarazione' };
+    if (i?.taxRegime === 'government_bond') return { rate: '12,5% · titoli di Stato', value: 'dal broker' };
+    if (i?.taxRegime === 'crypto' || i?.kind === 'crypto') return { rate: '33% · regime dichiarativo', value: 'in dichiarazione' };
     return { rate: '26% · regime amministrato', value: 'dal broker' };
   });
 
   protected readonly tobin = computed(() => {
     const i = this.instrument();
-    if (i.type === 'stock' && i.isin.startsWith('IT')) {
+    if (i?.kind === 'stock' && i.isin?.startsWith('IT')) {
       return { note: '0,10% sulle azioni italiane', amount: this.operation() === 'gift' ? 0 : this.gross() * TOBIN_TAX };
     }
-    const note = i.type === 'etf' ? 'Non applicata agli ETF' : 'Non applicata a questo strumento';
+    const note = i?.kind === 'etf' ? 'Non applicata agli ETF' : 'Non applicata a questo strumento';
     return { note, amount: 0 };
   });
 
-  protected readonly totalLabel = computed(
-    () => ({ buy: 'Totale investito', pac: 'Totale investito', sell: 'Totale incassato', gift: 'Valore ricevuto' })[this.operation()],
+  /* ───────── manual position fields ───────── */
+  protected readonly manualKind = signal<ManualKind>('cash');
+  protected readonly manualOptions: ButtonGroupOption<ManualKind>[] = [
+    { value: 'cash', label: 'Conto' },
+    { value: 'deposit', label: 'Deposito' },
+    { value: 'manual', label: 'Altro bene' },
+  ];
+  protected readonly name = signal('');
+  protected readonly location = signal('');
+  protected readonly amountText = signal('');
+  protected readonly rateText = signal('');
+
+  private readonly amount = computed(() => parseItNumber(this.amountText()));
+  private readonly rate = computed(() => parseItNumber(this.rateText()));
+  protected readonly amountError = computed(() =>
+    this.amountText() && !(this.amount() >= 0) ? 'Importo non valido' : null,
+  );
+  protected readonly rateError = computed(() =>
+    this.rateText() && !(this.rate() >= 0) ? 'Tasso non valido' : null,
+  );
+  protected readonly amountLabel = computed(() => (this.manualKind() === 'manual' ? 'Valore attuale' : 'Saldo attuale'));
+  protected readonly manualTitle = computed(
+    () => this.name().trim() || { cash: 'Nuovo conto', deposit: 'Nuovo conto deposito', manual: 'Nuovo bene' }[this.manualKind()],
+  );
+  protected readonly manualInitials = computed(() => {
+    const kind = this.manualKind();
+    return kind === 'cash' ? '€' : kind === 'deposit' ? '%' : this.manualTitle().charAt(0).toUpperCase();
+  });
+  protected readonly manualCaption = computed(
+    () =>
+      ({
+        cash: 'Conto corrente · EUR · saldo aggiornato a mano',
+        deposit: 'Conto deposito · EUR · interessi a mano',
+        manual: 'Immobile, auto, oggetto da collezione · EUR',
+      })[this.manualKind()],
+  );
+
+  /* ───────── totals ───────── */
+  protected readonly totalLabel = computed(() =>
+    this.manual()
+      ? this.amountLabel()
+      : { buy: 'Totale investito', pac: 'Totale investito', sell: 'Totale incassato', gift: 'Valore ricevuto' }[
+          this.operation()
+        ],
   );
 
   protected readonly total = computed(() => {
+    if (this.manual()) return this.amount() >= 0 ? this.amount() : 0;
     const op = this.operation();
     if (op === 'gift') return this.gross();
     if (op === 'sell') return this.gross() - this.fee() - this.tobin().amount;
@@ -169,8 +332,87 @@ export class NewPositionPage {
   protected readonly stampText = computed(() => formatEuro(this.stampDuty(), { decimals: 2 }));
   protected readonly tobinText = computed(() => formatEuro(this.tobin().amount, { decimals: 2 }));
 
-  protected save(): void {
-    if (!this.valid()) return;
-    this.router.navigate(['/positions']);
+  protected readonly valid = computed(() => {
+    if (!this.canWrite() || this.dateError()) return false;
+    if (this.manual()) {
+      return !!this.name().trim() && this.amount() >= 0 && !this.rateError() && !!this.categoryId();
+    }
+    return (
+      !!this.instrument() &&
+      this.qty() > 0 &&
+      this.unitPrice() > 0 &&
+      !this.qtyError() &&
+      !this.feeError() &&
+      !this.sellError() &&
+      (!this.needsCategory() || !!this.categoryId())
+    );
+  });
+
+  protected readonly saving = signal(false);
+  protected readonly error = signal<string | null>(null);
+
+  protected async save(): Promise<void> {
+    if (!this.valid() || this.saving()) return;
+    this.saving.set(true);
+    this.error.set(null);
+    try {
+      const id = this.manual() ? await this.saveManual() : await this.saveSecurity();
+      this.router.navigate(['/positions', id]);
+    } catch (err) {
+      this.error.set(errorMessage(err));
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  /** Records the operation on the open position, or opens a new one. Returns the holding id. */
+  private async saveSecurity(): Promise<string> {
+    const i = this.instrument()!;
+    const venue = this.venue();
+    const tradeDate = this.tradeDate()!;
+    const trade = { quantity: this.qty(), unitPrice: this.unitPrice(), fees: this.fee() };
+    const existing = this.existing();
+    if (existing) {
+      await this.positions.createTransaction({ holdingId: existing.id, kind: this.operation(), tradeDate, ...trade });
+      return existing.id;
+    }
+    const base = {
+      kind: 'security' as const,
+      instrumentId: i.id,
+      ...(venue && venue.id !== NO_PLATFORM.id ? { platformId: venue.id } : {}),
+      ...(venue?.connectionId ? { connectionId: venue.connectionId } : {}),
+      ...(this.needsCategory() ? { categoryId: this.categoryId() } : {}),
+    };
+    // a plain purchase without fees is the holding's opening entry
+    if (this.operation() === 'buy' && trade.fees === 0) {
+      const h = await this.positions.createHolding({ ...base, quantity: trade.quantity, avgPrice: trade.unitPrice, openedOn: tradeDate });
+      return h.id;
+    }
+    const h = await this.positions.createHolding(base);
+    try {
+      await this.positions.createTransaction({ holdingId: h.id, kind: this.operation(), tradeDate, ...trade });
+    } catch (err) {
+      // do not leave an empty position behind
+      await this.positions.closeHolding(h.id).catch(() => undefined);
+      throw err;
+    }
+    return h.id;
+  }
+
+  private async saveManual(): Promise<string> {
+    const kind = this.manualKind();
+    const venue = this.venue();
+    const h = await this.positions.createHolding({
+      kind,
+      name: this.name().trim(),
+      categoryId: this.categoryId(),
+      location: this.location().trim() || undefined,
+      ...(venue && venue.id !== NO_PLATFORM.id ? { platformId: venue.id } : {}),
+      ...(venue?.connectionId ? { connectionId: venue.connectionId } : {}),
+      ...(kind === 'manual' ? { manualValue: this.amount() } : { balance: this.amount() }),
+      ...(kind === 'deposit' && this.rate() >= 0 ? { interestRate: this.rate() } : {}),
+      openedOn: this.tradeDate()!,
+    });
+    return h.id;
   }
 }
