@@ -102,6 +102,9 @@ mandano anche un'email di avviso.
   429 `too_many_requests` (solo auth, vedi sopra).
 - Una scrittura applicata subito risponde 200/201; se servono altre firme risponde **202** con la richiesta di approvazione.
 - Ogni modifica rilevante per la famiglia scrive un evento in `audit_events` (persona, agente o sistema).
+- Il contratto è descritto in OpenAPI 3.1, generato dal codice con `utoipa`: `GET /api/v1/openapi.json` (documento)
+  e `GET /api/v1/docs` (riferimento navigabile con Scalar), entrambi pubblici. Ogni modulo in `routes/` espone la sua
+  parte con `openapi()`, unita in `openapi::spec()`; il corpo degli errori è lo schema `ErrorResponse`.
 
 ## Regole di dominio calcolate (D4)
 
@@ -193,6 +196,7 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `/auth/totp/setup`, `/auth/totp/confirm`, `/auth/totp/disable` | POST, POST, POST |
 | `/auth/recovery-codes/regenerate` | POST |
 | `/health` | GET |
+| `/openapi.json`, `/docs` | GET (pubblico), GET (pubblico) |
 
 `GET /auth/me` restituisce utente (`emailVerified`, `totpEnabled`, `recoveryCodesRemaining`), persona, famiglia e conti.
 
@@ -375,4 +379,4 @@ server finto locale e le email restano nel log.
 | Integrazioni | Nessun collegamento reale a banche/broker (PSD2, API key): `connections/{id}/sync` segna solo il tentativo. Gli screenshot vengono letti sul dispositivo, non dal server. I feed `live` usano le API pubbliche di CoinGecko e Yahoo Finance, senza chiave né garanzie di servizio |
 | AI | Con `on_device` il server usa il motore mock: il modello sul dispositivo è compito del client |
 | Auth | Il segreto TOTP è in chiaro in `totp_factors.secret` e va cifrato con una chiave in KMS prima della produzione; la protezione dal riuso dei codici TOTP e i limiti per IP sono in memoria, quindi valgono per singolo processo; la verifica dell'email non limita ancora nessuna funzione |
-| Altro | Bollo e imposta sui conti sono stime (valore di fine anno = quantità × quotazione di oggi, giacenza media dalle transazioni registrate, non dall'estratto conto); nessuna OpenAPI generata |
+| Altro | Bollo e imposta sui conti sono stime (valore di fine anno = quantità × quotazione di oggi, giacenza media dalle transazioni registrate, non dall'estratto conto) |
