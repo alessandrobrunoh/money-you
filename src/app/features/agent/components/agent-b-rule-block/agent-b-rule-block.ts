@@ -3,7 +3,7 @@ import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { Shape } from '../../../../shared/ui/shape/shape';
 import { MU_TONES, MuTone } from '../../../../shared/ui/tone/tone';
-import { RuleBlock, RuleStep } from '../../data/agent-b-automation.mock';
+import { RuleBlock, RuleStep } from '../../data/agent.models';
 
 const STEP_TONES: Record<RuleStep, MuTone> = { when: 'warning', do: 'primary', notify: 'tertiary' };
 

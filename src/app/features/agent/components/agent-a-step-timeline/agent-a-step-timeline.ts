@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
-import type { RunStep } from '../../data/agent-a-run.mock';
+import type { RunStep } from '../../data/agent.models';
 
 /**
  * Vertical step timeline (7.4 "Cosa ha fatto"): a 40px expressive shape per step joined by a
@@ -12,7 +12,7 @@ import type { RunStep } from '../../data/agent-a-run.mock';
   imports: [ListIcon],
   template: `
     <ol class="steps">
-      @for (step of steps(); track step.title; let last = $last) {
+      @for (step of steps(); track $index; let last = $last) {
         <li class="step">
           <span class="rail" aria-hidden="true">
             <mu-list-icon [icon]="step.icon" [shape]="step.shape" [tone]="step.highlight ? 'primary' : 'secondary'" [filled]="!!step.highlight" />

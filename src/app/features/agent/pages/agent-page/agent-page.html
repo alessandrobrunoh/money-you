@@ -4,16 +4,17 @@
 <mu-tabs [tabs]="tabs" [(selected)]="tab" ariaLabel="Sezioni agente" (tabChange)="onTab($event)" />
 
 <mu-page fab>
+  @let s = status();
   <a mu-card class="status" routerLink="/agent/alarms" tone="primary" [radius]="36" direction="row" align="center">
-    <mu-list-icon [icon]="status.icon" shape="burst" tone="primary" filled [size]="56" [iconSize]="26" />
+    <mu-list-icon [icon]="s.icon" shape="burst" tone="primary" filled [size]="56" [iconSize]="26" />
     <span class="status-text">
-      <span class="status-overline">{{ status.overline }}</span>
-      <span class="status-title">{{ status.title }}</span>
+      <span class="status-overline">{{ s.overline }}</span>
+      <span class="status-title">{{ s.title }}</span>
     </span>
   </a>
 
   <mu-stat-grid [columns]="3">
-    @for (m of metrics; track m.label) {
+    @for (m of metrics(); track m.label) {
       <mu-stat-tile [icon]="m.icon" [label]="m.label" [value]="m.value" />
     }
   </mu-stat-grid>
@@ -24,13 +25,25 @@
     </mu-progress-ring>
     <span class="budget-text">
       <span class="mu-title-s">Budget AI del mese</span>
-      <span class="mu-body-s mu-text-variant">{{ budgetText }}</span>
+      <span class="mu-body-s mu-text-variant">{{ budgetText() }}</span>
     </span>
   </mu-card>
 
+  @if (suggestions().length) {
+    <mu-section-header
+      title="Da approvare"
+      [count]="suggestionCount()"
+      [action]="suggestionCount() > suggestions().length ? 'Tutte' : ''"
+      [actionLink]="suggestionCount() > suggestions().length ? '/agent/briefing' : undefined"
+    />
+    @for (sg of suggestions(); track sg.id) {
+      <mu-agent-suggestion-card [suggestion]="sg" (resolved)="onResolved()" />
+    }
+  }
+
   <mu-section-header title="Oggi" action="Tutte le esecuzioni" actionLink="/agent/activity" />
   <mu-list>
-    @for (run of today; track run.id) {
+    @for (run of today(); track run.id) {
       <a
         mu-list-item
         [routerLink]="run.link"
@@ -44,6 +57,10 @@
       >
         <mu-list-icon leading [icon]="run.icon" [shape]="run.shape" [tone]="run.tone" />
       </a>
+    } @empty {
+      <mu-list-item headline="Nessuna sveglia oggi" supporting="L'agente resta a riposo">
+        <mu-list-icon leading icon="bedtime" tone="neutral" />
+      </mu-list-item>
     }
   </mu-list>
 
@@ -51,13 +68,22 @@
     <a trailing mu-button="tonal" icon="add" routerLink="/agent/automations/new">Nuova</a>
   </mu-section-header>
   <mu-list>
-    @for (a of automations; track a.id) {
+    @for (a of automations(); track a.id) {
       <mu-list-item [headline]="a.title" [supporting]="a.detail">
         <mu-list-icon leading [icon]="a.icon" [shape]="a.shape" />
-        <mu-switch trailing [(checked)]="a.enabled" [label]="a.title" />
+        <mu-switch
+          trailing
+          [checked]="enabled(a)"
+          (checkedChange)="toggle(a, $event)"
+          [disabled]="!a.canManage || busy(a)"
+          [label]="a.title"
+        />
       </mu-list-item>
     }
   </mu-list>
+  @if (automationError(); as e) {
+    <p class="mu-body-s mu-text-error inline-error" role="alert">{{ e }}</p>
+  }
 </mu-page>
 
 <a mu-fab icon="chat" label="Chiedi" float="above-nav" routerLink="/agent/chat"></a>

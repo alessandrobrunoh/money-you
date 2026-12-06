@@ -27,13 +27,13 @@
   </mu-card>
 
   <mu-card tone="secondary" [radius]="32" direction="row" align="center" [gap]="16">
-    <mu-progress-ring [value]="costPct" [size]="80" [thickness]="8" trackColor="#fff" ariaLabel="Costo AI del mese">
-      <span class="mu-title-s">{{ costPct }}%</span>
+    <mu-progress-ring [value]="costPct()" [size]="80" [thickness]="8" trackColor="#fff" ariaLabel="Costo AI del mese">
+      <span class="mu-title-s">{{ costPct() }}%</span>
     </mu-progress-ring>
     <span class="cost-text">
       <span class="mu-title-s">Costo AI del mese</span>
-      <span class="cost-value">{{ cost.spent | euro: { decimals: 2 } }}</span>
-      <span class="mu-body-s">limite {{ cost.limit | euro }}</span>
+      <span class="cost-value">{{ cost().spent | euro: { decimals: 2 } }}</span>
+      <span class="mu-body-s">limite {{ cost().limit | euro: { decimals: 'auto' } }}</span>
     </span>
   </mu-card>
 </mu-page>

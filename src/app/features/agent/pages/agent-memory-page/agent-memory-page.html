@@ -6,9 +6,9 @@
   <mu-list-item [supporting]="e.source">
     <mu-list-icon
       leading
-      [icon]="kind === 'preferences' ? 'tune' : 'query_stats'"
+      [icon]="kind === 'preference' ? 'tune' : kind === 'pattern' ? 'query_stats' : 'bookmark'"
       [shape]="e.shape"
-      [tone]="kind === 'preferences' ? 'secondary' : 'tertiary'"
+      [tone]="kind === 'preference' ? 'secondary' : 'tertiary'"
       [size]="36"
     />
     <span headline class="entry-text">{{ e.text }}</span>
@@ -19,7 +19,7 @@
       [size]="36"
       [iconSize]="18"
       [label]="'Modifica: ' + e.text"
-      (click)="startEdit(kind, e)"
+      (click)="startEdit(e)"
     ></button>
   </mu-list-item>
 </ng-template>
@@ -36,12 +36,18 @@
     <mu-stat-tile icon="online_prediction" label="Previsioni" [value]="'' + predictions().length" />
   </mu-stat-grid>
 
-  @if (isEmpty()) {
-    <mu-callout tone="secondary" icon="delete_sweep" title="Memoria vuota">
+  @if (error(); as e) {
+    <p class="mu-body-s mu-text-error inline-error" role="alert">{{ e }}</p>
+  }
+
+  @if (isEmpty() || canRestore()) {
+    <mu-callout tone="secondary" icon="delete_sweep" [title]="isEmpty() ? 'Memoria vuota' : 'Memoria cancellata'">
       L'agente ripartirà da zero e imparerà di nuovo dai prossimi report.
-      <ng-container actions>
-        <button mu-button="text" (click)="restore()">Annulla</button>
-      </ng-container>
+      @if (canRestore()) {
+        <ng-container actions>
+          <button mu-button="text" [disabled]="busy()" (click)="restore()">Annulla</button>
+        </ng-container>
+      }
     </mu-callout>
   }
 
@@ -49,7 +55,7 @@
     <mu-section-header title="Preferenze" [count]="preferences().length" />
     <mu-list>
       @for (e of preferences(); track e.id) {
-        <ng-container *ngTemplateOutlet="entryRow; context: { $implicit: e, kind: 'preferences' }" />
+        <ng-container *ngTemplateOutlet="entryRow; context: { $implicit: e, kind: 'preference' }" />
       }
     </mu-list>
   }
@@ -58,7 +64,16 @@
     <mu-section-header title="Pattern" [count]="patterns().length" />
     <mu-list>
       @for (e of patterns(); track e.id) {
-        <ng-container *ngTemplateOutlet="entryRow; context: { $implicit: e, kind: 'patterns' }" />
+        <ng-container *ngTemplateOutlet="entryRow; context: { $implicit: e, kind: 'pattern' }" />
+      }
+    </mu-list>
+  }
+
+  @if (facts().length) {
+    <mu-section-header title="Fatti" [count]="facts().length" />
+    <mu-list>
+      @for (e of facts(); track e.id) {
+        <ng-container *ngTemplateOutlet="entryRow; context: { $implicit: e, kind: 'fact' }" />
       }
     </mu-list>
   }
@@ -87,25 +102,28 @@
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button="danger" size="m" full icon="delete" [disabled]="isEmpty()" (click)="confirmOpen.set(true)">
+  <button mu-button="danger" size="m" full icon="delete" [disabled]="!anyDeletable() || busy()" (click)="confirmOpen.set(true)">
     Cancella tutta la memoria
   </button>
 </mu-bottom-actions>
 
 <mu-bottom-sheet [(open)]="editOpen" title="Modifica ricordo">
   <mu-text-field label="Cosa deve ricordare" [(value)]="draft" (enter)="saveEdit()" />
+  @if (error(); as e) {
+    <p class="mu-body-s mu-text-error inline-error" role="alert">{{ e }}</p>
+  }
   <ng-container actions>
-    <button mu-button="outlined" size="m" icon="delete" (click)="forget()">Dimentica</button>
-    <button mu-button size="m" [disabled]="!draft().trim()" (click)="saveEdit()">Salva</button>
+    <button mu-button="outlined" size="m" icon="delete" [disabled]="busy() || !editTarget()?.deletable" (click)="forget()">Dimentica</button>
+    <button mu-button size="m" [disabled]="busy() || !draft().trim() || !editTarget()?.deletable" (click)="saveEdit()">Salva</button>
   </ng-container>
 </mu-bottom-sheet>
 
 <mu-bottom-sheet [(open)]="confirmOpen" title="Cancellare tutta la memoria?">
   <p class="confirm-text">
-    Preferenze, pattern e previsioni aperte verranno eliminati. I report già scritti restano nell'archivio.
+    Preferenze, pattern e fatti verranno eliminati. Le previsioni aperte e i report già scritti restano.
   </p>
   <ng-container actions>
     <button mu-button="outlined" size="m" (click)="confirmOpen.set(false)">Annulla</button>
-    <button mu-button="danger" size="m" icon="delete" (click)="clearAll()">Cancella</button>
+    <button mu-button="danger" size="m" icon="delete" [disabled]="busy()" (click)="clearAll()">Cancella</button>
   </ng-container>
 </mu-bottom-sheet>

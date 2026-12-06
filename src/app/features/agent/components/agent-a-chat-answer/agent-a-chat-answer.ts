@@ -6,7 +6,7 @@ import { Button } from '../../../../shared/ui/button/button';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { List } from '../../../../shared/ui/list/list';
 import { ListItem } from '../../../../shared/ui/list/list-item';
-import type { ChatAnswer } from '../../data/agent-a-chat.mock';
+import type { ChatAnswer } from '../../data/agent.models';
 
 /**
  * Body of an agent chat bubble (7.2): rich "allocation" answer (list of positions, adherence
@@ -40,7 +40,9 @@ import type { ChatAnswer } from '../../data/agent-a-chat.mock';
         </div>
     } @else if (impact(); as i) {
         <div class="impact">
-          <span class="impact-value">{{ i.amount < 0 ? '−' : '+' }} {{ (i.amount < 0 ? -i.amount : i.amount) | euro }}</span>
+          @if (i.amount !== null) {
+            <span class="impact-value">{{ i.amount < 0 ? '−' : '+' }} {{ (i.amount < 0 ? -i.amount : i.amount) | euro }}</span>
+          }
           <mu-badge tone="error">{{ i.share }}</mu-badge>
         </div>
         <p class="text">{{ i.text }}</p>

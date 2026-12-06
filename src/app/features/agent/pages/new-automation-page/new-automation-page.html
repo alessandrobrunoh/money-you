@@ -14,7 +14,7 @@
 
   <div class="agent-head" aria-live="polite">
     <mu-list-icon icon="stars" shape="burst" tone="primary" filled [size]="32" [iconSize]="16" />
-    <span>{{ parsing() ? 'Sto capendo cosa vuoi…' : 'Capito, ecco la regola' }}</span>
+    <span [class.mu-text-error]="!parsing() && !!problem()">{{ parsing() ? 'Sto capendo cosa vuoi…' : (problem() ?? 'Capito, ecco la regola') }}</span>
   </div>
 
   <div class="rule" [class.parsing]="parsing()" role="list" aria-label="Regola proposta">
@@ -27,13 +27,16 @@
 </mu-page>
 
 <mu-bottom-actions row>
-  <a mu-button="outlined" size="m" icon="play_arrow" routerLink="/agent/runs/1014">Prova ora</a>
-  <button mu-button size="m" icon="check" [disabled]="parsing()" (click)="activate()">Attiva</button>
+  <button mu-button="outlined" size="m" icon="play_arrow" [disabled]="parsing() || saving()" (click)="tryNow()">Prova ora</button>
+  <button mu-button size="m" icon="check" [disabled]="parsing() || saving()" (click)="activate()">Attiva</button>
 </mu-bottom-actions>
 
 <mu-bottom-sheet [(open)]="editOpen" [title]="'Modifica ' + (editingBlock()?.label ?? '').toLowerCase()">
   <mu-text-field label="Regola" [(value)]="draftTitle" (enter)="saveEdit()" />
   <mu-text-field label="Dettagli" [(value)]="draftDetail" (enter)="saveEdit()" />
+  @if (editError(); as e) {
+    <p class="mu-body-s mu-text-error edit-error" role="alert">{{ e }}</p>
+  }
   <ng-container actions>
     <button mu-button="outlined" size="m" (click)="editOpen.set(false)">Annulla</button>
     <button mu-button size="m" [disabled]="!draftTitle().trim()" (click)="saveEdit()">Salva</button>

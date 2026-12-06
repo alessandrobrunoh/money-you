@@ -3,7 +3,7 @@
 </mu-top-app-bar>
 
 <ng-template #alarmRow let-a>
-  <mu-list-item [headline]="a.title" headlineStyle="strong" [supporting]="a.supporting">
+  <button type="button" mu-list-item [headline]="a.title" headlineStyle="strong" [supporting]="a.supporting" (click)="startEdit(a)">
     <mu-list-icon
       leading
       [icon]="a.source === 'agent' ? 'stars' : 'schedule'"
@@ -11,11 +11,11 @@
       [tone]="a.source === 'agent' ? 'primary' : 'neutral'"
     />
     <mu-badge trailing [tone]="a.source === 'agent' ? 'primary' : 'neutral'">{{ a.source === 'agent' ? 'AGENTE' : 'REGOLA' }}</mu-badge>
-  </mu-list-item>
+  </button>
 </ng-template>
 
 <mu-page fab>
-  <mu-agent-b-day-strip label="Giorno della settimana" [days]="days" [(value)]="selected" />
+  <mu-agent-b-day-strip label="Giorno della settimana" [days]="days()" [(value)]="selected" />
 
   <mu-section-header [title]="dayTitle()" />
   <mu-list aria-live="polite">
@@ -37,40 +37,92 @@
     </mu-list>
   }
 
+  @let l = limits();
   <mu-card>
     <h2 class="limits-title">Limiti</h2>
     <div class="limit">
       <div class="limit-top">
         <span>Sveglie oggi</span>
-        <strong>{{ limits.wakesToday }} di {{ limits.wakesMax }}</strong>
+        <strong>{{ l.wakesToday }} di {{ l.wakesMax }}</strong>
       </div>
-      <mu-progress-bar wavy [value]="limits.wakesToday" [max]="limits.wakesMax" ariaLabel="Sveglie oggi" />
+      <mu-progress-bar wavy [value]="l.wakesToday" [max]="l.wakesMax || 1" ariaLabel="Sveglie oggi" />
     </div>
     <div class="limit">
       <div class="limit-top">
         <span>Spesa AI del mese</span>
-        <strong>{{ aiSpendText }}</strong>
+        <strong>{{ aiSpendText() }}</strong>
       </div>
       <mu-progress-bar
         wavy
-        [value]="limits.aiSpend"
-        [max]="limits.aiBudget"
+        [value]="l.aiSpend"
+        [max]="l.aiBudget || 1"
         color="var(--mu-tertiary)"
         ariaLabel="Spesa AI del mese"
-        [valueText]="aiSpendText"
+        [valueText]="aiSpendText()"
       />
     </div>
     <div class="quiet">
       <mu-shape [size]="40" color="var(--mu-inverse-surface)" contentColor="var(--mu-inverse-on-surface)">
         <mu-icon name="bedtime" [size]="20" />
       </mu-shape>
-      <div class="quiet-text">
+      <button type="button" class="quiet-text" [disabled]="!isAdmin()" (click)="editQuiet()">
         <span id="quiet-title">Ore di silenzio</span>
-        <small>{{ limits.quietFrom }} – {{ limits.quietTo }}</small>
-      </div>
-      <mu-switch labelledby="quiet-title" [(checked)]="quiet" />
+        <small>{{ quiet() ? l.quietFrom + ' – ' + l.quietTo : 'Disattivate' }}</small>
+      </button>
+      <mu-switch
+        labelledby="quiet-title"
+        [checked]="quietSwitch()"
+        (checkedChange)="setQuiet($event)"
+        [disabled]="!isAdmin() || settingsBusy() || !settings()"
+      />
     </div>
+    <div class="quiet">
+      <mu-shape [size]="40" color="var(--mu-primary-container)" contentColor="var(--mu-on-primary-container)">
+        <mu-icon [name]="active() ? 'stars' : 'pause'" [size]="20" />
+      </mu-shape>
+      <div class="quiet-text">
+        <span id="active-title">Agente attivo</span>
+        <small>{{ active() ? 'Si sveglia secondo il programma' : 'In pausa: nessuna sveglia finché non lo riattivi' }}</small>
+      </div>
+      <mu-switch
+        labelledby="active-title"
+        [checked]="activeSwitch()"
+        (checkedChange)="setActive($event)"
+        [disabled]="settingsBusy() || !settings()"
+      />
+    </div>
+    @if (settingsError(); as e) {
+      <p class="mu-body-s mu-text-error inline-error" role="alert">{{ e }}</p>
+    }
   </mu-card>
 </mu-page>
 
-<a mu-fab icon="alarm" label="Nuova sveglia" float="bottom" routerLink="/agent/automations/new"></a>
+<button type="button" mu-fab icon="alarm" label="Nuova sveglia" float="bottom" (click)="startNew()"></button>
+
+<mu-bottom-sheet [(open)]="sheetOpen" [title]="editing() ? 'Modifica sveglia' : 'Nuova sveglia'">
+  <mu-text-field label="Cosa deve fare" [(value)]="draftLabel" [readonly]="!!editing()" />
+  <mu-text-field label="Ora" type="time" [(value)]="draftTime" (enter)="saveWake()" />
+  @if (sheetError(); as e) {
+    <p class="mu-body-s mu-text-error inline-error" role="alert">{{ e }}</p>
+  }
+  <ng-container actions>
+    @if (editing()) {
+      <button mu-button="outlined" size="m" icon="alarm_off" [disabled]="sheetBusy()" (click)="cancelWake()">Annulla sveglia</button>
+    } @else {
+      <button mu-button="outlined" size="m" (click)="sheetOpen.set(false)">Annulla</button>
+    }
+    <button mu-button size="m" [disabled]="sheetBusy() || !draftLabel().trim() || !draftTime()" (click)="saveWake()">Salva</button>
+  </ng-container>
+</mu-bottom-sheet>
+
+<mu-bottom-sheet [(open)]="quietOpen" title="Ore di silenzio">
+  <mu-text-field label="Dalle" type="time" [(value)]="draftFrom" />
+  <mu-text-field label="Alle" type="time" [(value)]="draftTo" (enter)="saveQuiet()" />
+  @if (settingsError(); as e) {
+    <p class="mu-body-s mu-text-error inline-error" role="alert">{{ e }}</p>
+  }
+  <ng-container actions>
+    <button mu-button="outlined" size="m" (click)="quietOpen.set(false)">Annulla</button>
+    <button mu-button size="m" [disabled]="settingsBusy() || !draftFrom() || !draftTo()" (click)="saveQuiet()">Salva</button>
+  </ng-container>
+</mu-bottom-sheet>
