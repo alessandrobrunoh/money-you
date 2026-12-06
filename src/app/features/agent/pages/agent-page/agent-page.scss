@@ -1,9 +1,33 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.status-text,
+.budget-text {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.status-overline {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--mu-primary);
+}
+
+.status-title {
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--mu-on-primary-container);
+}
+
+.ring-value {
+  color: var(--mu-on-surface);
 }

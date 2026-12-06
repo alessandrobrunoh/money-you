@@ -1,4 +1,46 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">7.7</p>
-  <h1 class="mu-headline-m">Archivio report</h1>
-</section>
+<mu-top-app-bar variant="large" title="Report">
+  <button mu-icon-button icon="search" label="Cerca nei report"></button>
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="primary" [radius]="36" [gap]="10" class="accuracy">
+    <div class="accuracy-head">
+      <mu-shape shape="cookie" [size]="88" color="var(--mu-primary)" contentColor="var(--mu-on-primary)">
+        <span class="accuracy-value">{{ accuracyPct }}%</span>
+      </mu-shape>
+      <div class="accuracy-text">
+        <span class="accuracy-title">Previsioni azzeccate</span>
+        <span class="accuracy-sub">{{ accuracy.hits }} su {{ accuracy.total }} · in crescita</span>
+      </div>
+    </div>
+    <mu-line-chart
+      [height]="70"
+      [series]="series"
+      [labels]="accuracy.labels"
+      labelColor="var(--mu-on-primary-container)"
+      dotRing="var(--mu-surface)"
+      ariaLabel="Previsioni azzeccate da gennaio a dicembre: dal 44% al 74%"
+    />
+  </mu-card>
+
+  <mu-section-header title="Cosa ha imparato" action="Memoria" actionLink="/agent/memory" />
+  <mu-list>
+    @for (l of learnings; track l.id) {
+      <mu-list-item [headline]="l.text">
+        <mu-list-icon leading [icon]="l.icon" [shape]="l.shape" [tone]="l.tone" [size]="36" />
+      </mu-list-item>
+    }
+  </mu-list>
+
+  <mu-chip-set label="Tipo di report" bleed [options]="filters" [(value)]="filter" />
+
+  <mu-list aria-live="polite">
+    @for (r of reports(); track r.id) {
+      <a mu-list-item [routerLink]="routes[r.kind]" [headline]="r.title" headlineStyle="strong" [supporting]="r.period" chevron>
+        <mu-avatar leading [initials]="r.badge" [shape]="r.shape" [tone]="tones[r.kind].tone" [filled]="tones[r.kind].filled" [label]="r.badge" />
+      </a>
+    } @empty {
+      <mu-list-item headline="Nessun report in questa categoria" />
+    }
+  </mu-list>
+</mu-page>

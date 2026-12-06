@@ -1,9 +1,23 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
-  gap: 8px;
+.card-title,
+.note {
+  margin: 0;
+}
+
+.cost-text {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cost-value {
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 700;
 }

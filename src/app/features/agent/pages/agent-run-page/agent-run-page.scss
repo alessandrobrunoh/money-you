@@ -1,9 +1,62 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.trigger-text {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.trigger-title {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+}
+
+.trigger-note,
+.cost {
+  margin: 0;
+}
+
+.conclusion-head {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+
+  mu-icon {
+    color: var(--mu-primary);
+  }
+}
+
+.conclusion-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.2px;
+}
+
+.source-title {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface);
+}
+
+.cost {
+  text-align: center;
 }

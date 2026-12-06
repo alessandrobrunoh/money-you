@@ -1,4 +1,47 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">7.2</p>
-  <h1 class="mu-headline-m">Agente · Chat</h1>
-</section>
+<mu-top-app-bar title="Agente" backLink="/agent">
+  <a mu-icon-button icon="history" label="Esecuzioni passate" routerLink="/agent/activity"></a>
+  <a mu-icon-button icon="more_vert" label="Memoria dell'agente" routerLink="/agent/memory"></a>
+</mu-top-app-bar>
+
+<div class="privacy">
+  <span class="privacy-chip">
+    <mu-icon name="shield_lock" [size]="16" />
+    Importi anonimizzati · non può muovere denaro
+  </span>
+</div>
+
+<mu-page [gap]="12">
+  <div class="thread" role="log" aria-live="polite" aria-label="Conversazione con l'agente">
+    @for (m of messages(); track m.id) {
+      @if (m.from === 'user') {
+        <div class="row user">
+          <p class="bubble user-bubble">{{ m.text }}</p>
+        </div>
+      } @else {
+        <div class="row agent">
+          <mu-list-icon class="avatar" icon="stars" shape="burst" tone="tertiary" filled [size]="32" [iconSize]="16" />
+          <mu-agent-a-chat-answer class="bubble agent-bubble" [answer]="m.answer" (ask)="send($event)" />
+        </div>
+      }
+    }
+    @if (typing()) {
+      <div class="row agent">
+        <mu-list-icon class="avatar" icon="stars" shape="burst" tone="tertiary" filled [size]="32" [iconSize]="16" />
+        <div class="bubble agent-bubble typing" aria-label="L'agente sta scrivendo">
+          <span></span><span></span><span></span>
+        </div>
+      </div>
+    }
+  </div>
+
+  <mu-scroll-row class="suggestions" aria-label="Domande suggerite">
+    @for (s of suggestions; track s) {
+      <button type="button" mu-chip icon="stars" [disabled]="typing()" (click)="send(s)">{{ s }}</button>
+    }
+  </mu-scroll-row>
+</mu-page>
+
+<footer class="composer">
+  <mu-prompt-field layout="bar" placeholder="Chiedi all'agente…" label="Chiedi all'agente" [(value)]="draft" (send)="send($event)" />
+  <p class="disclaimer">Informazioni generali, non consulenza personalizzata.</p>
+</footer>

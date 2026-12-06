@@ -1,4 +1,76 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">7.10</p>
-  <h1 class="mu-headline-m">Sveglie dell'agente</h1>
-</section>
+<mu-top-app-bar variant="large" title="Sveglie">
+  <a mu-icon-button icon="history" label="Attività dell'agente" routerLink="/agent/activity"></a>
+</mu-top-app-bar>
+
+<ng-template #alarmRow let-a>
+  <mu-list-item [headline]="a.title" headlineStyle="strong" [supporting]="a.supporting">
+    <mu-list-icon
+      leading
+      [icon]="a.source === 'agent' ? 'stars' : 'schedule'"
+      [shape]="a.source === 'agent' ? 'cookie' : 'circle'"
+      [tone]="a.source === 'agent' ? 'primary' : 'neutral'"
+    />
+    <mu-badge trailing [tone]="a.source === 'agent' ? 'primary' : 'neutral'">{{ a.source === 'agent' ? 'AGENTE' : 'REGOLA' }}</mu-badge>
+  </mu-list-item>
+</ng-template>
+
+<mu-page fab>
+  <mu-agent-b-day-strip label="Giorno della settimana" [days]="days" [(value)]="selected" />
+
+  <mu-section-header [title]="dayTitle()" />
+  <mu-list aria-live="polite">
+    @for (a of dayAlarms(); track a.id) {
+      <ng-container [ngTemplateOutlet]="alarmRow" [ngTemplateOutletContext]="{ $implicit: a }" />
+    } @empty {
+      <mu-list-item headline="Nessuna sveglia" headlineStyle="strong" supporting="L'agente resta a riposo">
+        <mu-list-icon leading icon="bedtime" tone="neutral" />
+      </mu-list-item>
+    }
+  </mu-list>
+
+  @if (nextAlarms().length) {
+    <mu-section-header title="Prossimi giorni" />
+    <mu-list>
+      @for (a of nextAlarms(); track a.id) {
+        <ng-container [ngTemplateOutlet]="alarmRow" [ngTemplateOutletContext]="{ $implicit: a }" />
+      }
+    </mu-list>
+  }
+
+  <mu-card>
+    <h2 class="limits-title">Limiti</h2>
+    <div class="limit">
+      <div class="limit-top">
+        <span>Sveglie oggi</span>
+        <strong>{{ limits.wakesToday }} di {{ limits.wakesMax }}</strong>
+      </div>
+      <mu-progress-bar wavy [value]="limits.wakesToday" [max]="limits.wakesMax" ariaLabel="Sveglie oggi" />
+    </div>
+    <div class="limit">
+      <div class="limit-top">
+        <span>Spesa AI del mese</span>
+        <strong>{{ aiSpendText }}</strong>
+      </div>
+      <mu-progress-bar
+        wavy
+        [value]="limits.aiSpend"
+        [max]="limits.aiBudget"
+        color="var(--mu-tertiary)"
+        ariaLabel="Spesa AI del mese"
+        [valueText]="aiSpendText"
+      />
+    </div>
+    <div class="quiet">
+      <mu-shape [size]="40" color="var(--mu-inverse-surface)" contentColor="var(--mu-inverse-on-surface)">
+        <mu-icon name="bedtime" [size]="20" />
+      </mu-shape>
+      <div class="quiet-text">
+        <span id="quiet-title">Ore di silenzio</span>
+        <small>{{ limits.quietFrom }} – {{ limits.quietTo }}</small>
+      </div>
+      <mu-switch labelledby="quiet-title" [(checked)]="quiet" />
+    </div>
+  </mu-card>
+</mu-page>
+
+<a mu-fab icon="alarm" label="Nuova sveglia" float="bottom" routerLink="/agent/automations/new"></a>

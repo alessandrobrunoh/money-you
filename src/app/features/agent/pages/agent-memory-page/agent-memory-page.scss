@@ -1,9 +1,85 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
+.intro {
+  flex: 1 1 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: normal;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-primary-container);
+}
+
+.entry-text {
+  font-size: 14px;
+  line-height: normal;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface);
+}
+
+.predictions {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.prediction {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  border-radius: 6px;
+  background: var(--mu-surface-container);
+
+  &:first-child {
+    border-top-left-radius: 28px;
+    border-top-right-radius: 28px;
+  }
+  &:last-child {
+    border-bottom-left-radius: 28px;
+    border-bottom-right-radius: 28px;
+  }
+}
+
+.prediction-title {
+  margin: 0;
+  font-size: 14px;
+  line-height: normal;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+
+.prediction-meta {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  font-size: 12px;
+  line-height: normal;
+  color: var(--mu-on-surface-variant);
+
+  .verify {
+    flex: 1 1 0;
+    letter-spacing: 0.3px;
+  }
+}
+
+.confidence {
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--mu-primary);
+
+  &.low {
+    color: var(--mu-tertiary);
+  }
+}
+
+.confirm-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.2px;
+  color: var(--mu-on-surface-variant);
 }

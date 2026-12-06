@@ -1,4 +1,63 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">7.1</p>
-  <h1 class="mu-headline-m">Agente</h1>
-</section>
+<mu-top-app-bar variant="large" leading="none" title="Agente">
+  <a mu-icon-button icon="tune" label="Impostazioni agente" routerLink="/agent/alarms"></a>
+</mu-top-app-bar>
+<mu-tabs [tabs]="tabs" [(selected)]="tab" ariaLabel="Sezioni agente" (tabChange)="onTab($event)" />
+
+<mu-page fab>
+  <a mu-card class="status" routerLink="/agent/alarms" tone="primary" [radius]="36" direction="row" align="center">
+    <mu-list-icon [icon]="status.icon" shape="burst" tone="primary" filled [size]="56" [iconSize]="26" />
+    <span class="status-text">
+      <span class="status-overline">{{ status.overline }}</span>
+      <span class="status-title">{{ status.title }}</span>
+    </span>
+  </a>
+
+  <mu-stat-grid [columns]="3">
+    @for (m of metrics; track m.label) {
+      <mu-stat-tile [icon]="m.icon" [label]="m.label" [value]="m.value" />
+    }
+  </mu-stat-grid>
+
+  <mu-card direction="row" align="center">
+    <mu-progress-ring [value]="budgetPct()" [size]="64" [thickness]="5.12" ariaLabel="Budget AI del mese">
+      <span class="mu-label-m ring-value">{{ budgetPct() }}%</span>
+    </mu-progress-ring>
+    <span class="budget-text">
+      <span class="mu-title-s">Budget AI del mese</span>
+      <span class="mu-body-s mu-text-variant">{{ budgetText }}</span>
+    </span>
+  </mu-card>
+
+  <mu-section-header title="Oggi" action="Tutte le esecuzioni" actionLink="/agent/activity" />
+  <mu-list>
+    @for (run of today; track run.id) {
+      <a
+        mu-list-item
+        [routerLink]="run.link"
+        [headline]="run.title"
+        [supporting]="run.detail"
+        [value]="run.time"
+        valueSize="s"
+        [valueSub]="runStatus[run.status].label"
+        [valueSubTone]="runStatus[run.status].tone"
+        [tone]="run.status === 'later' ? 'lowest' : 'default'"
+      >
+        <mu-list-icon leading [icon]="run.icon" [shape]="run.shape" [tone]="run.tone" />
+      </a>
+    }
+  </mu-list>
+
+  <mu-section-header title="Automazioni">
+    <a trailing mu-button="tonal" icon="add" routerLink="/agent/automations/new">Nuova</a>
+  </mu-section-header>
+  <mu-list>
+    @for (a of automations; track a.id) {
+      <mu-list-item [headline]="a.title" [supporting]="a.detail">
+        <mu-list-icon leading [icon]="a.icon" [shape]="a.shape" />
+        <mu-switch trailing [(checked)]="a.enabled" [label]="a.title" />
+      </mu-list-item>
+    }
+  </mu-list>
+</mu-page>
+
+<a mu-fab icon="chat" label="Chiedi" float="above-nav" routerLink="/agent/chat"></a>

@@ -1,4 +1,32 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">7.9</p>
-  <h1 class="mu-headline-m">Notizie filtrate</h1>
-</section>
+<mu-top-app-bar variant="large" title="Notizie per te">
+  <button mu-icon-button icon="tune" label="Preferenze notizie"></button>
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="secondary" [radius]="32" direction="row" align="center">
+    <div class="summary-text">
+      <span class="summary-label">Ultime 24 ore</span>
+      <span class="summary-title">{{ funnel.read }} articoli letti, {{ funnel.kept }} tenuti per te</span>
+    </div>
+    <div class="funnel" role="img" [attr.aria-label]="funnel.read + ' letti, ' + funnel.relevant + ' sui tuoi asset, ' + funnel.kept + ' tenuti'">
+      @for (s of steps; track s.label) {
+        <div class="step">
+          <span class="bar" [style.height.px]="s.height" [style.background]="s.color"></span>
+          <span class="step-value">{{ s.value }}</span>
+        </div>
+      }
+    </div>
+  </mu-card>
+
+  <mu-chip-set label="Filtra per impatto" bleed [options]="filters" [(value)]="filter" />
+
+  <div class="news" aria-live="polite">
+    @for (n of news(); track n.id) {
+      <mu-agent-b-news-card [item]="n" />
+    } @empty {
+      <p class="caption">Nessuna notizia per questo filtro nelle ultime 24 ore.</p>
+    }
+  </div>
+
+  <p class="caption">{{ discarded }} articoli scartati: nessun impatto sul tuo piano.</p>
+</mu-page>

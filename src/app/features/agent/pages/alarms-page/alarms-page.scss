@@ -1,9 +1,54 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
+.limits-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: normal;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+
+.limit {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+
+.limit-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  line-height: normal;
+  letter-spacing: 0.2px;
+
+  strong {
+    font-weight: 600;
+    letter-spacing: 0.1px;
+  }
+}
+
+.quiet {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.quiet-text {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  line-height: normal;
+  letter-spacing: 0.2px;
+
+  small {
+    font-size: 12px;
+    letter-spacing: 0.3px;
+    color: var(--mu-on-surface-variant);
+  }
 }

@@ -1,9 +1,140 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
-.placeholder {
-  padding: 48px 16px;
-  display: grid;
+.privacy {
+  display: flex;
+  justify-content: center;
+  padding: 0 16px 8px;
+}
+
+.privacy-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 6px 8px;
+  border-radius: 16px;
+  background: var(--mu-success-container);
+  color: var(--mu-on-success-container);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+
+  mu-icon {
+    color: var(--mu-success);
+  }
+}
+
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.row {
+  display: flex;
+  gap: 10px;
+}
+
+.row.user {
+  justify-content: flex-end;
+}
+
+.bubble {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.user-bubble {
+  width: 260px;
+  max-width: 85%;
+  padding: 12px 16px;
+  border-radius: 24px 24px 6px 24px;
+  background: var(--mu-primary);
+  color: var(--mu-on-primary);
+  font-size: 16px;
+  line-height: 22px;
+  letter-spacing: 0.2px;
+}
+
+.agent-bubble {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 16px;
+  border-radius: 6px 24px 24px 24px;
+  background: var(--mu-surface-container);
+}
+
+.avatar {
+  flex: none;
+}
+
+.typing {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 18px 20px;
+
+  span {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--mu-on-surface-variant);
+    animation: typing 1.2s var(--mu-ease-standard) infinite;
+  }
+
+  span:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+
+  span:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+}
+
+@keyframes typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing span {
+    animation: none;
+  }
+}
+
+.suggestions {
+  padding-top: 8px;
+}
+
+.composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  padding: 8px 16px 24px;
+  background: var(--mu-surface);
+}
+
+.disclaimer {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.3px;
+  color: var(--mu-on-surface-variant);
 }

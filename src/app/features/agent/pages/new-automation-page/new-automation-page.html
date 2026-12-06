@@ -1,4 +1,41 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">7.11</p>
-  <h1 class="mu-headline-m">Nuova automazione</h1>
-</section>
+<mu-top-app-bar title="Nuova automazione" />
+
+<mu-page>
+  <h1 class="heading">Descrivila a parole</h1>
+  <mu-prompt-field
+    layout="box"
+    label="Descrivi l'automazione"
+    placeholder="Es. Se Bitcoin scende del 5%, avvisami"
+    [rows]="3"
+    keepOnSend
+    [(value)]="prompt"
+    (send)="parse($event)"
+  />
+
+  <div class="agent-head" aria-live="polite">
+    <mu-list-icon icon="stars" shape="burst" tone="primary" filled [size]="32" [iconSize]="16" />
+    <span>{{ parsing() ? 'Sto capendo cosa vuoi…' : 'Capito, ecco la regola' }}</span>
+  </div>
+
+  <div class="rule" [class.parsing]="parsing()" role="list" aria-label="Regola proposta">
+    @for (b of rule(); track b.step) {
+      <mu-agent-b-rule-block role="listitem" [block]="b" (edit)="startEdit(b)" />
+    }
+  </div>
+
+  <mu-callout tone="secondary" icon="shield" title="Permessi">{{ permissions }}</mu-callout>
+</mu-page>
+
+<mu-bottom-actions row>
+  <a mu-button="outlined" size="m" icon="play_arrow" routerLink="/agent/runs/1014">Prova ora</a>
+  <button mu-button size="m" icon="check" [disabled]="parsing()" (click)="activate()">Attiva</button>
+</mu-bottom-actions>
+
+<mu-bottom-sheet [(open)]="editOpen" [title]="'Modifica ' + (editingBlock()?.label ?? '').toLowerCase()">
+  <mu-text-field label="Regola" [(value)]="draftTitle" (enter)="saveEdit()" />
+  <mu-text-field label="Dettagli" [(value)]="draftDetail" (enter)="saveEdit()" />
+  <ng-container actions>
+    <button mu-button="outlined" size="m" (click)="editOpen.set(false)">Annulla</button>
+    <button mu-button size="m" [disabled]="!draftTitle().trim()" (click)="saveEdit()">Salva</button>
+  </ng-container>
+</mu-bottom-sheet>

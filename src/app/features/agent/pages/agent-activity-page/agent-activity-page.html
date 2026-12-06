@@ -1,4 +1,39 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">7.3</p>
-  <h1 class="mu-headline-m">Attività agente</h1>
-</section>
+<mu-top-app-bar variant="large" title="Attività dell'agente" backLink="/agent" />
+
+<mu-page>
+  <mu-button-group label="Periodo" [options]="ranges" [(value)]="range" />
+
+  <mu-stat-grid [columns]="3">
+    <mu-stat-tile tone="primary" label="Sveglie" [value]="num(data().wakes)" />
+    <mu-stat-tile label="Articoli" [value]="num(data().articles)" />
+    <mu-stat-tile tone="tertiary" label="Notifiche" [value]="num(data().notifications)" />
+  </mu-stat-grid>
+
+  <mu-card [gap]="12">
+    <h2 class="mu-title-m card-title">Quando si è svegliato</h2>
+    <mu-heatmap [rows]="hours" [columns]="data().columns" [cells]="data().cells" />
+    <mu-legend orientation="horizontal" [items]="legend" />
+  </mu-card>
+
+  <mu-card [gap]="10">
+    <h2 class="mu-title-m card-title">Dal rumore a una notifica</h2>
+    <mu-funnel ariaLabel="Dal rumore a una notifica" [steps]="data().funnel" />
+    <p class="mu-body-s mu-text-variant note">{{ funnelNote() }}</p>
+  </mu-card>
+
+  <mu-card [gap]="10">
+    <h2 class="mu-title-m card-title">Esecuzioni per automazione</h2>
+    <mu-bar-list [items]="data().runs" [thickness]="12" labelWidth="80px" barWidth="180px" hideTrack ariaLabel="Esecuzioni per automazione" />
+  </mu-card>
+
+  <mu-card tone="secondary" [radius]="32" direction="row" align="center" [gap]="16">
+    <mu-progress-ring [value]="costPct" [size]="80" [thickness]="8" trackColor="#fff" ariaLabel="Costo AI del mese">
+      <span class="mu-title-s">{{ costPct }}%</span>
+    </mu-progress-ring>
+    <span class="cost-text">
+      <span class="mu-title-s">Costo AI del mese</span>
+      <span class="cost-value">{{ cost.spent | euro: { decimals: 2 } }}</span>
+      <span class="mu-body-s">limite {{ cost.limit | euro }}</span>
+    </span>
+  </mu-card>
+</mu-page>

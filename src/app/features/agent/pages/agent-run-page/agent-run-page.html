@@ -1,4 +1,40 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">7.4</p>
-  <h1 class="mu-headline-m">Esecuzione agente</h1>
-</section>
+@let r = run();
+<mu-top-app-bar [title]="'Esecuzione delle ' + r.time" backLink="/agent">
+  <button type="button" mu-icon-button icon="share" label="Condividi" (click)="share()"></button>
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="warning" [radius]="36" [padding]="22" [gap]="10">
+    <div class="trigger">
+      <mu-list-icon [icon]="r.triggerIcon" shape="burst" tone="warning" filled [size]="56" [iconSize]="28" />
+      <span class="trigger-text">
+        <span class="mu-label-m">Svegliato da</span>
+        <span class="trigger-title">{{ r.trigger }}</span>
+      </span>
+    </div>
+    <p class="mu-body-s trigger-note">Automazione “{{ r.automation }}” · durata {{ r.duration }}</p>
+  </mu-card>
+
+  <mu-section-header title="Cosa ha fatto" />
+  <mu-agent-a-step-timeline [steps]="r.steps" />
+
+  <mu-card tone="primary" [radius]="32" [gap]="8">
+    <h2 class="conclusion-head">
+      <mu-icon name="stars" [size]="20" />
+      Conclusione
+    </h2>
+    <p class="conclusion-text">{{ r.conclusion }}</p>
+  </mu-card>
+
+  <mu-section-header title="Fonti" [count]="r.sources.length" />
+  <mu-list>
+    @for (s of r.sources; track s.title) {
+      <a mu-list-item routerLink="/agent/news" [supporting]="s.meta" chevron>
+        <mu-avatar leading [initials]="s.initial" [shape]="s.shape" tone="neutral" contentColor="var(--mu-on-surface)" [label]="s.meta" />
+        <span headline class="source-title">{{ s.title }}</span>
+      </a>
+    }
+  </mu-list>
+
+  <p class="mu-body-s mu-text-variant cost">{{ r.cost }}</p>
+</mu-page>

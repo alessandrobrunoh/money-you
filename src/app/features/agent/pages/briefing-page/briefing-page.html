@@ -1,4 +1,29 @@
-<section class="placeholder">
-  <p class="mu-label-m mu-text-variant">7.8</p>
-  <h1 class="mu-headline-m">Briefing AI</h1>
-</section>
+<mu-top-app-bar variant="large" titleSize="m" [title]="'Briefing di ' + month">
+  <button mu-icon-button icon="more_vert" label="Altre opzioni" (click)="menu.toggle()"></button>
+  <mu-menu #menu [items]="menuItems" align="end" label="Opzioni briefing" (itemSelect)="onMenu($event.value)" />
+</mu-top-app-bar>
+
+<mu-page>
+  <mu-card tone="tertiary" [radius]="40" [padding]="22" [gap]="12">
+    <h2 class="summary-label">In 30 secondi</h2>
+    <ul class="kpis">
+      @for (k of kpis; track k.id) {
+        <li class="kpi">
+          <mu-list-icon [icon]="k.icon" [shape]="k.shape" tone="tertiary" filled [size]="52" [iconSize]="24" />
+          <span class="kpi-value">{{ k.value }}</span>
+          <span class="kpi-label">{{ k.label }}</span>
+        </li>
+      }
+    </ul>
+  </mu-card>
+
+  @for (g of [generation()]; track g) {
+    @for (a of actions; track a.id) {
+      <mu-agent-b-action-card [action]="a" />
+    }
+  }
+
+  <mu-card tone="low" [radius]="28" [padding]="10">
+    <mu-feedback class="feedback-row" label="Ti è stato utile?" variant="tonal" [(value)]="vote" />
+  </mu-card>
+</mu-page>
