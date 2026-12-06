@@ -26,7 +26,8 @@ pub struct Config {
     pub public_app_url: String,
     /// Run the background scheduler in this process (`JOBS_ENABLED`, default true).
     pub jobs_enabled: bool,
-    /// Where quotes come from (`PRICE_PROVIDER`): `none` (default), `demo` (deterministic walk) or `coingecko`.
+    /// Where quotes come from (`PRICE_PROVIDER`): `none` (default), `demo` (deterministic walk),
+    /// `live` (CoinGecko for crypto, Yahoo for listed securities), or a single provider: `coingecko` / `yahoo`.
     pub price_provider: String,
     /// The agent's reasoning engine (`AI_PROVIDER`): `mock` (default) or `anthropic`.
     pub ai_provider: String,

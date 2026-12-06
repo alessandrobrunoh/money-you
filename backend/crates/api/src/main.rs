@@ -22,7 +22,9 @@ async fn main() -> anyhow::Result<()> {
         Migrator::up(&db, None).await.context("running migrations")?;
     }
     if config.seed_demo {
-        seed::seed_demo_if_empty(&db).await.context("seeding demo data")?;
+        // With live feeds, never reset quotes back to the seed's mockup prices.
+        let overwrite_quotes = config.price_provider != "live";
+        seed::seed_demo_if_empty_with(&db, overwrite_quotes).await.context("seeding demo data")?;
     }
 
     let addr = config.addr;
