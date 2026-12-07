@@ -183,7 +183,7 @@ export class MonthlyPlanPage {
   protected readonly completedMonths = computed(() => this.timeline().filter((t) => t.state === 'done').length);
 
   protected readonly menuItems: MenuItem[] = [
-    { value: '/plans', label: 'I miei piani', icon: 'flag' },
+    { value: '/plans', label: 'I miei piani', icon: 'pie_chart' },
     { value: '/plans/targets', label: 'Target', icon: 'tune' },
     { value: '/plans/rebalance', label: 'Ribilancia', icon: 'balance' },
   ];

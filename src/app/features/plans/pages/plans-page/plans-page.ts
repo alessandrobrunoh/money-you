@@ -198,6 +198,8 @@ export class PlansPage {
     })),
   );
 
+  protected readonly monthlyLabel = `Piano di ${monthName(currentMonth())}`;
+
   protected readonly planActions = computed<MenuItem[]>(() => [
     { value: '/plans/monthly', label: `Piano di ${monthName(currentMonth())}`, icon: 'event_available' },
     ...(this.canEdit()

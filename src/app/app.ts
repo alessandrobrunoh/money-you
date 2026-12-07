@@ -24,8 +24,9 @@ export class App {
   protected readonly tabs: NavigationBarItem[] = [
     { id: 'home', label: 'Home', icon: 'home', link: '/home' },
     { id: 'positions', label: 'Posizioni', icon: 'account_balance_wallet', link: '/positions' },
-    { id: 'agent', label: 'Agente', icon: 'stars', link: '/agent' },
+    { id: 'plans', label: 'Piani', icon: 'pie_chart', link: '/plans' },
     { id: 'goals', label: 'Obiettivi', icon: 'flag', link: '/goals' },
+    { id: 'agent', label: 'Agente', icon: 'stars', link: '/agent' },
   ];
 
   protected readonly shell = toSignal(

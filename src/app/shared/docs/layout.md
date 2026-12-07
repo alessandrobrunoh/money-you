@@ -98,7 +98,7 @@ the full value. Don't put `.mu-selectable` on interactive rows or cards: their s
 | `eyebrow` | string | `''` | large only, 12px semibold above title ("PASSO 1 DI 3") |
 | `eyebrowTone` | `'primary' \| 'tertiary'` | `'primary'` | tertiary = 1.5 "NUOVO DISPOSITIVO RILEVATO" |
 | `subtitle` | string | `''` | large only, 14px variant |
-| `leading` | `'back' \| 'close' \| 'none'` | `'back'` | `none` leaves a 12px spacer (tab roots: Posizioni, Obiettivi, Agente, Home) |
+| `leading` | `'back' \| 'close' \| 'none'` | `'back'` | `none` leaves a 12px spacer (tab roots: Home, Posizioni, Piani, Obiettivi, Agente) |
 | `backLink` | string | – | leading becomes a `routerLink` to this URL |
 | `leadingLabel` | string | "Indietro"/"Chiudi" | aria-label |
 | `handleLeading` | boolean | `true` | `false` = do nothing by default, just emit `(leadingClick)` |

@@ -1,6 +1,6 @@
 import { Type } from '@angular/core';
 
-export type NavTab = 'home' | 'positions' | 'agent' | 'goals';
+export type NavTab = 'home' | 'positions' | 'plans' | 'goals' | 'agent';
 
 export interface ScreenDef {
   /** Mockup code, e.g. `2.1`. */
@@ -61,10 +61,10 @@ export const SCREENS: ScreenDef[] = [
   { code: '3.4', title: 'Dettaglio posizione', path: 'positions/:id', example: 'positions/btc-kraken', nav: false, load: () => import('../../features/positions/pages/position-detail-page/position-detail-page').then((m) => m.PositionDetailPage) },
 
   // 4 · Piani
-  { code: '4.1', title: 'I miei piani', path: 'plans', nav: true, tab: 'goals', load: () => import('../../features/plans/pages/plans-page/plans-page').then((m) => m.PlansPage) },
+  { code: '4.1', title: 'I miei piani', path: 'plans', nav: true, tab: 'plans', load: () => import('../../features/plans/pages/plans-page/plans-page').then((m) => m.PlansPage) },
   { code: '4.2', title: 'Nuovo piano · Allocazione', path: 'plans/new', nav: false, load: () => import('../../features/plans/pages/plan-builder-page/plan-builder-page').then((m) => m.PlanBuilderPage) },
   { code: '4.3', title: 'Approva piano', path: 'plans/approve', nav: false, load: () => import('../../features/plans/pages/plan-approval-page/plan-approval-page').then((m) => m.PlanApprovalPage) },
-  { code: '4.4', title: 'Piano mensile', path: 'plans/monthly', nav: true, tab: 'home', load: () => import('../../features/plans/pages/monthly-plan-page/monthly-plan-page').then((m) => m.MonthlyPlanPage) },
+  { code: '4.4', title: 'Piano mensile', path: 'plans/monthly', nav: true, tab: 'plans', load: () => import('../../features/plans/pages/monthly-plan-page/monthly-plan-page').then((m) => m.MonthlyPlanPage) },
   { code: '4.5', title: 'Target', path: 'plans/targets', nav: false, load: () => import('../../features/plans/pages/targets-page/targets-page').then((m) => m.TargetsPage) },
   { code: '4.6', title: 'Ribilancia', path: 'plans/rebalance', nav: false, load: () => import('../../features/plans/pages/rebalance-page/rebalance-page').then((m) => m.RebalancePage) },
 

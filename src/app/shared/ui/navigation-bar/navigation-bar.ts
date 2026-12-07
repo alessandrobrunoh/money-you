@@ -49,6 +49,7 @@ export interface NavigationBarItem {
     }
     .item {
       flex: 1 1 0;
+      min-width: 0;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -69,7 +70,12 @@ export interface NavigationBarItem {
     .item:hover .indicator {
       background: color-mix(in srgb, var(--mu-on-surface) var(--mu-state-hover), transparent);
     }
+    /* Five items share 344px at 360px wide: labels stay on one line ("Obiettivi", "Posizioni" ≈ 56px). */
     .label {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       font-size: 12px;
       font-weight: 500;
       letter-spacing: 0.4px;

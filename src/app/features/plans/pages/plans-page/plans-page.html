@@ -1,4 +1,4 @@
-<mu-top-app-bar variant="large" title="I miei piani" subtitle="Uno attivo alla volta" />
+<mu-top-app-bar variant="large" leading="none" title="I miei piani" subtitle="Uno attivo alla volta" />
 
 <mu-page fab>
   @if (loadError(); as err) {
@@ -47,6 +47,13 @@
         <mu-callout tone="error" variant="plain" icon="error">{{ err }}</mu-callout>
       }
     </mu-card>
+
+    <!-- The month's checklist, one tap from the Piani tab (it was only in the card's menu). -->
+    <mu-list>
+      <a mu-list-item routerLink="/plans/monthly" [headline]="monthlyLabel" supporting="Segna versamenti e acquisti del mese" chevron>
+        <mu-list-icon leading icon="event_available" shape="cookie" />
+      </a>
+    </mu-list>
   }
 
   <!-- Draft awaiting approval -->
