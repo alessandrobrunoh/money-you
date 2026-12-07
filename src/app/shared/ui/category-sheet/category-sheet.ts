@@ -14,6 +14,7 @@ import {
 import { errorMessage } from '../../../core/api/api-error';
 import { CategoriesStore, CategoryDto } from '../../../core/data/categories-store';
 import { CATEGORY_COLORS, categoryColor, nextCategoryColor } from '../../../core/data/category-colors';
+import { ActionHint } from '../action-hint/action-hint';
 import { BottomSheet } from '../bottom-sheet/bottom-sheet';
 import { Button } from '../button/button';
 import { Snackbar } from '../snackbar/snackbar';
@@ -33,7 +34,7 @@ const LABEL_MAX = 60;
  */
 @Component({
   selector: 'mu-category-sheet',
-  imports: [BottomSheet, Button, TextField],
+  imports: [ActionHint, BottomSheet, Button, TextField],
   template: `
     <mu-bottom-sheet [(open)]="open" [title]="category() ? 'Modifica categoria' : 'Nuova categoria'">
       <p class="mu-body-m mu-text-variant text">
@@ -44,6 +45,7 @@ const LABEL_MAX = 60;
         }
       </p>
       <mu-text-field
+        #nameField
         label="Nome"
         strong
         [maxlength]="labelMax"
@@ -77,9 +79,20 @@ const LABEL_MAX = 60;
       @if (error(); as message) {
         <p class="mu-body-s error" role="alert">{{ message }}</p>
       }
+      <!-- a duplicate name is already explained in red under the field -->
+      <mu-action-hint #hint [text]="nameError() ? '' : reason()" />
       <ng-container actions>
         <button mu-button="outlined" size="m" type="button" (click)="open.set(false)">Annulla</button>
-        <button mu-button size="m" type="button" [disabled]="!valid() || busy()" (click)="save()">
+        <button
+          mu-button
+          size="m"
+          type="button"
+          [reason]="reason()"
+          [disabled]="busy()"
+          [attr.aria-describedby]="hint.id"
+          (blocked)="hint.flash(); nameField.focus()"
+          (click)="save()"
+        >
           {{ busy() ? 'Salvataggio…' : category() ? 'Salva' : 'Crea categoria' }}
         </button>
       </ng-container>
@@ -185,6 +198,8 @@ export class CategorySheet {
       : null;
   });
   protected readonly valid = computed(() => !!this.name().trim() && !this.nameError());
+  /** Why "Crea categoria" / "Salva" can't run yet (button `reason` + `mu-action-hint`). */
+  protected readonly reason = computed(() => (this.name().trim() ? (this.nameError() ?? '') : 'Dai un nome alla categoria'));
 
   constructor() {
     // Fresh form at every opening.

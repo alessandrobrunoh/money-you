@@ -38,6 +38,8 @@ Paths below are relative to `src/app/shared/ui/`.
 | `icon` | `string` | — | leading icon (18 / 18 / 22 / 22px) |
 | `trailingIcon` | `string` | — | trailing icon |
 | `full` | boolean attr | `false` | 100 % width |
+| `reason` | `string \| null` | — | non-empty = **disabled with a reason** (below). Use instead of `[disabled]` when the user can fix the cause |
+| `(blocked)` | `string` | | a press while `reason` is set (no `(click)`, routerLink or submit runs) |
 | content | text | | label |
 
 Fully rounded; radius shrinks while pressed. Long labels eat into the side padding instead of truncating
@@ -54,6 +56,33 @@ Fully rounded; radius shrinks while pressed. Long labels eat into the side paddi
 <button mu-button="text">Ignora</button>
 <a mu-button="outlined" routerLink="/plans">Vedi tutto</a>
 ```
+
+### Disabled with a reason — `reason` + `mu-action-hint`
+
+A greyed-out button alone never says what is missing. **Rule:** when the user can unlock an action (fill a
+field, pick an option), don't use `[disabled]`; give the button a `reason` and show it with `mu-action-hint`
+next to the actions. Keep `[disabled]` only for states the user can't change from here (saving in progress).
+
+- `[reason]`: the button looks disabled and is `aria-disabled`, but stays focusable and takes the press; the
+  press runs nothing and emits `(blocked)`.
+- `mu-action-hint` (`…/ui/action-hint/action-hint`): 12px helper text with an info icon, `role="status"`.
+  Hidden when `text` is empty. `flash()` tints and nudges it and re-announces it; `id` is for the button's
+  `aria-describedby`.
+- On `(blocked)`, flash the hint and, when one field is the cause, focus it.
+- Phrase the reason as the next thing to do: "Dai un nome alla categoria", "Inserisci la password",
+  "Scegli almeno un conto". When a field already shows the error in red, don't repeat it in the hint.
+
+```html
+<mu-action-hint #hint [text]="reason()" />
+<button mu-button size="m" [reason]="reason()" [disabled]="busy()" [attr.aria-describedby]="hint.id"
+        (blocked)="hint.flash(); nameField.focus()" (click)="save()">Crea categoria</button>
+```
+
+```ts
+protected readonly reason = computed(() => (this.name().trim() ? '' : 'Dai un nome alla categoria'));
+```
+
+In use: `mu-category-sheet` ("Crea categoria"), `mu-strong-auth-sheet` ("Conferma").
 
 ## Icon button — `button[mu-icon-button]`, `a[mu-icon-button]`
 

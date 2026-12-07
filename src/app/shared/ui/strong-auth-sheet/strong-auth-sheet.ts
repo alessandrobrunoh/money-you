@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { ApiError, errorMessage } from '../../../core/api/api-error';
 import { SessionService } from '../../../core/auth/session';
+import { ActionHint } from '../action-hint/action-hint';
 import { BottomSheet } from '../bottom-sheet/bottom-sheet';
 import { Button } from '../button/button';
 import { CodeInput } from '../code-input/code-input';
@@ -20,7 +21,7 @@ import { TextField } from '../text-field/text-field';
  */
 @Component({
   selector: 'mu-strong-auth-sheet',
-  imports: [BottomSheet, CodeInput, TextField, Button],
+  imports: [ActionHint, BottomSheet, CodeInput, TextField, Button],
   template: `
     <mu-bottom-sheet [(open)]="open" [title]="title()" (closed)="onClosed()">
       @if (mode() === 'code') {
@@ -52,9 +53,19 @@ import { TextField } from '../text-field/text-field';
           <button mu-button="text" size="s" type="button" class="switch" (click)="useMode('code')">Usa il codice dell'app</button>
         }
       }
+      <mu-action-hint #hint [text]="reason()" />
       <ng-container actions>
         <button mu-button="outlined" size="m" type="button" (click)="open.set(false)">Annulla</button>
-        <button mu-button size="m" type="button" [disabled]="busy() || !ready()" (click)="confirm()">
+        <button
+          mu-button
+          size="m"
+          type="button"
+          [reason]="reason()"
+          [disabled]="busy()"
+          [attr.aria-describedby]="hint.id"
+          (blocked)="hint.flash()"
+          (click)="confirm()"
+        >
           Conferma
         </button>
       </ng-container>
@@ -88,6 +99,10 @@ export class StrongAuthSheet {
   protected readonly busy = signal(false);
   protected readonly totpEnabled = computed(() => this.session.me()?.user.totpEnabled ?? false);
   protected readonly ready = computed(() => (this.mode() === 'code' ? this.code().length === 6 : !!this.password()));
+  /** Why "Conferma" can't run yet. */
+  protected readonly reason = computed(() =>
+    this.ready() ? '' : this.mode() === 'code' ? 'Inserisci le 6 cifre del codice' : 'Inserisci la password',
+  );
   private resolve: ((confirmed: boolean) => void) | null = null;
 
   /**

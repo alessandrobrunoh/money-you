@@ -148,3 +148,9 @@ mu-icon {
   background: transparent;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mu-on-surface) 12%, transparent);
 }
+
+/* disabled with a reason: same look, but it still takes the press (and focus) to explain itself */
+:host(.mu-btn--blocked) {
+  pointer-events: auto;
+  cursor: not-allowed;
+}
