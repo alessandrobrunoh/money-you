@@ -37,7 +37,7 @@ accanto alle route del modulo che possiede i dati.
 
 ## Schema
 
-Undici migrazioni: le prime otto una per contesto (`001_identity`, `002_household`, `003_catalog`, `004_portfolio`,
+Dodici migrazioni: le prime otto una per contesto (`001_identity`, `002_household`, `003_catalog`, `004_portfolio`,
 `005_plans`, `006_budget`, `007_goals`, `008_agent`), le successive aggiungono tabelle e colonne trasversali. Convenzioni:
 
 - chiavi `uuid` (generate dall'app come UUID v7), date e ore `timestamptz`;
@@ -99,7 +99,9 @@ mandano anche un'email di avviso.
 - Errori: `{ "error": { "code", "message", "details?" } }` con 400 `bad_request`, 401 `unauthorized`,
   403 `forbidden` (il messaggio è la chiave del permesso mancante, es. `plan.approve`, oppure
   `strong_auth_required`), 404 `not_found`, 409 `conflict` (stato non valido), 422 `validation_failed`,
-  429 `too_many_requests` (solo auth, vedi sopra).
+  429 `too_many_requests` (solo auth, vedi sopra). Un parametro di path che non si legge (un id che non è un UUID,
+  come `/agent/runs/1014`) non indica nulla che esista e risponde 404 `not_found` come un id sconosciuto
+  (estrattore `crate::extract::Path`).
 - Una scrittura applicata subito risponde 200/201; se servono altre firme risponde **202** con la richiesta di approvazione.
 - Ogni modifica rilevante per la famiglia scrive un evento in `audit_events` (persona, agente o sistema).
 - Il contratto è descritto in OpenAPI 3.1, generato dal codice con `utoipa`: `GET /api/v1/openapi.json` (documento)
@@ -127,6 +129,40 @@ Nulla di derivato viene salvato a mano:
 - **Budget** (D5): `reddito − costi fissi del mese − budget variabile = disponibile per il piano`, confrontato con
   l'importo mensile del piano attivo.
 - **Prestiti** (`domain/loan.rs`): ammortamento alla francese.
+
+### Numeri chiave
+
+Ogni numero che compare in più schermate ha una sola definizione nel dominio, usata da tutti gli endpoint. Dove due
+numeri differiscono per scelta, hanno nomi di campo diversi. Il test `key_numbers_agree_across_endpoints`
+(`tests/seed.rs`) li confronta sulla famiglia demo.
+
+- **Variazione e guadagno** (`domain/performance.rs`): `change` = valore finale − valore iniziale, **versamenti
+  inclusi**; `contributions` = versamenti netti del periodo; `gain` = `change − contributions`, **solo mercato**;
+  `changePct` e `returnPct` sono in percentuale del valore iniziale. I versamenti netti sono il costo dei titoli, il
+  saldo dei conti correnti, quanto è stato versato nei depositi (gli interessi sono rendimento) e il valore dei beni
+  manuali. Punto live e snapshot usano la stessa regola.
+  - `portfolio.month` ("questo mese") parte dallo snapshot di chiusura del mese precedente (l'ultimo entro il suo
+    ultimo giorno) e arriva al valore live.
+  - `portfolio/history?range=1m` è invece un mese mobile (oggi − 1 mese). Le due cifre non vanno mostrate con la
+    stessa etichetta.
+- **Aderenza e scostamento** (`domain/valuation.rs`): `deviationPts = weightPct − targetPct` sui valori mostrati (una
+  decimale), quindi chi lo ricalcola ottiene lo stesso numero. `adherencePct` usa i pesi esatti, arrotondati a una
+  decimale alla fine (`valuation::adherence_pct`). Riepilogo, dettaglio del piano, `rebalance.adherenceBefore`, chat
+  e report dell'agente leggono questo valore e lo scrivono con una decimale quando serve (`93,5`, `94`).
+- **Divisione del versamento**: la chat ("ho 1.000 € da investire"), il seed della chat e `rebalance/preview` in
+  modalità `contributions` usano lo stesso calcolo (`domain/rebalance.rs`, riempimento verso i target). Le proposte
+  dell'agente e il "mancano N €" del dettaglio allocazione misurano invece la distanza dal target **senza nuovi
+  versamenti**: è un'altra grandezza.
+- **Costi fissi**:
+  - `budget.fixedCostsTotal` = costi in scadenza nel mese, quelli sottratti in D5;
+  - `budget.fixedCostsMonthlyAverage` = Σ `monthlyEquivalent` dei costi attivi, il totale di "Costi ricorrenti";
+  - `recurring-costs/calendar.monthlyAverage` = media dell'anno solare sulle scadenze effettive, che tiene conto
+    dell'inizio e della fine dei prestiti.
+- **Mesi completati** (`monthly-runs[].progress`):
+  - `completed` vale solo se ogni voce del mese è `done`: una voce saltata (`skipped`) basta a renderlo incompleto;
+  - `underPlan` = mese finito (o chiuso) e non `completed`, cioè "sotto il piano";
+  - `skipped` è l'importo saltato. `pct` misura il fatto rispetto alle voci non saltate, quindi un mese può essere al
+    100% senza essere `completed`.
 
 ## Servizi in background
 
@@ -250,8 +286,19 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `imports`, `imports/csv`, `imports/{id}`, `imports/{id}/confirm`, `imports/{id}/reject` | GET POST, POST, GET, POST, POST |
 | `taxes?year=` | GET |
 
+- **Categorie e ruoli**: le categorie sono dell'utente (chiave, nome, colore), ma ognuna ha un `role` che dice cosa
+  contiene: `cash` (liquidità, conti deposito), `equity` (azionario diversificato), `bond` (obbligazioni), `thematic`
+  (settori e temi), `crypto`, `trading`, `commodity` (oro, ETC), `real_estate`, `other`. Le regole che devono sapere
+  cosa c'è in una categoria leggono il ruolo, mai la chiave: la categoria di default di uno strumento (per ruolo,
+  preferendo la chiave indicata dal catalogo), le frasi delle automazioni ("se le crypto superano il 5%"), i default
+  di un conto nuovo (`domain/category.rs`). `GET`/`POST`/`PATCH categories` espongono e accettano `role`; senza `role`
+  il `POST` lo deduce da chiave e nome ("Obbligazioni" → `bond`, altrimenti `other`). La migrazione
+  `012_category_roles` ha assegnato i ruoli alle categorie esistenti con la stessa regola. Il ruolo compare anche in
+  `allocation.categories[]` del portafoglio e in `category` delle posizioni.
 - `portfolio/history?range=` accetta `1m`, `3m`, `1y` (default), `ytd` (dal 1° gennaio dell'anno in corso,
-  Europe/Rome) e `all`.
+  Europe/Rome) e `all`. Restituisce `change`, `contributions`, `gain`, `changePct` e `returnPct` del periodo.
+  `portfolio` restituisce `month` (stessa forma, `PortfolioPeriod`) e `netContributions` del punto live (vedi "Numeri
+  chiave").
 - `POST transactions` e `POST transactions/{id}/reverse` rispondono 201 con `{ transaction, holding }`: la transazione
   e lo stato ricalcolato della posizione (quantità, prezzo medio, saldo, valore manuale).
 - **Import CSV** (`POST imports/csv` con `{ fileName, platformId?, content }`, al massimo 2 MB e 500 righe): il parser
@@ -296,6 +343,9 @@ obiettivo al massimo una volta.
 
 `PUT .../funding` accetta solo voci del piano attivo o in bozza del conto e rifiuta con 422 una fonte che, sommata a
 quelle degli altri obiettivi attivi, prenoterebbe più dell'importo mensile della voce ("Da «X» restano liberi N €/mese").
+`POST /accounts/{a}/goals` accetta le stesse fonti nel campo opzionale `funding` (`[{ planItemId?, label?,
+monthlyAmount }]`) e salva obiettivo e fonti in un'unica transazione: con una fonte non valida o già impegnata
+(422 `exceeds_item` su `monthlyAmount`, con `params.free`) non viene creato nulla.
 I versamenti nati dal piano del mese portano il riferimento alla voce.
 
 ### Budget (`/accounts/{a}/…`)
@@ -345,6 +395,16 @@ famiglia e quelle legate a un conto dove ha `agent.use`; le conversazioni restan
   rivede e la salva con `POST automations`. Se il modello non risponde o la sua bozza non è valida, regole a parole
   chiave riconoscono prezzi ("scende del 5%", "sotto 80 €"), pesi di categoria, orari e notizie; una frase non
   capita è un 422.
+- **Esecuzioni** (`GET runs/{id}`): `durationMs` è `finishedAt − startedAt` ma mai meno della somma dei
+  `durationMs` dei passi (il motore deterministico dichiara i passi senza aspettarli). Date e ore scritte nei testi
+  dei passi e dei report usano il fuso della famiglia (`agent_settings.timezone`); i campi `startedAt`/`finishedAt`
+  restano istanti RFC 3339 da formattare sul client.
+- **Report** (`GET reports/{id}`): il `body` ha una forma comune descritta in OpenAPI (`AgentReportBody`).
+  `summary` è sempre una lista di frasi brevi, una per riga, per ogni tipo di report (i report salvati con una
+  stringa arrivano come lista di un elemento); le righe "Cosa fare" (`actions`) sono oggetti `{ text, icon, tone,
+  action?: { label, link } }` e le notizie (`news`) hanno sempre `meta` e `impact` (`Impatto alto/medio/basso`). Il
+  briefing mensile usa invece `actions` come schede con `id`, `title`, `body`, `cta`. I testi generati concordano il
+  numero in italiano ("1 notizia", "2 notizie").
 - **Sveglie**: ore di silenzio e limiti giornalieri si valutano nel fuso della famiglia (`agent_settings.timezone`,
   default Europe/Rome). Il job `agent-wakes` le esegue; una sveglia non eseguita diventa `skipped` e il motivo
   (pausa, ore di silenzio, limite, budget, …) va nel registro come `agent.wake_skipped`.

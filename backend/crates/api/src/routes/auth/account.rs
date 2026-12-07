@@ -1,8 +1,9 @@
 //! The signed-in user's own data: profile (`/auth/me`), device sessions (1.9) and the security log.
 
+use crate::extract::Path;
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::{HeaderMap, StatusCode},
 };
 use chrono::{DateTime, FixedOffset, Utc};

@@ -52,6 +52,7 @@ sql_migration!(m08_agent, "m20261206_000008_agent", "008_agent");
 sql_migration!(m09_v1_hardening, "m20261206_000009_v1_hardening", "009_v1_hardening");
 sql_migration!(m10_integrity, "m20261206_000010_integrity", "010_integrity");
 sql_migration!(m11_custom_platforms, "m20261206_000011_custom_platforms", "011_custom_platforms");
+sql_migration!(m12_category_roles, "m20261207_000012_category_roles", "012_category_roles");
 
 pub struct Migrator;
 
@@ -70,6 +71,7 @@ impl MigratorTrait for Migrator {
             Box::new(m09_v1_hardening::Migration),
             Box::new(m10_integrity::Migration),
             Box::new(m11_custom_platforms::Migration),
+            Box::new(m12_category_roles::Migration),
         ]
     }
 }

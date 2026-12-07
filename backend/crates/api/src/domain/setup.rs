@@ -7,14 +7,8 @@ use uuid::Uuid;
 
 use crate::error::ApiResult;
 
-/// Default asset categories of a new account (key, label, color token), as in the mockups.
-pub const DEFAULT_CATEGORIES: &[(&str, &str, &str)] = &[
-    ("liquidita", "Liquidità", "cash"),
-    ("etf-core", "ETF core", "etf"),
-    ("tematici", "Tematici", "thematic"),
-    ("crypto", "Crypto", "crypto"),
-    ("trading", "Trading", "trading"),
-];
+/// Default asset categories of a new account (key, label, colour token, role): see [`super::category::DEFAULTS`].
+pub use super::category::DEFAULTS as DEFAULT_CATEGORIES;
 
 /// Initials for an avatar: first letter of the first two words ("Mario Rossi" → "MR").
 pub fn initials(name: &str) -> String {
@@ -109,7 +103,7 @@ pub async fn account(db: &impl ConnectionTrait, new: NewAccount<'_>) -> ApiResul
     .insert(db)
     .await?;
 
-    for (sort, (key, label, color)) in DEFAULT_CATEGORIES.iter().enumerate() {
+    for (sort, (key, label, color, role)) in DEFAULT_CATEGORIES.iter().enumerate() {
         asset_categories::ActiveModel {
             id: Set(Uuid::now_v7()),
             account_id: Set(account.id),
@@ -117,6 +111,7 @@ pub async fn account(db: &impl ConnectionTrait, new: NewAccount<'_>) -> ApiResul
             label: Set((*label).into()),
             color: Set((*color).into()),
             sort: Set(sort as i32),
+            role: Set((*role).into()),
         }
         .insert(db)
         .await?;

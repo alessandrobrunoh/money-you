@@ -24,12 +24,13 @@ use super::{
     engine::{
         AgentEngine, AutomationDraft, Autonomy, BoxFuture, ChatReply, ChatRequest, InstrumentRef, ParseOutcome,
         ParseRequest, PrivacyMode, RunOutcome, RunRequest, SUGGESTION_KINDS, StepDraft, SuggestionDraft,
-        adherence_after, fmt_num, mock_run, rebalance_suggestion,
+        adherence_after, fmt_adherence, fmt_num, mock_run, rebalance_suggestion, report_action,
     },
     parse,
     privacy::{Mapping, context_json},
     rules::{self, ActionSpec},
 };
+use crate::domain::format::count;
 
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 pub const BASE_URL_ENV: &str = "ANTHROPIC_BASE_URL";
@@ -752,14 +753,18 @@ fn rich_payload(r: ModelRich, content: &str, req: &ChatRequest, mapping: &Mappin
                 })
                 .collect();
             let score = p.adherence_pct.map(|before| {
-                format!("Aderenza {} → {}", fmt_num(before, 0), fmt_num(adherence_after(&p.categories, &extra), 0))
+                format!(
+                    "Aderenza {} → {}",
+                    fmt_adherence(before),
+                    fmt_adherence(adherence_after(&p.categories, &extra))
+                )
             });
             Some(json!({
                 "kind": "allocation",
                 "intro": r.intro.map(|t| mapping.rehydrate(&t)),
                 "rows": out,
                 "score": score,
-                "context": format!("{} posizioni · target del piano attivo", p.holdings.len()),
+                "context": format!("{} · target del piano attivo", count(p.holdings.len(), "posizione", "posizioni")),
             }))
         }
         _ => None,
@@ -825,7 +830,12 @@ fn merge_run(mut base: RunOutcome, m: ModelRun, req: &RunRequest, mapping: &Mapp
             draft.body["summary"] = json!(r.summary.iter().map(|s| mapping.rehydrate(s)).collect::<Vec<_>>());
         }
         if !r.actions.is_empty() {
-            draft.body["actions"] = json!(r.actions.iter().map(|s| mapping.rehydrate(s)).collect::<Vec<_>>());
+            draft.body["actions"] = json!(
+                r.actions
+                    .iter()
+                    .map(|s| report_action(&mapping.rehydrate(s), "arrow_forward", "secondary", None))
+                    .collect::<Vec<_>>()
+            );
         }
         if let Some(p) = m.prediction.filter(|p| !p.statement.trim().is_empty()) {
             base.prediction = Some(super::engine::PredictionDraft {

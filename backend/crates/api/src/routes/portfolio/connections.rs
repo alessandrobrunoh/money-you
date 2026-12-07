@@ -3,9 +3,10 @@
 //! request bodies reject unknown fields, and `secret_ref` (a vault pointer, set by a future integration) is only
 //! exposed as `hasCredentials`.
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, patch, post},
 };

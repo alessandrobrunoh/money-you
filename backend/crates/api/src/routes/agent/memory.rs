@@ -6,9 +6,10 @@
 //! entries and the household-wide ones they created; household admins may also edit and delete any household-wide
 //! entry.
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, patch},
 };

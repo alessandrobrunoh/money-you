@@ -161,6 +161,15 @@ async fn manual_run_records_steps_usage_and_a_rebalance_proposal() {
     let (status, detail) = mario.get(&format!("/agent/runs/{id}")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["steps"].as_array().unwrap().len(), steps.len());
+    // The run lasts at least as long as its steps add up to.
+    let steps_ms: i64 = steps.iter().map(|s| s["durationMs"].as_i64().unwrap()).sum();
+    assert!(detail["durationMs"].as_i64().unwrap() >= steps_ms, "{detail}");
+    // A malformed id names nothing: 404 with the usual error body, as for any unknown run.
+    let (status, body) = mario.get("/agent/runs/1014").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "not_found");
+    let (status, _) = mario.get(&format!("/accounts/{}/goals/not-a-uuid", mario.account_id)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let (_, list) = mario.get("/agent/runs?limit=5").await;
     assert_eq!(list[0]["id"], id);
 
@@ -305,6 +314,11 @@ async fn automations_validate_their_rule_and_run_through_the_engine() {
     let (status, report) = mario.get(&format!("/agent/reports/{report_id}")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(report["predictions"].as_array().unwrap().len(), 1);
+    // One body shape: the summary is a list of lines, every "Cosa fare" row has a text.
+    let summary = report["body"]["summary"].as_array().unwrap();
+    assert!(!summary.is_empty() && summary.iter().all(|l| l.as_str().is_some_and(|s| !s.is_empty())), "{report}");
+    let actions = report["body"]["actions"].as_array().unwrap();
+    assert!(actions.iter().all(|a| a["text"].as_str().is_some_and(|t| !t.is_empty())), "{report}");
     let (status, read) = mario.post(&format!("/agent/reports/{report_id}/read"), json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(read["read"], true);

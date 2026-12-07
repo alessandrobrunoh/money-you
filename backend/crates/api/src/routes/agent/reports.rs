@@ -2,9 +2,10 @@
 
 use std::collections::HashSet;
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     routing::{get, post},
 };
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
@@ -40,7 +41,19 @@ pub(super) fn openapi() -> utoipa::openapi::OpenApi {
     #[derive(OpenApi)]
     #[openapi(
         paths(list, detail, mark_read, list_predictions, set_outcome),
-        components(schemas(ReportSummary, ReportDetail, PredictionDto, Accuracy, PredictionsDto, OutcomeRequest))
+        components(schemas(
+            ReportSummary,
+            ReportDetail,
+            ReportBodyDoc,
+            ReportKpiDoc,
+            ReportNewsDoc,
+            ReportActionDoc,
+            ReportLinkDoc,
+            PredictionDto,
+            Accuracy,
+            PredictionsDto,
+            OutcomeRequest
+        ))
     )]
     struct Doc;
     Doc::openapi()
@@ -93,10 +106,114 @@ impl From<&reports::Model> for ReportSummary {
 pub struct ReportDetail {
     #[serde(flatten)]
     pub report: ReportSummary,
-    /// The report's sections, as the engine wrote them.
-    #[schema(value_type = Object)]
+    /// The report's sections, as the engine wrote them (shared fields: `AgentReportBody`).
+    #[schema(value_type = ReportBodyDoc)]
     pub body: Value,
     pub predictions: Vec<PredictionDto>,
+}
+
+/// The fields every report kind shares in its `body`; each kind adds its own sections (weekly: `growth`,
+/// `scenarios`, `nextWeek`…; briefing: `month` and `actions` as cards with `id`, `title`, `body`, `cta`). Morning and
+/// special reports use exactly these fields. Documentation only: the body is stored as JSON.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(as = AgentReportBody)]
+#[allow(dead_code)]
+struct ReportBodyDoc {
+    /// Short sentences in reading order, one per line. Always a list, for every kind (reports stored with a single
+    /// string are sent as a one-element list); the client shows them as lines or joins them with a space.
+    #[schema(example = json!(["Aderenza al piano 94%: 1 categoria fuori target (Crypto +2,3 pt).", "1 notizia ad alto impatto sui tuoi strumenti."]))]
+    summary: Option<Vec<String>>,
+    /// Plan adherence when the report was written, 0–100 with one decimal (same value as `adherencePct` then).
+    adherence: Option<Decimal>,
+    /// Morning reports: day change and week market change of the account, in percent.
+    yesterday_pct: Option<Decimal>,
+    week_pct: Option<Decimal>,
+    kpis: Option<Vec<ReportKpiDoc>>,
+    news: Option<Vec<ReportNewsDoc>>,
+    /// "Cosa fare" rows (morning, special, engine-written weekly). Briefing reports use cards instead.
+    actions: Option<Vec<ReportActionDoc>>,
+    /// Free text line above the title ("Scritto dall'agente · …"); the client builds one when missing.
+    meta: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = AgentReportKpi)]
+#[allow(dead_code)]
+struct ReportKpiDoc {
+    #[schema(example = "Aderenza")]
+    label: String,
+    /// Already formatted in Italian.
+    #[schema(example = "94")]
+    value: String,
+}
+
+/// A news row: `meta` and `impact` are never empty, so the pill under the title always has a label.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(as = AgentReportNews)]
+#[allow(dead_code)]
+struct ReportNewsDoc {
+    title: String,
+    /// Publisher and the instruments involved: `Reuters · VanEck Semiconductor`.
+    meta: String,
+    /// Material icon name.
+    icon: String,
+    /// `primary`, `secondary`, `tertiary`, `success`, `warning`, `error`, `neutral`.
+    tone: String,
+    /// `Impatto alto`, `Impatto medio`, `Impatto basso` (or the seed's own label).
+    impact: String,
+    impact_tone: String,
+    url: Option<String>,
+    publisher: Option<String>,
+    /// `high`, `medium`, `low`.
+    level: Option<String>,
+    /// `positive`, `negative`, `neutral`.
+    direction: Option<String>,
+}
+
+/// A "Cosa fare" row: `text` is never empty.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AgentReportAction)]
+#[allow(dead_code)]
+struct ReportActionDoc {
+    #[schema(example = "Indirizza i prossimi versamenti verso ETF core, sotto target.")]
+    text: String,
+    #[schema(example = "savings")]
+    icon: String,
+    #[schema(example = "primary")]
+    tone: String,
+    action: Option<ReportLinkDoc>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = AgentReportLink)]
+#[allow(dead_code)]
+struct ReportLinkDoc {
+    #[schema(example = "Ribilancia")]
+    label: String,
+    /// App route.
+    #[schema(example = "/plans/rebalance")]
+    link: String,
+}
+
+/// One shape for every report: `summary` is a list of lines and "Cosa fare" rows are objects, also for reports
+/// stored before the shape was fixed (a string summary, or actions written as plain strings).
+fn normalize_body(mut body: Value) -> Value {
+    if let Some(obj) = body.as_object_mut() {
+        if let Some(Value::String(s)) = obj.get("summary") {
+            let lines = if s.trim().is_empty() { vec![] } else { vec![Value::String(s.clone())] };
+            obj.insert("summary".into(), Value::Array(lines));
+        }
+        if let Some(Value::Array(actions)) = obj.get_mut("actions") {
+            for a in actions.iter_mut() {
+                if let Value::String(text) = a {
+                    *a = super::engine::report_action(text, "check", "secondary", None);
+                }
+            }
+        }
+    }
+    body
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -246,7 +363,7 @@ async fn detail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uu
         .await?;
     Ok(Json(ReportDetail {
         report: (&report).into(),
-        body: report.body,
+        body: normalize_body(report.body),
         predictions: preds.into_iter().map(Into::into).collect(),
     }))
 }
@@ -396,4 +513,22 @@ async fn set_outcome(
     .await?;
     txn.commit().await?;
     Ok(Json(saved.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn old_bodies_get_the_current_shape() {
+        let body = super::normalize_body(json!({
+            "summary": "Mercati chiusi.",
+            "actions": ["Niente da fare.", { "text": "Aggiorna", "icon": "sync", "tone": "warning" }]
+        }));
+        assert_eq!(body["summary"], json!(["Mercati chiusi."]));
+        assert_eq!(body["actions"][0]["text"], "Niente da fare.");
+        assert_eq!(body["actions"][1]["icon"], "sync");
+        assert_eq!(super::normalize_body(json!({ "summary": "" }))["summary"], json!([]));
+        assert_eq!(super::normalize_body(json!({ "summary": ["a", "b"] }))["summary"], json!(["a", "b"]));
+    }
 }

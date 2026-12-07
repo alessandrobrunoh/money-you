@@ -2,9 +2,10 @@
 //! (D9). Applying one records the person's decision and tells them what to do next; it never executes anything
 //! and never moves money (D2).
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     routing::{get, post},
 };
 use chrono::{DateTime, FixedOffset, Utc};

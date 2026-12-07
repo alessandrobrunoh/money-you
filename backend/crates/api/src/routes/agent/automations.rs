@@ -1,8 +1,9 @@
 //! `/agent/automations`: rules the agent follows (7.1 list and switches, 7.11 creation, "Prova ora").
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, post},
 };
@@ -496,7 +497,7 @@ async fn parse_text(
             .await?
             .categories
             .into_iter()
-            .map(|c| CategoryRef { key: c.key, label: c.label, target_pct: c.target_pct })
+            .map(|c| CategoryRef { key: c.key, label: c.label, role: c.role, target_pct: c.target_pct })
             .collect(),
         None => vec![],
     };

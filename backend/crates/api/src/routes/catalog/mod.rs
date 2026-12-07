@@ -10,9 +10,10 @@
 
 use std::collections::HashMap;
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     routing::{get, patch},
 };
 use chrono::{DateTime, FixedOffset, Months, NaiveDate, Utc};

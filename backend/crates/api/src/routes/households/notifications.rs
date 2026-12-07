@@ -1,8 +1,9 @@
 //! In-app notifications for the caller's persons, plus [`notify`] for other modules to create them.
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, post},
 };

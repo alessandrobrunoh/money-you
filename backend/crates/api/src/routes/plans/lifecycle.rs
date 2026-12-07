@@ -1,10 +1,7 @@
 //! Plan lifecycle: submit, approve, reject, withdraw (4.3). Approvals need a recent strong auth (D8).
 
-use axum::{
-    Json, Router,
-    extract::{Path, State},
-    routing::post,
-};
+use crate::extract::Path;
+use axum::{Json, Router, extract::State, routing::post};
 use chrono::Utc;
 use entity::{plan_approvals, plan_versions};
 use sea_orm::{

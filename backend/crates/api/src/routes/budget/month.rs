@@ -3,11 +3,8 @@
 
 use std::collections::HashMap;
 
-use axum::{
-    Json, Router,
-    extract::{Path, State},
-    routing::get,
-};
+use crate::extract::Path;
+use axum::{Json, Router, extract::State, routing::get};
 use chrono::{Datelike, NaiveDate, Utc};
 use entity::{budget_months, plan_versions};
 use rust_decimal::Decimal;
@@ -109,7 +106,12 @@ pub struct BudgetSummary {
     pub settings_from: Option<String>,
     pub expected_income: Decimal,
     pub variable_budget: Decimal,
+    /// Fixed costs due in this month (the `fixedCosts` rows): what D5 subtracts. Varies month to month with
+    /// bimonthly, quarterly and annual costs.
     pub fixed_costs_total: Decimal,
+    /// Σ `monthlyEquivalent` of the active recurring costs: what the fixed costs weigh on an average month, the
+    /// total of "Costi ricorrenti". Differs from `fixedCostsTotal` whenever a non-monthly cost is (not) due.
+    pub fixed_costs_monthly_average: Decimal,
     pub fixed_costs: Vec<FixedCostItem>,
     pub fixed_costs_pct_of_income: Decimal,
     pub categories: Vec<CategoryUsage>,
@@ -262,6 +264,7 @@ pub async fn summary(db: &impl ConnectionTrait, account_id: Uuid, m: NaiveDate) 
         })
         .collect();
     let fixed_total: Decimal = fixed_costs.iter().map(|c| c.amount).sum();
+    let fixed_average: Decimal = costs.iter().map(recurring::monthly_equivalent).sum();
 
     // Spending per category.
     let spent_rows = expenses::in_range(db, account_id, m, month::add(m, 1)).await?;
@@ -309,6 +312,7 @@ pub async fn summary(db: &impl ConnectionTrait, account_id: Uuid, m: NaiveDate) 
         expected_income: income,
         variable_budget: budget,
         fixed_costs_total: fixed_total,
+        fixed_costs_monthly_average: fixed_average,
         fixed_costs,
         fixed_costs_pct_of_income: pct(share_pct(fixed_total, income)),
         categories,

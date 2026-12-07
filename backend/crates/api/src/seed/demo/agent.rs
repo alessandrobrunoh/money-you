@@ -30,7 +30,8 @@ use uuid::Uuid;
 
 use super::Ctx;
 use crate::{
-    routes::agent::rules,
+    domain::{rebalance, valuation},
+    routes::agent::{engine::fmt_adherence, rules},
     seed::{TODAY, at, date},
 };
 
@@ -106,7 +107,27 @@ impl Numbers {
     fn weight(&self, category: &str) -> Decimal {
         pct1(self.by_category.get(category).copied().unwrap_or_default() / self.total * Decimal::ONE_HUNDRED)
     }
+
+    /// (value, target) per category of the personal account's active plan.
+    fn against_targets(&self) -> Vec<(&'static str, Decimal, Decimal)> {
+        PERSONAL_TARGETS.iter().map(|(k, t)| (*k, self.by_category.get(k).copied().unwrap_or_default(), *t)).collect()
+    }
+
+    /// Plan adherence with the app's one definition (`valuation::adherence_pct`).
+    fn adherence(&self) -> Decimal {
+        let values: Vec<(Decimal, Decimal)> = self.against_targets().iter().map(|(_, v, t)| (*v, *t)).collect();
+        valuation::adherence_pct(&values)
+    }
 }
+
+/// Targets of the personal account's active plan (v3), as seeded in `plans.rs`.
+const PERSONAL_TARGETS: [(&str, Decimal); 5] = [
+    ("liquidita", dec!(38)),
+    ("etf-core", dec!(44)),
+    ("tematici", dec!(12)),
+    ("crypto", dec!(4)),
+    ("trading", dec!(2)),
+];
 
 fn pct1(v: Decimal) -> Decimal {
     v.round_dp_with_strategy(1, RoundingStrategy::MidpointAwayFromZero)
@@ -338,7 +359,7 @@ async fn articles(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()
         ),
         (
             "btc-slide",
-            "Bitcoin slides as traders lock in gains",
+            "Bitcoin scende: i trader incassano i guadagni",
             "Prese di profitto dopo il massimo di novembre, nessuna notizia negativa specifica.",
             "Reuters",
             TODAY,
@@ -533,7 +554,7 @@ async fn runs(
         &[
             ("Ha letto i prezzi", format!("14 strumenti · BTC {} €", it(dec!(91500))), 800),
             ("Ha letto le notizie", "37 fonti, 2 rilevanti".into(), 21400),
-            ("Ha calcolato l'aderenza", "94 su 100".into(), 300),
+            ("Ha calcolato l'aderenza", format!("{} su 100", fmt_adherence(n.adherence())), 300),
             ("Ha scritto il report", "5 righe, come preferisci".into(), 6900),
         ],
         &[(
@@ -581,7 +602,7 @@ async fn runs(
             ("Si è riprogrammato", "Ricontrolla alle 16:00 se scende sotto 88.000 €".into(), 100),
         ],
         &[
-            ("Bitcoin slides as traders lock in gains", "https://news.demo.money-you.app/2026-12-06/btc-slide", "Reuters"),
+            ("Bitcoin scende: i trader incassano i guadagni", "https://news.demo.money-you.app/2026-12-06/btc-slide", "Reuters"),
             ("Liquidazioni da 400 milioni sui futures crypto", "https://news.demo.money-you.app/2026-12-06/liquidations", "CoinDesk"),
             ("Cripto, perché scendono oggi", "https://news.demo.money-you.app/2026-12-06/crypto-why", "Il Sole 24 Ore"),
         ]).await?;
@@ -634,16 +655,18 @@ async fn reports(
     n: &Numbers,
     suggestions: &SuggestionIds,
 ) -> anyhow::Result<ReportIds> {
-    let adherence = 94;
+    let adherence = n.adherence();
     let week_pct = pct2((n.week_gain() - n.week_contributions) / n.week_start * Decimal::ONE_HUNDRED);
     let morning_body = json!({
         "meta": "Scritto dall'agente · dom 6 dic, 07:00 · 41 s",
         "yesterdayPct": n.yesterday_pct,
         "weekPct": week_pct,
         "adherence": adherence,
-        "summary": format!(
-            "Borse chiuse nel weekend: gli ETF restano ai prezzi di venerdì. Bitcoin è a {} €. Nessun asset si è mosso abbastanza da cambiare il tuo piano.",
-            it(dec!(91500))),
+        "summary": [
+            "Borse chiuse nel weekend: gli ETF restano ai prezzi di venerdì.",
+            format!("Bitcoin è a {} €.", it(dec!(91500))),
+            "Nessun asset si è mosso abbastanza da cambiare il tuo piano."
+        ],
         "news": [
             {"title": "Semiconduttori: nuovi limiti all'export verso la Cina", "meta": "Semiconduttori · 3% del piano",
              "icon": "memory", "tone": "warning", "impact": "Impatto medio", "impactTone": "warning"},
@@ -681,7 +704,7 @@ async fn reports(
         (date(2026, 12, 5), date(2026, 12, 5)),
         "Sabato tranquillo, nessuna azione",
         json!({"meta": "Scritto dall'agente · sab 5 dic, 07:00 · 39 s", "adherence": adherence,
-               "summary": "Mercati chiusi, crypto stabili. Nessuna azione sul piano.", "news": [], "actions": []}),
+               "summary": ["Mercati chiusi, crypto stabili.", "Nessuna azione sul piano."], "news": [], "actions": []}),
         ts(date(2026, 12, 5), 7, 1),
         true,
     )
@@ -765,7 +788,7 @@ async fn reports(
     report(db, ctx, None, "special", 7, (date(2026, 11, 28), date(2026, 11, 28)),
         "Cosa significherebbe un taglio BCE",
         json!({"title": "Cosa significherebbe un taglio BCE",
-               "summary": "Un taglio di 25 pb ridurrebbe di circa 5 € l'anno gli interessi del Risparmio Revolut; obiettivi invariati."}),
+               "summary": ["Un taglio di 25 pb ridurrebbe di circa 5 € l'anno gli interessi del Risparmio Revolut.", "Gli obiettivi restano invariati."]}),
         ts(date(2026, 11, 28), 12, 0), true).await?;
 
     let crypto_weight = n.weight("crypto");
@@ -773,7 +796,7 @@ async fn reports(
         "month": "dicembre",
         "kpis": [
             {"id": "month", "icon": "trending_up", "value": format!("{} €", signed(n.total - ctx.totals_on("personale", date(2026, 11, 30)).0)), "label": "questo mese"},
-            {"id": "plan", "icon": "task_alt", "value": format!("{adherence}%"), "label": "piano seguito"},
+            {"id": "plan", "icon": "task_alt", "value": format!("{}%", fmt_adherence(adherence)), "label": "piano seguito"},
             {"id": "crypto", "icon": "warning", "value": format!("{}%", pct(crypto_weight)), "label": "crypto oltre target"}
         ],
         "actions": [
@@ -1053,37 +1076,17 @@ async fn suggestions(
     Ok(SuggestionIds { extend_pause: extend_pause.ok_or_else(missing)?, macbook: macbook.ok_or_else(missing)? })
 }
 
-/// "Ho 1.000 € da investire": allocate new money to the categories under target, then recompute adherence.
+/// "Ho 1.000 € da investire": the same split as the rebalance preview in `contributions` mode
+/// (`domain::rebalance`), and the adherence after it.
 fn allocate_new_money(n: &Numbers, amount: Decimal) -> (Vec<(&'static str, Decimal)>, Decimal) {
-    let targets = [
-        ("liquidita", dec!(38)),
-        ("etf-core", dec!(44)),
-        ("tematici", dec!(12)),
-        ("crypto", dec!(4)),
-        ("trading", dec!(2)),
-    ];
-    let new_total = n.total + amount;
-    let gaps: Vec<(&str, Decimal)> = targets
+    let cats = n.against_targets();
+    let inputs: Vec<rebalance::CategoryInput> = cats
         .iter()
-        .map(|(k, t)| {
-            (
-                *k,
-                (new_total * *t / Decimal::ONE_HUNDRED - n.by_category.get(k).copied().unwrap_or_default())
-                    .max(Decimal::ZERO),
-            )
-        })
+        .map(|(_, v, t)| rebalance::CategoryInput { id: Uuid::nil(), current: *v, target_pct: *t })
         .collect();
-    let gap_sum: Decimal = gaps.iter().map(|g| g.1).sum();
-    let split: Vec<(&str, Decimal)> =
-        gaps.iter().map(|(k, g)| (*k, (amount * *g / gap_sum / dec!(10)).round() * dec!(10))).collect();
-    let deviation: Decimal = targets
-        .iter()
-        .map(|(k, t)| {
-            let added = split.iter().find(|s| s.0 == *k).map_or(Decimal::ZERO, |s| s.1);
-            ((n.by_category.get(k).copied().unwrap_or_default() + added) / new_total * Decimal::ONE_HUNDRED - *t).abs()
-        })
-        .sum();
-    (split, (Decimal::ONE_HUNDRED - deviation).round())
+    let result = rebalance::compute(&inputs, amount, rebalance::Mode::Contributions);
+    let split = cats.iter().zip(&result.categories).map(|((k, ..), r)| (*k, r.delta)).collect();
+    (split, result.adherence_after)
 }
 
 async fn chat(db: &impl ConnectionTrait, ctx: &Ctx<'_>, n: &Numbers) -> anyhow::Result<()> {
@@ -1099,7 +1102,9 @@ async fn chat(db: &impl ConnectionTrait, ctx: &Ctx<'_>, n: &Numbers) -> anyhow::
     .await?;
     let (split, adherence_after) = allocate_new_money(n, dec!(1000));
     let amount_of = |k: &str| split.iter().find(|s| s.0 == k).map_or(Decimal::ZERO, |s| s.1);
-    let others = amount_of("tematici") + amount_of("trading");
+    // Everything that is neither the core ETF nor the savings account (crypto gets nothing: it is over target).
+    let others = dec!(1000) - amount_of("etf-core") - amount_of("liquidita");
+    anyhow::ensure!(amount_of("crypto").is_zero(), "demo chat: crypto would get money from the split");
     let btc_loss = pct2(n.btc_value / Decimal::TWO);
     let messages: [(&str, &str, Option<Value>, u32); 4] = [
         ("user", "Ho 1.000 € da investire questo mese. Dove li metto?", None, 2),
@@ -1114,7 +1119,7 @@ async fn chat(db: &impl ConnectionTrait, ctx: &Ctx<'_>, n: &Numbers) -> anyhow::
                     {"name": "Risparmio Revolut", "platform": "Revolut", "amount": amount_of("liquidita")},
                     {"name": "Temi e trading", "platform": "Trade Republic · Revolut", "amount": others}
                 ],
-                "score": format!("Aderenza 94 → {adherence_after}"),
+                "score": format!("Aderenza {} → {}", fmt_adherence(n.adherence()), fmt_adherence(adherence_after)),
                 "scoreNote": "· crypto in pausa",
                 "context": "14 posizioni · target v3 · tolleranza ±2 pt"
             })),

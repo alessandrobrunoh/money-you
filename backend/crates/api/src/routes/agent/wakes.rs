@@ -8,9 +8,10 @@
 //! `PATCH /agent/wakes/{id}` moves a pending wake (`scheduledAt`, also accepted as `scheduledFor`) or renames it
 //! (`label`), with the same checks as creating one.
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::StatusCode,
     routing::get,
 };

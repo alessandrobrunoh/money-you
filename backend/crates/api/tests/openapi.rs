@@ -153,6 +153,7 @@ async fn portfolio_routes_are_documented() {
     for name in [
         "PortfolioSummary",
         "PortfolioHistory",
+        "PortfolioPeriod",
         "PortfolioSnapshot",
         "AssetCategory",
         "PortfolioConnection",

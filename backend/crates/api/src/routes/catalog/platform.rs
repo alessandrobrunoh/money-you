@@ -9,9 +9,10 @@
 //! request body references it (see [`find_visible`]). Adults and members manage them; minors and external
 //! viewers do not (403 `household.member`, as for adding people or accounts).
 
+use crate::extract::Path;
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::StatusCode,
 };
 use entity::{connections, holdings, import_batches, plan_items, plan_versions, platforms, recurring_investments};

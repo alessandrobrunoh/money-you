@@ -264,3 +264,127 @@ async fn valuation_reproduces_the_mockup_totals() {
     }
     assert_eq!(family, dec!(31080.35));
 }
+
+fn num(v: &Value) -> Decimal {
+    v.to_string().parse().unwrap_or_else(|_| panic!("not a number: {v}"))
+}
+
+/// The key numbers of the demo household (month gain, adherence, drift, fixed costs, the month's split, completed
+/// months) read the same through every endpoint that shows them (docs/06, "Numeri chiave").
+#[tokio::test]
+async fn key_numbers_agree_across_endpoints() {
+    let app = seeded().await;
+    let household = demo_household(&app.db).await;
+    let personal = account_id(&app.db, household, "Personale").await;
+    let (_, tokens) = login(&app, OWNER_EMAIL, DEMO_PASSWORD).await;
+    let token = tokens["accessToken"].as_str().unwrap().to_owned();
+    let get = |path: String| {
+        let token = token.clone();
+        let app = &app;
+        async move {
+            let (status, body) = app.send(Method::GET, &path, Some(&token), None).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {body}");
+            body
+        }
+    };
+    let acct = |rest: &str| format!("/accounts/{personal}{rest}");
+
+    // Adherence and drift: one Allocation behind the summary, the plan detail and the rebalance "before".
+    let summary = get(acct("/portfolio")).await;
+    let adherence = num(&summary["adherencePct"]);
+    assert_eq!(adherence, dec!(94));
+    assert_eq!(num(&summary["allocation"]["adherencePct"]), adherence);
+    for c in summary["allocation"]["categories"].as_array().unwrap() {
+        assert_eq!(num(&c["deviationPts"]), num(&c["weightPct"]) - num(&c["targetPct"]), "drift of {}", c["key"]);
+    }
+    let plan_id = summary["activePlan"]["id"].as_str().unwrap();
+    let plan = get(acct(&format!("/plans/{plan_id}"))).await;
+    assert_eq!(num(&plan["adherence"]["adherencePct"]), adherence, "{}", plan["adherence"]);
+    let (status, preview) = app
+        .send(
+            Method::POST,
+            &acct("/rebalance/preview"),
+            Some(&token),
+            Some(json!({"amount": 1000, "mode": "contributions"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(num(&preview["adherenceBefore"]), adherence);
+
+    // The month's split: the chat answers with the rebalance preview's numbers.
+    let buys: BTreeSet<(String, Decimal)> = preview["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| !num(&c["buy"]).is_zero())
+        .map(|c| (c["key"].as_str().unwrap().to_owned(), num(&c["buy"])))
+        .collect();
+    let (_, thread) = app.send(Method::POST, "/agent/threads", Some(&token), Some(json!({}))).await;
+    let (status, ex) = app
+        .send(
+            Method::POST,
+            &format!("/agent/threads/{}/messages", thread["id"].as_str().unwrap()),
+            Some(&token),
+            Some(json!({"content": "Ho 1.000 € da investire, dove li metto?", "accountId": personal})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{ex}");
+    let rich = &ex["reply"]["rich"];
+    assert_eq!(rich["kind"], "allocation", "{ex}");
+    let chat: BTreeSet<(String, Decimal)> = rich["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["key"].as_str().unwrap().to_owned(), num(&r["amount"])))
+        .collect();
+    assert_eq!(chat, buys);
+    assert_eq!(rich["score"], "Aderenza 94 → ".to_owned() + &preview["adherenceAfter"].to_string().replace('.', ","));
+
+    // This month: from the month-close snapshot to the live value, the same as the history says.
+    let month = &summary["month"];
+    let all = get(acct("/portfolio/history?range=all")).await;
+    let points = all["points"].as_array().unwrap();
+    let live = points.last().unwrap();
+    assert_eq!(live["live"], true);
+    assert_eq!(num(&live["totalValue"]), num(&summary["total"]));
+    assert_eq!(num(&live["netContributions"]), num(&summary["netContributions"]));
+    let today = chrono::NaiveDate::parse_from_str(live["day"].as_str().unwrap(), "%Y-%m-%d").unwrap();
+    let close = chrono::Datelike::with_day(&today, 1).unwrap().pred_opt().unwrap().to_string();
+    let base = points.iter().rfind(|p| p["live"] == false && p["day"].as_str().unwrap() <= close.as_str());
+    let base = base.expect("a month-close snapshot");
+    assert_eq!(month["startDay"], base["day"]);
+    assert_eq!(num(&month["change"]), num(&summary["total"]) - num(&base["totalValue"]));
+    assert_eq!(num(&month["contributions"]), num(&summary["netContributions"]) - num(&base["netContributions"]));
+    assert_eq!(num(&month["gain"]), num(&month["change"]) - num(&month["contributions"]));
+    // Live contributions follow the snapshots' definition: the seeded snapshot of the demo's today (same prices,
+    // deposit interest left out) matches the live point.
+    let seeded_today = points.iter().find(|p| p["day"] == "2026-12-06" && p["live"] == false);
+    if let Some(p) = seeded_today {
+        assert_eq!(num(&p["totalValue"]), num(&summary["total"]));
+        assert_eq!(num(&p["netContributions"]), num(&summary["netContributions"]));
+    }
+
+    // Fixed costs: the budget's monthly average is the total of "Costi ricorrenti"; what falls due is separate.
+    let costs = get(acct("/recurring-costs")).await;
+    let average: Decimal =
+        costs.as_array().unwrap().iter().filter(|c| c["active"] == true).map(|c| num(&c["monthlyEquivalent"])).sum();
+    let budget = get(acct("/budget/2026-12")).await;
+    assert_eq!(num(&budget["fixedCostsMonthlyAverage"]), average);
+    let due: Decimal = budget["fixedCosts"].as_array().unwrap().iter().map(|c| num(&c["amount"])).sum();
+    assert_eq!(num(&budget["fixedCostsTotal"]), due);
+
+    // Completed months: one flag. January–November 2026 has 8 complete months and 3 under the plan.
+    let runs = get(acct("/monthly-runs")).await;
+    let past: Vec<&Value> = runs
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["month"].as_str().unwrap().starts_with("2026-") && r["month"].as_str().unwrap() < "2026-12")
+        .collect();
+    assert_eq!(past.len(), 11);
+    let complete = past.iter().filter(|r| r["progress"]["completed"] == true).count();
+    let under: Vec<&str> =
+        past.iter().filter(|r| r["progress"]["underPlan"] == true).map(|r| r["month"].as_str().unwrap()).collect();
+    assert_eq!(complete, 8);
+    assert_eq!(under, ["2026-11", "2026-09", "2026-05"]);
+}

@@ -1,8 +1,9 @@
 //! Budget categories ("Categorie · tetto in €"): a label, an icon and a monthly cap.
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, patch},
 };

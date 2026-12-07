@@ -2,19 +2,21 @@
 //!
 //! - day change of a quoted security: `value × chg / (100 + chg)`, from the quote's `change_pct_day`
 //! - unrealized gain: `Σ (value − cost)` over securities, in percent of their cost
-//! - snapshot `net_contributions`: cost basis of securities + value of cash and manual holdings, so the gap to the
-//!   total is the market gain
+//! - `net_contributions` (live point and snapshots): cost basis of securities + value of cash and manual holdings +
+//!   deposit balances without their interest, so the gap to the total is the market gain (`domain::performance`)
+//! - `month` and the history's change/gain come from `domain::performance::between`, the one definition
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     routing::{get, post},
 };
 use chrono::{Datelike, Months, NaiveDate, Utc};
 use chrono_tz::Europe::Rome;
-use entity::{connections, platforms, portfolio_snapshots};
+use entity::{connections, platforms, portfolio_snapshots, transactions};
 use rust_decimal::Decimal;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set, sea_query::OnConflict,
@@ -26,7 +28,10 @@ use uuid::Uuid;
 use super::{Access, ctx};
 use crate::{
     auth::AuthUser,
-    domain::valuation::{self, AccountValuation, Allocation, holding_cost, money, pct, share_pct},
+    domain::{
+        performance::{self, Performance, ValuePoint},
+        valuation::{self, AccountValuation, Allocation, holding_cost, money, pct, share_pct},
+    },
     error::{ApiError, ApiResult},
     state::AppState,
 };
@@ -92,8 +97,14 @@ pub struct SummaryDto {
     pub unrealized_gain_pct: Decimal,
     pub day_change: Decimal,
     pub day_change_pct: Decimal,
-    /// 0–100; `null` without an active plan.
+    /// 0–100; `null` without an active plan. Same value as `allocation.adherencePct`.
     pub adherence_pct: Option<Decimal>,
+    /// "Questo mese": from the previous month's close (latest snapshot on or before its last day) to now.
+    /// `change` includes new money, `gain` is the market only. `null` before the first month close.
+    pub month: Option<Performance>,
+    /// Net contributions of the live point (see `PortfolioPeriod`): what `month.contributions` and the history's
+    /// gain are measured against.
+    pub net_contributions: Decimal,
     pub active_plan: Option<PlanRef>,
     pub allocation: Allocation,
     /// By value, largest first.
@@ -132,12 +143,14 @@ pub struct HistoryDto {
     pub points: Vec<HistoryPoint>,
     pub start_value: Decimal,
     pub end_value: Decimal,
-    /// `end − start`.
+    /// `end − start`, new money included.
     pub change: Decimal,
     pub change_pct: Decimal,
-    /// Change net of new contributions: `(end − start) − (contrib_end − contrib_start)`.
+    /// Net new money of the period: `contrib_end − contrib_start`.
+    pub contributions: Decimal,
+    /// Market only: `change − contributions`.
     pub gain: Decimal,
-    /// Simple period return: `gain / start × 100`.
+    /// Simple period return: `gain / start × 100` (a share of the starting value, not of the money paid in).
     pub return_pct: Decimal,
 }
 
@@ -164,7 +177,32 @@ struct Totals {
     net_contributions: Decimal,
 }
 
-fn totals(v: &AccountValuation) -> Totals {
+/// Money paid into each open deposit (`performance::deposit_contributions`), so its interest counts as return.
+async fn deposits_paid_in(db: &impl ConnectionTrait, v: &AccountValuation) -> ApiResult<HashMap<Uuid, Decimal>> {
+    let ids: Vec<Uuid> = v.holdings.iter().filter(|(h, _)| h.kind == "deposit").map(|(h, _)| h.id).collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = transactions::Entity::find().filter(transactions::Column::HoldingId.is_in(ids)).all(db).await?;
+    let mut by_holding: HashMap<Uuid, Vec<transactions::Model>> = HashMap::new();
+    for t in rows {
+        by_holding.entry(t.holding_id).or_default().push(t);
+    }
+    let mut out = HashMap::new();
+    for (id, txs) in by_holding {
+        let lines = super::transactions::effective(&txs)
+            .into_iter()
+            .map(super::transactions::line)
+            .collect::<ApiResult<Vec<_>>>()?;
+        if let Some(paid) = performance::deposit_contributions(&lines) {
+            out.insert(id, paid);
+        }
+    }
+    Ok(out)
+}
+
+/// Live totals. `paid_in` comes from [`deposits_paid_in`].
+fn totals(v: &AccountValuation, paid_in: &HashMap<Uuid, Decimal>) -> Totals {
     let mut t = Totals {
         cost_basis: Decimal::ZERO,
         unrealized_gain: Decimal::ZERO,
@@ -172,14 +210,12 @@ fn totals(v: &AccountValuation) -> Totals {
         net_contributions: Decimal::ZERO,
     };
     for (h, value) in &v.holdings {
-        match holding_cost(h) {
-            Some(cost) => {
-                t.cost_basis += cost;
-                t.unrealized_gain += *value - cost;
-                t.net_contributions += cost;
-            }
-            None => t.net_contributions += *value,
+        let cost = holding_cost(h);
+        if let Some(cost) = cost {
+            t.cost_basis += cost;
+            t.unrealized_gain += *value - cost;
         }
+        t.net_contributions += performance::net_contribution(&h.kind, cost, *value, paid_in.get(&h.id).copied());
         if let Some(q) = h.instrument_id.and_then(|i| v.prices.get(&i)) {
             let denom = Decimal::ONE_HUNDRED + q.change_pct_day;
             if !denom.is_zero() {
@@ -210,23 +246,46 @@ fn range_start(range: &str, today: NaiveDate) -> ApiResult<Option<NaiveDate>> {
     })
 }
 
-fn period(points: &[HistoryPoint]) -> (Decimal, Decimal, Decimal, Decimal, Decimal, Decimal) {
-    let (Some(first), Some(last)) = (points.first(), points.last()) else {
-        return Default::default();
-    };
-    let change = last.total_value - first.total_value;
-    let gain = change - (last.net_contributions - first.net_contributions);
-    (
-        first.total_value,
-        last.total_value,
-        money(change),
-        pct(share_pct(change, first.total_value)),
-        money(gain),
-        pct(share_pct(gain, first.total_value)),
-    )
+impl From<&HistoryPoint> for ValuePoint {
+    fn from(p: &HistoryPoint) -> Self {
+        ValuePoint { day: p.day, total_value: p.total_value, net_contributions: p.net_contributions }
+    }
+}
+
+/// The live point of an account: today's value and net contributions.
+async fn live_point(
+    db: &impl ConnectionTrait,
+    v: &AccountValuation,
+    today: NaiveDate,
+) -> ApiResult<(HistoryPoint, Totals)> {
+    let t = totals(v, &deposits_paid_in(db, v).await?);
+    let point =
+        HistoryPoint { day: today, total_value: v.total(), net_contributions: money(t.net_contributions), live: true };
+    Ok((point, t))
+}
+
+fn period(points: &[HistoryPoint]) -> Option<Performance> {
+    Some(performance::between(points.first()?.into(), points.last()?.into()))
 }
 
 // ---------- handlers ----------
+
+/// "This month" of an account: from its month-close snapshot to the live point (`performance::month_to_date`).
+pub async fn month_to_date(
+    db: &impl ConnectionTrait,
+    account_id: Uuid,
+    live: &HistoryPoint,
+) -> ApiResult<Option<Performance>> {
+    let close = performance::previous_month_end(live.day);
+    let base = portfolio_snapshots::Entity::find()
+        .filter(portfolio_snapshots::Column::AccountId.eq(account_id))
+        .filter(portfolio_snapshots::Column::Day.lte(close))
+        .order_by_desc(portfolio_snapshots::Column::Day)
+        .one(db)
+        .await?
+        .map(|s| ValuePoint { day: s.day, total_value: s.total_value, net_contributions: s.net_contributions });
+    Ok(performance::month_to_date(base.as_slice(), live.into()))
+}
 
 /// Live summary of the portfolio (Home, Posizioni).
 #[utoipa::path(
@@ -251,8 +310,9 @@ pub(super) async fn summary(
     ctx(&state, &user, account_id, Access::Amounts).await?;
     let db = &state.db;
     let v = valuation::load(db, account_id).await?;
-    let t = totals(&v);
+    let (live, t) = live_point(db, &v, Utc::now().with_timezone(&Rome).date_naive()).await?;
     let total = v.total();
+    let month = month_to_date(db, account_id, &live).await?;
 
     let platform_ids: Vec<Uuid> = v.holdings.iter().filter_map(|(h, _)| h.platform_id).collect();
     let platform_rows: HashMap<Uuid, platforms::Model> = if platform_ids.is_empty() {
@@ -311,6 +371,8 @@ pub(super) async fn summary(
         day_change: money(t.day_change),
         day_change_pct: pct(share_pct(t.day_change, total - t.day_change)),
         adherence_pct: v.allocation.adherence_pct,
+        month,
+        net_contributions: live.net_contributions,
         active_plan: v.active_plan.as_ref().map(|p| PlanRef { id: p.id, name: p.name.clone(), number: p.number }),
         platforms: slices,
         counts,
@@ -364,25 +426,31 @@ pub(super) async fn history(
         })
         .collect();
     let v = valuation::load(&state.db, account_id).await?;
-    let t = totals(&v);
-    points.push(HistoryPoint {
-        day: today,
-        total_value: v.total(),
-        net_contributions: money(t.net_contributions),
-        live: true,
-    });
-    let (start_value, end_value, change, change_pct, gain, return_pct) = period(&points);
-    Ok(Json(HistoryDto { range, points, start_value, end_value, change, change_pct, gain, return_pct }))
+    let (live, _) = live_point(&state.db, &v, today).await?;
+    points.push(live);
+    // Never empty: the live point was just pushed.
+    let p = period(&points).ok_or_else(|| anyhow::anyhow!("history without points"))?;
+    Ok(Json(HistoryDto {
+        range,
+        points,
+        start_value: p.start_value,
+        end_value: p.end_value,
+        change: p.change,
+        change_pct: p.change_pct,
+        contributions: p.contributions,
+        gain: p.gain,
+        return_pct: p.return_pct,
+    }))
 }
 
 /// Upsert today's snapshot. Meant for a daily scheduler; calling it twice a day keeps the latest values.
 pub async fn snapshot(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<SnapshotDto> {
     let v = valuation::load(db, account_id).await?;
-    let t = totals(&v);
+    let (live, _) = live_point(db, &v, Utc::now().date_naive()).await?;
     let dto = SnapshotDto {
-        day: Utc::now().date_naive(),
-        total_value: v.total(),
-        net_contributions: money(t.net_contributions),
+        day: live.day,
+        total_value: live.total_value,
+        net_contributions: live.net_contributions,
         by_category: by_category_json(&v),
     };
     portfolio_snapshots::Entity::insert(portfolio_snapshots::ActiveModel {
@@ -447,13 +515,15 @@ mod tests {
     #[test]
     fn period_return_excludes_new_contributions() {
         let points = [point(1, dec!(10000), dec!(9000)), point(31, dec!(11500), dec!(10000))];
-        let (start, end, change, change_pct, gain, return_pct) = period(&points);
-        assert_eq!((start, end), (dec!(10000), dec!(11500)));
-        assert_eq!(change, dec!(1500));
-        assert_eq!(change_pct, dec!(15));
+        let p = period(&points).unwrap();
+        assert_eq!((p.start_value, p.end_value), (dec!(10000), dec!(11500)));
+        assert_eq!(p.change, dec!(1500));
+        assert_eq!(p.change_pct, dec!(15));
         // 1500 − 1000 of new money = 500 → 5%
-        assert_eq!(gain, dec!(500));
-        assert_eq!(return_pct, dec!(5));
+        assert_eq!(p.contributions, dec!(1000));
+        assert_eq!(p.gain, dec!(500));
+        assert_eq!(p.return_pct, dec!(5));
+        assert!(period(&[]).is_none());
     }
 
     #[test]

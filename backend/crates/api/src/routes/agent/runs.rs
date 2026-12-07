@@ -1,8 +1,9 @@
 //! `/agent/runs`: the agent's runs (7.4) and the executor shared with manual automation runs.
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::StatusCode,
     routing::get,
 };
@@ -114,6 +115,8 @@ pub struct SourceDto {
 pub struct RunDetail {
     #[serde(flatten)]
     pub run: RunSummary,
+    /// Milliseconds the run took: `finishedAt − startedAt`, but never less than the sum of its steps' `durationMs`.
+    /// `null` while running.
     pub duration_ms: Option<i64>,
     /// The model that ran it (`mock` or the Claude model id); for runs recorded before the model was stored, the
     /// engine the caller's agent uses now.
@@ -520,7 +523,7 @@ async fn record_outcome(
 }
 
 pub async fn load_detail(db: &impl ConnectionTrait, run: agent_runs::Model, model: String) -> ApiResult<RunDetail> {
-    let steps = agent_run_steps::Entity::find()
+    let steps: Vec<StepDto> = agent_run_steps::Entity::find()
         .filter(agent_run_steps::Column::RunId.eq(run.id))
         .order_by_asc(agent_run_steps::Column::Position)
         .all(db)
@@ -549,6 +552,35 @@ pub async fn load_detail(db: &impl ConnectionTrait, run: agent_runs::Model, mode
         .into_iter()
         .map(|s| s.id)
         .collect();
-    let duration_ms = run.finished_at.map(|f| (f - run.started_at).num_milliseconds());
+    let wall_clock_ms = run.finished_at.map(|f| (f - run.started_at).num_milliseconds());
+    let duration_ms = run_duration_ms(wall_clock_ms, &steps);
     Ok(RunDetail { run: run.into(), duration_ms, model, steps, sources, report_ids, suggestion_ids })
+}
+
+/// How long a finished run took: its steps are its timeline, so the run lasts at least as long as they add up to.
+/// The deterministic engine declares the steps' durations without waiting for them, which made `finished_at −
+/// started_at` a millisecond while the steps showed seconds; a model call is timed and its steps share the elapsed
+/// time, so there both agree. `None` while the run has not finished.
+fn run_duration_ms(wall_clock_ms: Option<i64>, steps: &[StepDto]) -> Option<i64> {
+    let steps_ms: i64 = steps.iter().map(|s| i64::from(s.duration_ms.max(0))).sum();
+    wall_clock_ms.map(|wall| wall.max(0).max(steps_ms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StepDto, run_duration_ms};
+
+    fn step(ms: i32) -> StepDto {
+        StepDto { position: 1, title: "Ha letto i prezzi".into(), detail: None, duration_ms: ms }
+    }
+
+    #[test]
+    fn duration_covers_the_steps() {
+        // The mock engine finishes in a millisecond but declares 6,5 s of steps.
+        assert_eq!(run_duration_ms(Some(1), &[step(330), step(780), step(5_390)]), Some(6_500));
+        // A slower run keeps its wall-clock time.
+        assert_eq!(run_duration_ms(Some(41_000), &[step(800), step(300)]), Some(41_000));
+        assert_eq!(run_duration_ms(Some(5), &[]), Some(5));
+        assert_eq!(run_duration_ms(None, &[step(100)]), None);
+    }
 }

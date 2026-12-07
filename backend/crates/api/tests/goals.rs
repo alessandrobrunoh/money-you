@@ -271,6 +271,60 @@ async fn goal_projection_funding_and_contributions() {
 }
 
 #[tokio::test]
+async fn goal_with_funding_is_created_all_or_nothing() {
+    let app = TestApp::new().await;
+    let c = app.register("Famiglia").await;
+    let plan = active_plan(&app, &c).await;
+    let risparmio = item_id(&plan, "Risparmio Revolut");
+
+    // MacBook earmarks 40 of the 180 €/month of "Risparmio Revolut" in the create call.
+    let (status, macbook) = c
+        .post(
+            &c.acct("/goals"),
+            json!({
+                "name": "MacBook Pro",
+                "targetAmount": 3000,
+                "funding": [{ "planItemId": risparmio, "monthlyAmount": 40 }]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{macbook}");
+    assert_eq!(macbook["funding"][0]["label"], "Risparmio Revolut");
+    assert_eq!(macbook["funding"][0]["monthlyAmount"], 40.0);
+    assert_eq!(macbook["projection"]["monthlyFunding"], 40.0);
+
+    // 180 more would over-book the item: 422 and no goal at all.
+    let (status, err) = c
+        .post(
+            &c.acct("/goals"),
+            json!({
+                "name": "Vacanza",
+                "targetAmount": 3000,
+                "funding": [{ "planItemId": risparmio, "monthlyAmount": 180 }]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{err}");
+    assert_eq!(err["error"]["details"]["monthlyAmount"][0]["code"], "exceeds_item");
+    assert_eq!(err["error"]["details"]["monthlyAmount"][0]["params"]["free"], 140.0);
+    let (_, list) = c.get(&c.acct("/goals")).await;
+    let names: Vec<&str> = list["goals"].as_array().unwrap().iter().map(|g| g["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["MacBook Pro"]);
+
+    // An unknown plan item fails the same way; an empty list is a goal without funding.
+    let (status, _) = c
+        .post(
+            &c.acct("/goals"),
+            json!({ "name": "X", "targetAmount": 100, "funding": [{ "planItemId": Uuid::now_v7(), "monthlyAmount": 1 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, goal) = c.post(&c.acct("/goals"), json!({ "name": "Y", "targetAmount": 100, "funding": [] })).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(goal["funding"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn reached_goal_is_not_late() {
     let app = TestApp::new().await;
     let c = app.register("Raggiunto").await;

@@ -375,6 +375,7 @@ mod tests {
         EngineContext {
             now: Utc::now(),
             today: Utc::now().date_naive(),
+            tz: chrono_tz::Europe::Rome,
             person_name: "Mario Rossi".into(),
             person_role: "titolare".into(),
             people: people(),
@@ -389,6 +390,7 @@ mod tests {
                 categories: vec![CategorySnapshot {
                     key: "crypto".into(),
                     label: "Crypto".into(),
+                    role: "crypto".into(),
                     value: dec!(1000),
                     weight_pct: dec!(25),
                     target_pct: Some(dec!(50)),

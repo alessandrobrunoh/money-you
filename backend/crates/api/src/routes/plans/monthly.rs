@@ -5,9 +5,10 @@
 //! item's plan item ([`credits`]); both happen in the same DB transaction. Moving the item away from `done`
 //! reverses the transaction and takes the goal credits back.
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, patch, post},
 };
@@ -111,15 +112,23 @@ impl From<monthly_run_items::Model> for RunItemDto {
 #[serde(rename_all = "camelCase")]
 #[schema(as = MonthlyRunProgress)]
 pub struct Progress {
-    /// Σ amounts of the items that are not skipped.
+    /// Σ amounts of the items that are not skipped: what is still meant to be done this month.
     pub planned: Decimal,
     pub done: Decimal,
     pub remaining: Decimal,
-    /// `round(done / planned × 100)`, clamped to 0–100.
+    /// Σ amounts of the skipped items: money of the plan that this month will not invest.
+    pub skipped: Decimal,
+    /// `round(done / planned × 100)`, clamped to 0–100. Skipped items are left out, so a month can be at 100% and
+    /// still not `completed`.
     pub pct: Decimal,
     pub items_done: usize,
+    /// Items that are not skipped.
     pub items_total: usize,
+    /// The whole plan of the month was carried out: every item is done and none was skipped. The single definition
+    /// of a "completed month" (monthly plan, statistics, agent).
     pub completed: bool,
+    /// The month is over (or closed) and not `completed`: "sotto il piano".
+    pub under_plan: bool,
     /// Days left in the month (0 for past months).
     pub days_left: u32,
 }
@@ -225,13 +234,14 @@ pub(super) async fn list(
     let mut out = Vec::with_capacity(runs.len());
     for run in runs {
         let items = run_items(&state.db, run.id).await?;
+        let progress = run_progress(&items, &run);
         out.push(RunSummaryDto {
             id: run.id,
             month: run.month.format("%Y-%m").to_string(),
             status: run.status,
             plan_version_id: run.plan_version_id,
             total_amount: run.total_amount,
-            progress: progress(&items, run.month, Utc::now().date_naive()),
+            progress,
         });
     }
     Ok(Json(out))
@@ -596,7 +606,7 @@ pub(super) async fn close(
     am.status = Set("closed".into());
     let run = am.update(&txn).await?;
     let items = run_items(&txn, run.id).await?;
-    let p = progress(&items, run.month, Utc::now().date_naive());
+    let p = run_progress(&items, &run);
     audit::Event::on(&ctx, "monthly_run.closed", Some(run.id))
         .after(json!({ "month": run.month, "planned": p.planned, "done": p.done, "completed": p.completed }))
         .record(&txn)
@@ -735,8 +745,15 @@ fn days_in_month(m: NaiveDate) -> u32 {
     month::add(m, 1).pred_opt().map_or(30, |d| d.day())
 }
 
-pub fn progress(items: &[monthly_run_items::Model], run_month: NaiveDate, today: NaiveDate) -> Progress {
+/// Progress of a stored run, as of today.
+pub fn run_progress(items: &[monthly_run_items::Model], run: &monthly_runs::Model) -> Progress {
+    progress(items, run.month, Utc::now().date_naive(), run.status == "closed")
+}
+
+/// Progress of a month. `closed` is the run's status: a closed run is over even when its month is not.
+pub fn progress(items: &[monthly_run_items::Model], run_month: NaiveDate, today: NaiveDate, closed: bool) -> Progress {
     let counted: Vec<_> = items.iter().filter(|i| i.state != "skipped").collect();
+    let skipped: Decimal = items.iter().filter(|i| i.state == "skipped").map(|i| i.amount).sum();
     let planned: Decimal = counted.iter().map(|i| i.amount).sum();
     let done: Decimal = counted.iter().filter(|i| i.state == "done").map(|i| i.amount).sum();
     let pct = if planned > Decimal::ZERO {
@@ -753,14 +770,17 @@ pub fn progress(items: &[monthly_run_items::Model], run_month: NaiveDate, today:
     } else {
         days_in_month(run_month)
     };
+    let completed = !items.is_empty() && items.iter().all(|i| i.state == "done");
     Progress {
         planned,
         done,
         remaining: planned - done,
+        skipped,
         pct,
         items_done,
         items_total: counted.len(),
-        completed: !counted.is_empty() && items_done == counted.len(),
+        completed,
+        under_plan: (closed || run_month < this_month) && !completed,
         days_left,
     }
 }
@@ -768,6 +788,7 @@ pub fn progress(items: &[monthly_run_items::Model], run_month: NaiveDate, today:
 pub(super) async fn build(db: &impl ConnectionTrait, run: monthly_runs::Model) -> ApiResult<RunDto> {
     let items = run_items(db, run.id).await?;
     let plan = plan_versions::Entity::find_by_id(run.plan_version_id).one(db).await?;
+    let progress = run_progress(&items, &run);
     Ok(RunDto {
         id: run.id,
         month: run.month.format("%Y-%m").to_string(),
@@ -777,7 +798,7 @@ pub(super) async fn build(db: &impl ConnectionTrait, run: monthly_runs::Model) -
         plan_number: plan.as_ref().map_or(0, |p| p.number),
         total_amount: run.total_amount,
         created_at: run.created_at,
-        progress: progress(&items, run.month, Utc::now().date_naive()),
+        progress,
         items: items.into_iter().map(Into::into).collect(),
     })
 }
@@ -812,18 +833,28 @@ mod tests {
         let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
         let items =
             [item(dec!(440), "done"), item(dec!(460), "done"), item(dec!(80), "todo"), item(dec!(20), "paused")];
-        let p = progress(&items, d(2026, 12, 1), d(2026, 12, 7));
+        let p = progress(&items, d(2026, 12, 1), d(2026, 12, 7), false);
         assert_eq!(p.planned, dec!(1000));
         assert_eq!(p.done, dec!(900));
         assert_eq!(p.pct, dec!(90));
         assert_eq!(p.items_done, 2);
         assert_eq!(p.days_left, 24);
         assert!(!p.completed);
+        assert!(!p.under_plan, "the month is still running");
+        assert!(progress(&items, d(2026, 12, 1), d(2026, 12, 7), true).under_plan, "closed early");
 
+        // A skipped item: everything left is done (100%), but the plan was not carried out in full.
         let skipped = [item(dec!(100), "done"), item(dec!(50), "skipped")];
-        let p = progress(&skipped, d(2026, 11, 1), d(2026, 12, 7));
+        let p = progress(&skipped, d(2026, 11, 1), d(2026, 12, 7), true);
         assert_eq!(p.pct, dec!(100));
-        assert!(p.completed);
+        assert_eq!(p.skipped, dec!(50));
+        assert!(!p.completed);
+        assert!(p.under_plan);
         assert_eq!(p.days_left, 0);
+
+        let all_done = [item(dec!(100), "done"), item(dec!(50), "done")];
+        let p = progress(&all_done, d(2026, 11, 1), d(2026, 12, 7), true);
+        assert!(p.completed);
+        assert!(!p.under_plan);
     }
 }

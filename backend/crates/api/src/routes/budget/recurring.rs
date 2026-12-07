@@ -5,9 +5,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, patch},
 };
@@ -110,6 +111,12 @@ pub fn per_year(cost: &recurring_costs::Model) -> usize {
     if cost.frequency == "monthly" { 12 } else { cost.due_months.len() }
 }
 
+/// What a cost weighs on an average month: `amount × payments per year / 12`. The single definition behind
+/// `RecurringCost.monthlyEquivalent` and `BudgetSummary.fixedCostsMonthlyAverage`.
+pub fn monthly_equivalent(cost: &recurring_costs::Model) -> Decimal {
+    money(cost.amount * Decimal::from(per_year(cost)) / Decimal::from(12))
+}
+
 /// The account's recurring costs (all, or only active ones) and the loans they are linked to.
 pub async fn load(
     db: &impl ConnectionTrait,
@@ -171,7 +178,7 @@ impl From<recurring_costs::Model> for RecurringCostDto {
     fn from(m: recurring_costs::Model) -> Self {
         let n = Decimal::from(per_year(&m));
         Self {
-            monthly_equivalent: money(m.amount * n / Decimal::from(12)),
+            monthly_equivalent: monthly_equivalent(&m),
             yearly_total: money(m.amount * n),
             id: m.id,
             cost_group: m.cost_group,
