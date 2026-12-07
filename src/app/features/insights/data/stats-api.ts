@@ -192,11 +192,14 @@ export class StatsApi {
     }));
     const avg = runs.length ? runs.reduce((s, r) => s + r.progress.done, 0) / runs.length : 0;
     const names = under.map((r) => monthLong(r.month));
+    // `completed` (every item done, none skipped) is the same definition as the monthly plan's
+    const completed = runs.filter((r) => r.progress.completed).length;
+    const done = `${completed} di ${runs.length} ${runs.length === 1 ? 'mese completato' : 'mesi completati'}`;
     const note = !runs.length
       ? 'Nessun mese registrato'
       : under.length === 0
-        ? 'Tutti i mesi in linea con il piano'
-        : `${under.length} ${under.length === 1 ? 'mese' : 'mesi'} sotto il piano · ${names.join(', ')}`;
+        ? `${done} · tutti in linea con il piano`
+        : `${done} · ${under.length} ${under.length === 1 ? 'mese' : 'mesi'} sotto il piano: ${names.join(', ')}`;
     return {
       bars,
       header: `media ${formatEuro(avg)} · piano ${formatEuro(plan)}`,
