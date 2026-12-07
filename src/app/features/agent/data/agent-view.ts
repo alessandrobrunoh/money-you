@@ -83,9 +83,9 @@ export const SKIP_REASON_LABEL: Record<WakeSkipReasonDto, string> = {
   error: 'Errore',
 };
 
-/** Label of the model that ran a run: the mock engine by name, Claude by its model id. */
+/** Label of the model that ran a run: the mock engine by name, otherwise the configured provider's model id. */
 export function modelLabel(model: string): string {
-  return model === 'mock' ? 'mock deterministico' : model;
+  return model === 'mock' ? 'mock deterministico' : `provider AI esterno · ${model}`;
 }
 
 const WAKE_KIND_TONE: Record<WakeKindDto, MuTone> = {

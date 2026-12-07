@@ -200,7 +200,8 @@ pub struct HubDto {
     pub open_suggestions: u64,
     pub budget: BudgetDto,
     pub automations: Vec<AutomationBrief>,
-    /// `mock` or the Claude model id.
+    /// The engine in use for the caller: `mock deterministico`, or the provider's model id with the privacy mode
+    /// (`gpt-4o-mini · cloud anonimizzato`).
     pub model: String,
     /// The household's time zone, in which "today" and quiet hours are judged.
     #[schema(example = "Europe/Rome")]

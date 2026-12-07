@@ -13,6 +13,12 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Config::from_env()?;
+    if config.ai_provider == "openai" && !config.ai_is_priced() {
+        tracing::warn!(
+            "AI_PRICE_INPUT_PER_MTOK and AI_PRICE_OUTPUT_PER_MTOK are 0: AI calls are recorded at no cost, so the \
+             monthly AI budget never stops them. Set the provider's prices to enforce it."
+        );
+    }
 
     let mut options = ConnectOptions::new(&config.database_url);
     options.max_connections(20).sqlx_logging(false);

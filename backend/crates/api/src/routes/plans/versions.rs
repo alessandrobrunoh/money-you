@@ -34,7 +34,7 @@ use crate::{
         valuation::{self, Allocation, money},
     },
     error::ApiResult,
-    routes::catalog::visible_to,
+    routes::{catalog::visible_to, households::PersonRef},
     state::AppState,
 };
 
@@ -61,6 +61,25 @@ pub struct PlanListItem {
     pub item_count: usize,
     /// Σ resolved item amounts.
     pub items_total: Decimal,
+    /// Who sent the version for approval (`submittedBy`), with their name.
+    pub submitter: Option<PersonRef>,
+    /// The holders' signatures at a glance, so the list needs no detail call per version.
+    pub approvals: ApprovalsSummary,
+}
+
+/// The approvals of a version at a glance: who signed, who has yet to, and whether the caller must act.
+#[derive(Debug, Default, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(as = PlanApprovalsSummary)]
+pub struct ApprovalsSummary {
+    pub approved: Vec<PersonRef>,
+    pub pending: Vec<PersonRef>,
+    pub rejected: Vec<PersonRef>,
+    /// Holders asked to sign (0 for drafts).
+    pub total: usize,
+    /// The caller's signature is awaited: the version is `pending_approval`, their decision is still `pending` and
+    /// they may approve plans on the account.
+    pub awaiting_me: bool,
 }
 
 /// The target of one asset category (stock allocation).
@@ -109,6 +128,8 @@ pub struct PlanDetail {
     pub items_total: Decimal,
     /// `monthlyAmount − itemsTotal`.
     pub unallocated: Decimal,
+    /// Who sent the version for approval (`submittedBy`), with their name; they need not be among the approvers.
+    pub submitter: Option<PersonRef>,
     pub approvals: Vec<ApprovalDto>,
     pub approved_count: usize,
     /// Live allocation against this version's targets; only for the active version (and with `balance.view`).
@@ -286,22 +307,52 @@ pub(super) async fn list(
         .await?;
     let ids: Vec<Uuid> = plans.iter().map(|p| p.id).collect();
     let mut items: HashMap<Uuid, Vec<plan_items::Model>> = HashMap::new();
+    let mut approvals: HashMap<Uuid, Vec<plan_approvals::Model>> = HashMap::new();
     if !ids.is_empty() {
-        for item in
-            plan_items::Entity::find().filter(plan_items::Column::PlanVersionId.is_in(ids)).all(&state.db).await?
+        for item in plan_items::Entity::find()
+            .filter(plan_items::Column::PlanVersionId.is_in(ids.clone()))
+            .all(&state.db)
+            .await?
         {
             items.entry(item.plan_version_id).or_default().push(item);
         }
+        for a in plan_approvals::Entity::find()
+            .filter(plan_approvals::Column::PlanVersionId.is_in(ids))
+            .order_by_asc(plan_approvals::Column::Id)
+            .all(&state.db)
+            .await?
+        {
+            approvals.entry(a.plan_version_id).or_default().push(a);
+        }
     }
+    let person_ids: HashSet<Uuid> =
+        approvals.values().flatten().map(|a| a.person_id).chain(plans.iter().filter_map(|p| p.submitted_by)).collect();
+    let people = persons_by_id(&state.db, person_ids.into_iter().collect()).await?;
+    let person = |id: Uuid| people.get(&id).map(PersonRef::from);
     Ok(Json(
         plans
             .iter()
             .map(|p| {
                 let own = items.get(&p.id).map(Vec::as_slice).unwrap_or_default();
+                let signs = approvals.get(&p.id).map(Vec::as_slice).unwrap_or_default();
+                let with = |decision: &str| -> Vec<PersonRef> {
+                    signs.iter().filter(|a| a.decision == decision).filter_map(|a| person(a.person_id)).collect()
+                };
+                let awaiting_me = p.status == "pending_approval"
+                    && ctx.can(Permission::PlanApprove)
+                    && signs.iter().any(|a| a.person_id == ctx.person_id() && a.decision == "pending");
                 PlanListItem {
                     plan: p.into(),
                     item_count: own.len(),
                     items_total: own.iter().map(|i| resolved_amount(i.pct, i.amount, p.monthly_amount)).sum(),
+                    submitter: p.submitted_by.and_then(person),
+                    approvals: ApprovalsSummary {
+                        approved: with("approved"),
+                        pending: with("pending"),
+                        rejected: with("rejected"),
+                        total: signs.len(),
+                        awaiting_me,
+                    },
                 }
             })
             .collect(),
@@ -960,7 +1011,8 @@ pub(super) async fn build_detail(
 
     let approvals =
         plan_approvals::Entity::find().filter(plan_approvals::Column::PlanVersionId.eq(plan.id)).all(db).await?;
-    let people = persons_by_id(db, approvals.iter().map(|a| a.person_id).collect()).await?;
+    let people = persons_by_id(db, approvals.iter().map(|a| a.person_id).chain(plan.submitted_by).collect()).await?;
+    let submitter = plan.submitted_by.and_then(|id| people.get(&id)).map(PersonRef::from);
     let approvals: Vec<ApprovalDto> = approvals
         .into_iter()
         .map(|a| {
@@ -990,6 +1042,7 @@ pub(super) async fn build_detail(
         targets,
         items,
         items_total,
+        submitter,
         approvals,
         adherence,
     })

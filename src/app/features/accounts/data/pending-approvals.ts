@@ -3,7 +3,7 @@ import { Router } from '@angular/router';
 import { ApiClient } from '../../../core/api/api-client';
 import { SessionService } from '../../../core/auth/session';
 import { HouseholdStore } from '../../../core/data/household-store';
-import type { PlanDetailDto, PlanListItemDto } from '../../plans/data/plans.dto';
+import type { PlanListItemDto } from '../../plans/data/plans.dto';
 import { approvalTitle } from './accounts.config';
 import type { ApprovalDto } from './accounts.dto';
 
@@ -25,7 +25,7 @@ export interface PendingApproval {
 /**
  * What waits for my signature on any of my accounts (PL12: a co-owner had to find "Papà ti chiede di approvare"
  * inside the Piani tab of the right account). Two sources:
- * - plan versions in `pending_approval` where my decision is still pending (`GET /accounts/{a}/plans` + detail);
+ * - plan versions waiting for my signature (`GET /accounts/{a}/plans`, `approvals.awaitingMe`);
  * - multi-signature requests on grants, shares and closing (`GET /approvals?scope=mine`).
  *
  * Reuse it for a Home banner, a badge or a menu row: `items()`, `count()`, then `open(item)`. The profile menu shows
@@ -53,7 +53,7 @@ export class PendingApprovals {
     params: () => this.params(),
     loader: async ({ params }) => {
       const [plans, requests] = await Promise.all([
-        Promise.all(params.accounts.map((a) => this.pendingPlans(a, params.personId).catch(() => []))),
+        Promise.all(params.accounts.map((a) => this.pendingPlans(a).catch(() => []))),
         this.client.get<ApprovalDto[]>('/approvals?scope=mine').catch(() => [] as ApprovalDto[]),
       ]);
       return [...plans.flat(), ...requests.filter((r) => r.status === 'pending').map(toRequestItem)];
@@ -74,25 +74,22 @@ export class PendingApprovals {
     await this.router.navigate([item.link], { queryParams: item.queryParams });
   }
 
-  private async pendingPlans(account: { id: string; name: string }, me: string): Promise<PendingApproval[]> {
+  /** One list call per account: each version carries its approvals summary and submitter. */
+  private async pendingPlans(account: { id: string; name: string }): Promise<PendingApproval[]> {
     const list = await this.client.get<PlanListItemDto[]>(`/accounts/${account.id}/plans`);
-    const pending = list.filter((p) => p.status === 'pending_approval');
-    const details = await Promise.all(
-      pending.map((p) => this.client.get<PlanDetailDto>(`/accounts/${account.id}/plans/${p.id}`)),
-    );
-    return details
-      .filter((d) => d.approvals.some((a) => a.personId === me && a.decision === 'pending'))
-      .map((d) => {
-        const author = d.approvals.find((a) => a.personId === d.submittedBy)?.displayName;
+    return list
+      .filter((p) => p.approvals?.awaitingMe)
+      .map((p) => {
+        const author = p.submitter?.displayName;
         return {
-          id: `plan:${d.id}`,
+          id: `plan:${p.id}`,
           kind: 'plan' as const,
           accountId: account.id,
           accountName: account.name,
-          title: author ? `${author} ti chiede di approvare «${d.name}»` : `Approva il piano «${d.name}»`,
+          title: author ? `${author} ti chiede di approvare «${p.name}»` : `Approva il piano «${p.name}»`,
           detail: `Piano del conto ${account.name}`,
           link: '/plans/approve',
-          queryParams: { id: d.id },
+          queryParams: { id: p.id },
         };
       });
   }

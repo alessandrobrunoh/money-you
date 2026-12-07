@@ -48,9 +48,10 @@ automazioni le può gestire chi le ha create o un amministratore.
   importi non partono mai;
 - `cloud_full`: cloud completo, invia anche gli importi.
 
-Il backend usa Claude quando `AI_PROVIDER=anthropic` e una chiave è configurata; altrimenti (o in `on_device`) usa un
-motore deterministico a regole (`MockEngine` in `routes/agent/engine.rs`). L'esecuzione 7.4 mostra il modello usato
-("Costo: € 0,03 · claude-… · cloud anonimizzato" oppure "mock deterministico").
+Il backend usa un provider AI compatibile con OpenAI quando `AI_PROVIDER=openai` (con `AI_API_URL` e `AI_MODEL`);
+altrimenti (o in `on_device`) usa un motore deterministico a regole (`MockEngine` in `routes/agent/engine.rs`).
+L'esecuzione 7.4 mostra il modello usato ("Costo: € 0,03 · provider AI esterno · gpt-4o-mini" oppure "mock
+deterministico").
 
 ## Concetti chiave
 
@@ -464,7 +465,7 @@ sequenceDiagram
   participant DB as "PostgreSQL"
   participant G as "Guardrail (pausa, silenzio, limite, budget)"
   participant EX as "Esecuzione (runs::execute)"
-  participant EN as "Motore (Claude o deterministico)"
+  participant EN as "Motore (provider AI o deterministico)"
   JOB->>DB: "prende una sveglia scaduta (FOR UPDATE SKIP LOCKED)"
   JOB->>G: "controlli"
   G-->>DB: "se non può girare: sveglia skipped + motivo in audit"
@@ -626,7 +627,7 @@ crea + annulla); widget su misura e pesi look-through degli ETF (7.13); cancella
   dell'utente in chat e i nomi di piattaforme e strumenti, che restano in chiaro.
 - **Profilazione**: pattern come "versi meno a maggio e settembre" sono profilazione comportamentale (GDPR art. 4 e 22).
   "Cancella tutta la memoria" oggi non cancella le previsioni né gli step delle esecuzioni già salvati.
-- **Prompt injection da notizie**: dichiarata in 1.10 come garanzia; con il motore Claude va testata (separazione
+- **Prompt injection da notizie**: dichiarata in 1.10 come garanzia; con un provider AI reale va testata (separazione
   dati/istruzioni, output a schema, nessun tool di scrittura).
 - **Notifiche su crolli**: messaggi come "Niente panico" possono essere letti come raccomandazione a non vendere.
 - **Conti familiari e figli (area 8)**: l'agente è per famiglia e lavora per conto con `agent.use`; resta da decidere

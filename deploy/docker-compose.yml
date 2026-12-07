@@ -83,8 +83,11 @@ services:
       SEED_DEMO: ${SEED_DEMO:-false}
       PRICE_PROVIDER: ${PRICE_PROVIDER:-none}
       AI_PROVIDER: ${AI_PROVIDER:-mock}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      AI_MODEL: ${AI_MODEL:-claude-sonnet-5-5}
+      AI_API_URL: ${AI_API_URL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_PRICE_INPUT_PER_MTOK: ${AI_PRICE_INPUT_PER_MTOK:-0}
+      AI_PRICE_OUTPUT_PER_MTOK: ${AI_PRICE_OUTPUT_PER_MTOK:-0}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-Money You <no-reply@money-you.app>}
       RUST_LOG: ${RUST_LOG:-info,sea_orm=warn,sqlx=warn}

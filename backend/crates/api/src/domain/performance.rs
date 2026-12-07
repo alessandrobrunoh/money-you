@@ -76,11 +76,20 @@ pub fn previous_month_end(today: NaiveDate) -> NaiveDate {
     today.with_day(1).and_then(|d| d.pred_opt()).unwrap_or(today)
 }
 
+/// Sunday before the week of `today` (weeks start on Monday): the close "this week" is measured from.
+pub fn previous_week_end(today: NaiveDate) -> NaiveDate {
+    today - chrono::Duration::days(i64::from(today.weekday().num_days_from_monday()) + 1)
+}
+
+/// From the latest stored point on or before `close` to `live`. `None` when there is no such point.
+pub fn since(stored: &[ValuePoint], close: NaiveDate, live: ValuePoint) -> Option<Performance> {
+    stored.iter().filter(|p| p.day <= close).max_by_key(|p| p.day).map(|start| between(*start, live))
+}
+
 /// "This month": from the latest stored point on or before the previous month's end to `live`. `None` when there
 /// is no such point yet (an account created this month).
 pub fn month_to_date(stored: &[ValuePoint], live: ValuePoint) -> Option<Performance> {
-    let close = previous_month_end(live.day);
-    stored.iter().filter(|p| p.day <= close).max_by_key(|p| p.day).map(|start| between(*start, live))
+    since(stored, previous_month_end(live.day), live)
 }
 
 /// Money paid into a deposit, from its transactions in trade order (reversed pairs removed): a balance entered by
@@ -143,6 +152,18 @@ mod tests {
         assert_eq!(month_to_date(&with_today, live).unwrap().start_day, d(11, 30));
         assert!(month_to_date(&[], live).is_none());
         assert_eq!(previous_month_end(d(1, 15)), NaiveDate::from_ymd_opt(2025, 12, 31).unwrap());
+    }
+
+    #[test]
+    fn week_starts_at_the_previous_sunday() {
+        // Sunday 6 December 2026 belongs to the week of Monday 30 November.
+        assert_eq!(previous_week_end(d(12, 6)), d(11, 29));
+        assert_eq!(previous_week_end(d(12, 7)), d(12, 6));
+        assert_eq!(previous_week_end(d(12, 2)), d(11, 29));
+        let stored = [p(11, 28, dec!(9000), dec!(9000)), p(11, 29, dec!(10000), dec!(9000))];
+        let w = since(&stored, d(11, 29), p(12, 6, dec!(10600), dec!(9500))).unwrap();
+        assert_eq!((w.start_day, w.gain, w.return_pct), (d(11, 29), dec!(100), dec!(1)));
+        assert!(since(&stored, d(11, 27), p(12, 6, dec!(1), dec!(1))).is_none());
     }
 
     #[test]

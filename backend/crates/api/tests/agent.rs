@@ -348,6 +348,52 @@ async fn automations_validate_their_rule_and_run_through_the_engine() {
 }
 
 #[tokio::test]
+async fn morning_report_has_meta_and_market_returns() {
+    let app = TestApp::new().await;
+    let mario = app.register("Mario").await;
+    seed_portfolio(&app, &mario).await;
+    // Live: 4.000 € with 4.000 € paid in. Yesterday's close 3.960 € (same money in): +1,0%. An older close a week
+    // ago, 3.800 €: +5,3% when it is the week's base, i.e. unless today is Monday (then the base is yesterday).
+    let today = Utc::now().with_timezone(&chrono_tz::Europe::Rome).date_naive();
+    let yesterday = today.pred_opt().unwrap();
+    let older = today - Duration::days(8);
+    for (day, total) in [(yesterday, 3960), (older, 3800)] {
+        sql(
+            &app,
+            format!(
+                "INSERT INTO portfolio_snapshots (account_id, day, total_value, net_contributions) \
+                 VALUES ('{}', '{day}', {total}, 4000)",
+                mario.account_id
+            ),
+        )
+        .await;
+    }
+    let (status, a) = mario
+        .post(
+            "/agent/automations",
+            json!({
+                "name": "Buongiorno",
+                "accountId": mario.account_id,
+                "trigger": {"type": "schedule", "time": "07:00"},
+                "action": {"type": "report", "kind": "morning"},
+                "notify": {"channel": "report_only"}
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{a}");
+    let (status, run) = mario.post(&format!("/agent/automations/{}/run", a["id"].as_str().unwrap()), json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    let (_, report) = mario.get(&format!("/agent/reports/{}", run["reportIds"][0].as_str().unwrap())).await;
+    let body = &report["body"];
+    let meta = body["meta"].as_str().expect("meta");
+    assert!(meta.starts_with("Scritto dall'agente · ") && meta.ends_with(" s"), "{meta}");
+    assert_eq!(body["yesterdayPct"], json!(1.0), "{body}");
+    let monday = api::domain::performance::previous_week_end(today) == yesterday;
+    assert_eq!(body["weekPct"], json!(if monday { 1.0 } else { 5.3 }), "{body}");
+    assert!(body["kpis"].is_array());
+}
+
+#[tokio::test]
 async fn wakes_respect_quiet_hours_and_the_daily_limit() {
     let app = TestApp::new().await;
     let mario = app.register("Mario").await;
@@ -431,6 +477,50 @@ async fn chat_round_trip_answers_from_real_data() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = mario.get(&path).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn chat_answers_spending_from_the_budget() {
+    let app = TestApp::new().await;
+    let mario = app.register("Mario").await;
+    seed_portfolio(&app, &mario).await;
+    let today = Utc::now().with_timezone(&chrono_tz::Europe::Rome).date_naive();
+    let month = today.format("%Y-%m").to_string();
+    let (status, _) = mario
+        .put(&mario.acct(&format!("/budget/{month}")), json!({"expectedIncome": 3000, "variableBudget": 1000}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, food) =
+        mario.post(&mario.acct("/budget/categories"), json!({"label": "Cibo e spesa", "monthlyCap": 400})).await;
+    let (_, fun) = mario.post(&mario.acct("/budget/categories"), json!({"label": "Svago", "monthlyCap": 100})).await;
+    for (amount, category) in [(312, Some(&food["id"])), (150, Some(&fun["id"])), (50, None)] {
+        let (status, body) = mario
+            .post(
+                &mario.acct("/expenses"),
+                json!({"day": today, "amount": amount, "description": "Spesa", "budgetCategoryId": category}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let (_, budget) = mario.get(&mario.acct(&format!("/budget/{month}"))).await;
+    assert_eq!(budget["totalSpent"], json!(512.0));
+    assert_eq!(budget["remainingBudget"], json!(488.0));
+
+    let (_, thread) = mario.post("/agent/threads", json!({})).await;
+    let path = format!("/agent/threads/{}/messages", thread["id"].as_str().unwrap());
+    let (status, ex) = mario.post(&path, json!({"content": "Quanto ho speso questo mese?"})).await;
+    assert_eq!(status, StatusCode::CREATED, "{ex}");
+    let content = ex["reply"]["content"].as_str().unwrap();
+    assert!(content.contains("hai speso € 512 su un budget di € 1.000 (51%)"), "{content}");
+    assert!(content.contains("restano € 488"), "{content}");
+    assert!(content.contains("Cibo e spesa € 312, 78% del tetto"), "{content}");
+    assert!(content.contains("Svago € 150, oltre il tetto di € 100"), "{content}");
+    assert!(content.contains("Senza categoria: € 50."), "{content}");
+    assert!(!content.contains("vale"), "not the portfolio value: {content}");
+
+    // Other questions about the month still get the portfolio summary.
+    let (_, ex) = mario.post(&path, json!({"content": "Come va il mese?"})).await;
+    assert!(ex["reply"]["content"].as_str().unwrap().contains("vale"), "{ex}");
 }
 
 #[tokio::test]

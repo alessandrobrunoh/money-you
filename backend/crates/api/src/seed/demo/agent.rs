@@ -30,7 +30,10 @@ use uuid::Uuid;
 
 use super::Ctx;
 use crate::{
-    domain::{rebalance, valuation},
+    domain::{
+        performance::{self, ValuePoint},
+        rebalance, valuation,
+    },
     routes::agent::{engine::fmt_adherence, rules},
     seed::{TODAY, at, date},
 };
@@ -58,18 +61,33 @@ pub async fn insert(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<
 struct Numbers {
     total: Decimal,
     by_category: BTreeMap<&'static str, Decimal>,
-    yesterday_pct: Decimal,
     week_start: Decimal,
     week_contributions: Decimal,
     week_market: BTreeMap<&'static str, Decimal>,
     btc_value: Decimal,
 }
 
+/// Market return of the personal account from the close of `from` to the close of `to`, with the app's one
+/// definition (`performance::between(..).return_pct`, new money left out), as the engine's morning report reads it.
+fn return_pct(ctx: &Ctx<'_>, from: NaiveDate, to: NaiveDate) -> Decimal {
+    let point = |day| {
+        let (total_value, net_contributions, _) = ctx.totals_on("personale", day);
+        ValuePoint { day, total_value, net_contributions }
+    };
+    performance::between(point(from), point(to)).return_pct
+}
+
+/// `yesterdayPct` and `weekPct` of a morning report written on `day`: since the previous day's close and since the
+/// previous Sunday's close (`portfolio::day_and_week_returns`).
+fn morning_returns(ctx: &Ctx<'_>, day: NaiveDate) -> (Decimal, Decimal) {
+    let yesterday = day.pred_opt().unwrap_or(day);
+    (return_pct(ctx, yesterday, day), return_pct(ctx, performance::previous_week_end(day), day))
+}
+
 impl Numbers {
     fn compute(ctx: &Ctx<'_>) -> Self {
-        let week_start_day = date(2026, 11, 29);
+        let week_start_day = performance::previous_week_end(TODAY);
         let (total, _, by_category) = ctx.totals_on("personale", TODAY);
-        let (yesterday, _, _) = ctx.totals_on("personale", date(2026, 12, 5));
         let (week_start, _, _) = ctx.totals_on("personale", week_start_day);
         let mut week_contributions = Decimal::ZERO;
         let mut week_market: BTreeMap<&'static str, Decimal> = BTreeMap::new();
@@ -85,15 +103,7 @@ impl Numbers {
         }
         let btc_value =
             ctx.ledgers.get("btc").map_or(Decimal::ZERO, |(_, _, l)| l.value_on(TODAY, &ctx.catalog.prices));
-        Self {
-            total,
-            by_category,
-            yesterday_pct: pct2((total - yesterday) / yesterday * Decimal::ONE_HUNDRED),
-            week_start,
-            week_contributions,
-            week_market,
-            btc_value,
-        }
+        Self { total, by_category, week_start, week_contributions, week_market, btc_value }
     }
 
     fn week_gain(&self) -> Decimal {
@@ -656,10 +666,10 @@ async fn reports(
     suggestions: &SuggestionIds,
 ) -> anyhow::Result<ReportIds> {
     let adherence = n.adherence();
-    let week_pct = pct2((n.week_gain() - n.week_contributions) / n.week_start * Decimal::ONE_HUNDRED);
+    let (yesterday_pct, week_pct) = morning_returns(ctx, TODAY);
     let morning_body = json!({
         "meta": "Scritto dall'agente · dom 6 dic, 07:00 · 41 s",
-        "yesterdayPct": n.yesterday_pct,
+        "yesterdayPct": yesterday_pct,
         "weekPct": week_pct,
         "adherence": adherence,
         "summary": [
@@ -695,6 +705,7 @@ async fn reports(
         true,
     )
     .await?;
+    let (saturday_pct, saturday_week_pct) = morning_returns(ctx, date(2026, 12, 5));
     report(
         db,
         ctx,
@@ -704,6 +715,7 @@ async fn reports(
         (date(2026, 12, 5), date(2026, 12, 5)),
         "Sabato tranquillo, nessuna azione",
         json!({"meta": "Scritto dall'agente · sab 5 dic, 07:00 · 39 s", "adherence": adherence,
+               "yesterdayPct": saturday_pct, "weekPct": saturday_week_pct,
                "summary": ["Mercati chiusi, crypto stabili.", "Nessuna azione sul piano."], "news": [], "actions": []}),
         ts(date(2026, 12, 5), 7, 1),
         true,
@@ -714,8 +726,12 @@ async fn reports(
     let weekly_body = json!({
         "number": 48,
         "overline": "30 nov – 6 dic · 3 min di lettura",
-        "title": format!("{} € in una settimana. Quasi tutto merito tuo.", signed(n.week_gain())),
+        // Wording only: the amounts travel in their own fields, so the client formats (and masks) them.
+        "title": "Una settimana quasi tutta merito tuo.",
         "subtitle": "Il versamento di dicembre pesa più del mercato: hai fatto la cosa giusta.",
+        "weekChange": n.week_gain(),
+        "weekContributions": n.week_contributions,
+        "weekPct": morning_returns(ctx, TODAY).1,
         "predictions": [
             {"title": "La BCE lascia i tassi invariati a dicembre", "outcome": "In attesa · 17 dic", "tone": "secondary"},
             {"title": "BTC resta sopra 95.000 €", "outcome": format!("Sbagliata · ora {} €", it(dec!(91500))), "tone": "error"},
@@ -726,7 +742,7 @@ async fn reports(
             {"label": "Versato", "value": n.week_contributions},
             {"label": "ETF", "value": n.market("etf-core") + n.market("tematici")},
             {"label": "Crypto", "value": n.market("crypto")},
-            {"label": "Liquid.", "value": n.market("liquidita")},
+            {"label": "Liquidità", "value": n.market("liquidita")},
             {"label": "Trading", "value": n.market("trading")},
             {"label": "Fine", "value": n.total, "total": true}
         ],

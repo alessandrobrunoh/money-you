@@ -387,4 +387,88 @@ async fn key_numbers_agree_across_endpoints() {
         past.iter().filter(|r| r["progress"]["underPlan"] == true).map(|r| r["month"].as_str().unwrap()).collect();
     assert_eq!(complete, 8);
     assert_eq!(under, ["2026-11", "2026-09", "2026-05"]);
+
+    // December: Bitcoin is paused, so it is not planned for the month (and the month cannot be completed).
+    let december = get(acct("/monthly-runs/2026-12")).await;
+    let items = december["items"].as_array().unwrap();
+    let bitcoin = items.iter().find(|i| i["label"] == "Bitcoin").expect("Bitcoin in December");
+    assert_eq!(bitcoin["state"], "paused");
+    let sum = |keep: &dyn Fn(&str) -> bool| -> Decimal {
+        items.iter().filter(|i| keep(i["state"].as_str().unwrap())).map(|i| num(&i["amount"])).sum()
+    };
+    let p = &december["progress"];
+    assert_eq!(num(&p["planned"]), sum(&|s| s != "paused" && s != "skipped"));
+    assert_eq!(num(&p["paused"]), num(&bitcoin["amount"]));
+    assert_eq!(num(&p["done"]), sum(&|s| s == "done"));
+    assert_eq!(num(&p["remaining"]), num(&p["planned"]) - num(&p["done"]));
+    assert_eq!(p["completed"], false);
+}
+
+/// "Famiglia 2027" on the joint account: the list says who proposed it and that Mamma has to sign.
+#[tokio::test]
+async fn pending_joint_plan_names_its_submitter_in_the_list() {
+    let app = seeded().await;
+    let household = demo_household(&app.db).await;
+    let joint = account_id(&app.db, household, "Cointestato").await;
+    let mut lists = Vec::new();
+    for email in [OWNER_EMAIL, MAMMA_EMAIL] {
+        let (_, tokens) = login(&app, email, DEMO_PASSWORD).await;
+        let token = tokens["accessToken"].as_str().unwrap().to_owned();
+        let (status, list) = app.send(Method::GET, &format!("/accounts/{joint}/plans"), Some(&token), None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        lists.push(list);
+    }
+    let pending = |list: &Value| -> Value {
+        list.as_array().unwrap().iter().find(|p| p["name"] == "Famiglia 2027").cloned().expect("Famiglia 2027")
+    };
+    let (papa_view, mamma_view) = (pending(&lists[0]), pending(&lists[1]));
+    assert_eq!(papa_view["status"], "pending_approval");
+    assert_eq!(papa_view["submitter"]["id"], papa_view["submittedBy"]);
+    assert!(papa_view["submitter"]["displayName"].as_str().is_some_and(|n| !n.is_empty()));
+    assert_eq!(papa_view["approvals"]["approved"][0]["id"], papa_view["submittedBy"]);
+    assert_eq!(papa_view["approvals"]["pending"][0]["displayName"], "Mamma");
+    assert_eq!(papa_view["approvals"]["awaitingMe"], false);
+    assert_eq!(mamma_view["approvals"]["awaitingMe"], true);
+}
+
+/// Report bodies: titles are wording only (amounts in their own fields), labels are full words, and every morning
+/// report has its `meta` line and both market returns.
+#[tokio::test]
+async fn seeded_report_bodies_keep_amounts_out_of_titles() {
+    let app = seeded().await;
+    let (_, tokens) = login(&app, OWNER_EMAIL, DEMO_PASSWORD).await;
+    let token = tokens["accessToken"].as_str().unwrap().to_owned();
+    let get = |path: String| {
+        let token = token.clone();
+        let app = &app;
+        async move {
+            let (status, body) = app.send(Method::GET, &path, Some(&token), None).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {body}");
+            body
+        }
+    };
+
+    let weekly = get("/agent/reports?kind=weekly".into()).await;
+    let latest = &weekly.as_array().unwrap()[0];
+    let detail = get(format!("/agent/reports/{}", latest["id"].as_str().unwrap())).await;
+    let body = &detail["body"];
+    let title = body["title"].as_str().unwrap();
+    assert!(!title.contains('€') && !title.chars().any(|c| c.is_ascii_digit()), "{title}");
+    let growth = body["growth"].as_array().unwrap();
+    assert!(growth.iter().all(|g| !g["label"].as_str().unwrap().ends_with('.')), "{growth:?}");
+    assert!(growth.iter().any(|g| g["label"] == "Liquidità"));
+    let (start, end) = (num(&growth[0]["value"]), num(&growth[growth.len() - 1]["value"]));
+    assert_eq!(num(&body["weekChange"]), end - start);
+    assert_eq!(num(&body["weekChange"]) - num(&body["weekContributions"]), num(&body["marketTotal"]));
+
+    let mornings = get("/agent/reports?kind=morning".into()).await;
+    for r in mornings.as_array().unwrap() {
+        let detail = get(format!("/agent/reports/{}", r["id"].as_str().unwrap())).await;
+        let body = &detail["body"];
+        assert!(body["meta"].as_str().is_some_and(|m| m.starts_with("Scritto dall'agente · ")), "{body}");
+        assert!(body["yesterdayPct"].is_number() && body["weekPct"].is_number(), "{body}");
+    }
+    // The latest weekly and morning reports agree on the week's market return.
+    let latest_morning = get(format!("/agent/reports/{}", mornings[0]["id"].as_str().unwrap())).await;
+    assert_eq!(latest_morning["body"]["weekPct"], body["weekPct"]);
 }

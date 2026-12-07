@@ -243,6 +243,40 @@ pub fn context_json(ctx: &EngineContext, mapping: &mut Mapping) -> Value {
         }
         v
     });
+    // This month's budget (only loaded with `balance.view`); amounts stay home in anonymized mode.
+    let budget = ctx.budget.as_ref().map(|b| {
+        let categories: Vec<Value> = b
+            .categories
+            .iter()
+            .map(|c| {
+                let mut v = json!({
+                    "label": mapping.scrub_identity(&c.label),
+                    "usedPct": c.used_pct,
+                    "status": c.status,
+                });
+                if !anon {
+                    v["spentEur"] = json!(c.spent);
+                    v["capEur"] = json!(c.cap);
+                }
+                v
+            })
+            .collect();
+        let mut v = json!({
+            "month": b.month.format("%Y-%m").to_string(),
+            "spentPct": b.spent_pct,
+            "overBudget": b.over_budget,
+            "daysPassed": b.days_passed,
+            "daysInMonth": b.days_in_month,
+            "categories": categories,
+        });
+        if !anon {
+            v["variableBudgetEur"] = json!(b.variable_budget);
+            v["totalSpentEur"] = json!(b.total_spent);
+            v["remainingBudgetEur"] = json!(b.remaining_budget);
+            v["uncategorizedSpentEur"] = json!(b.uncategorized_spent);
+        }
+        v
+    });
     let memory: Vec<String> = ctx.memory.iter().map(|m| mapping.scrub(m)).collect();
     let news: Vec<Value> = ctx
         .news
@@ -274,6 +308,7 @@ pub fn context_json(ctx: &EngineContext, mapping: &mut Mapping) -> Value {
             super::engine::Autonomy::Propose => "propose",
         },
         "account": portfolio,
+        "budget": budget,
         "memory": memory,
         "news": news,
     })
@@ -385,6 +420,8 @@ mod tests {
                 account_name: "Conto di Mario".into(),
                 show_amounts,
                 total: dec!(4000),
+                day_return_pct: None,
+                week_return_pct: None,
                 adherence_pct: Some(dec!(50)),
                 tolerance_pts: dec!(2),
                 categories: vec![CategorySnapshot {
@@ -407,6 +444,7 @@ mod tests {
                 quotes: 1,
                 quotes_as_of: None,
             }),
+            budget: None,
             memory: vec!["Mario tiene un fondo emergenza di 6.000 € e scrive a mario@example.com".into()],
             news: vec![NewsItem {
                 title: "Bitcoin sotto 90.000 €, Bea preoccupata".into(),

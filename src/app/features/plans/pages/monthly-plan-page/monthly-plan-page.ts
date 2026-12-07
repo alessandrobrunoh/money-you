@@ -302,29 +302,31 @@ export class MonthlyPlanPage {
 
   /* ------------------------------------------------------------------ skip the rest of the month */
 
-  /** Items still to do: "Salta il resto del mese" sets them to `skipped`. */
-  protected readonly todoItems = computed(() => (this.run()?.items ?? []).filter((i) => i.state === 'todo'));
+  /** Items not done yet (to do or paused): "Salta il resto del mese" sets them to `skipped`. */
+  protected readonly todoItems = computed(() =>
+    (this.run()?.items ?? []).filter((i) => i.state === 'todo' || i.state === 'paused'),
+  );
   protected readonly skipOpen = signal(false);
   protected readonly skipTotal = computed(() => this.todoItems().reduce((sum, i) => sum + Math.abs(i.amount), 0));
 
   /**
-   * Skips every item still to do (there is no run-level "skip" endpoint: one PATCH per item). The month then counts
-   * as "sotto il piano"; "Annulla" puts the items back to do.
+   * Skips every item not done in one call (`skip-remaining`). The month then counts as "sotto il piano"; "Annulla"
+   * puts each item back to its previous state.
    */
   protected async skipRest(): Promise<void> {
     const account = this.session.activeAccountId();
     const run = this.run();
-    const ids = this.todoItems().map((i) => i.id);
-    if (!account || !run || !ids.length || this.skipping()) return;
+    const previous = this.todoItems().map((i) => ({ id: i.id, state: i.state }));
+    if (!account || !run || !previous.length || this.skipping()) return;
     this.skipping.set(true);
     this.error.set(null);
     try {
-      const updated = await this.setMany(account, run.id, ids, 'skipped');
-      if (updated) this.runRes.set(updated);
+      this.runRes.set(await this.api.skipRemaining(account, run.id));
       this.skipOpen.set(false);
-      this.snackbar.show(`${ids.length === 1 ? '1 voce saltata' : `${ids.length} voci saltate`} questo mese`, {
+      const n = previous.length;
+      this.snackbar.show(`${n === 1 ? '1 voce saltata' : `${n} voci saltate`} questo mese`, {
         action: 'Annulla',
-        onAction: () => void this.unskip(account, run.id, ids),
+        onAction: () => void this.unskip(account, run.id, previous),
       });
     } catch (err) {
       this.error.set(errorMessage(err));
@@ -337,22 +339,18 @@ export class MonthlyPlanPage {
 
   protected readonly skipping = signal(false);
 
-  private async unskip(account: string, runId: string, ids: string[]): Promise<void> {
+  /** Undo: skipped items carry no transaction, so a PATCH back to the previous state restores each one. */
+  private async unskip(account: string, runId: string, items: { id: string; state: RunItemState }[]): Promise<void> {
     try {
-      const updated = await this.setMany(account, runId, ids, 'todo');
-      if (updated) this.runRes.set(updated);
+      let last: RunDto | null = null;
+      for (const i of items) last = await this.api.setRunItemState(account, runId, i.id, i.state);
+      if (last) this.runRes.set(last);
     } catch (err) {
       this.error.set(errorMessage(err));
       this.runRes.reload();
     } finally {
       this.historyRes.reload();
     }
-  }
-
-  private async setMany(account: string, runId: string, ids: string[], state: RunItemState): Promise<RunDto | null> {
-    let last: RunDto | null = null;
-    for (const id of ids) last = await this.api.setRunItemState(account, runId, id, state);
-    return last;
   }
 
   constructor() {

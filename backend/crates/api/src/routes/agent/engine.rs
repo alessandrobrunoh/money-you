@@ -4,8 +4,8 @@
 //! weights and deviations, pick the news) and hand the engine a plain [`EngineContext`]. The engine only
 //! decides what to say and what to propose: it never touches the database and has no tool that moves money
 //! (D2/D9). Two implementations exist: the deterministic, rule-based [`MockEngine`] and
-//! [`AnthropicEngine`](super::anthropic::AnthropicEngine), which calls Claude. [`select`] picks one per call from
-//! the configuration and the person's privacy mode.
+//! [`OpenAiEngine`](super::openai::OpenAiEngine), which calls an OpenAI-compatible Chat Completions API. [`select`]
+//! picks one per call from the configuration and the person's privacy mode.
 
 use std::{future::Future, pin::Pin};
 
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    anthropic::AnthropicEngine,
+    openai::OpenAiEngine,
     parse,
     rules::{ActionSpec, NotifyChannel, NotifySpec, TriggerSpec},
 };
@@ -35,7 +35,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait AgentEngine: Send + Sync {
     /// Model label shown next to costs ("modello cloud anonimizzato").
     fn model_label(&self) -> String;
-    /// The model behind the engine, stored on each run (`agent_runs.model`): `mock` or the Claude model id.
+    /// The model behind the engine, stored on each run (`agent_runs.model`): `mock` or the configured `AI_MODEL`.
     fn model_id(&self) -> String;
     /// Cost estimate checked against the monthly budget before a run starts.
     fn estimate_run_cost(&self, req: &RunRequest) -> Decimal;
@@ -79,13 +79,15 @@ impl PrivacyMode {
     }
 }
 
-/// The engine for one call: Claude when the provider is `anthropic` with a key and the person allows the cloud,
-/// otherwise the deterministic mock.
+/// The engine for one call: the OpenAI-compatible provider when `AI_PROVIDER=openai` (with its URL and model) and
+/// the person allows the cloud, otherwise the deterministic mock.
 pub fn select(config: &Config, mode: PrivacyMode) -> Box<dyn AgentEngine> {
-    match (&config.anthropic_api_key, config.ai_provider.as_str(), mode) {
-        (_, _, PrivacyMode::OnDevice) => Box::new(MockEngine),
-        (Some(key), "anthropic", mode) => Box::new(AnthropicEngine::new(key.clone(), config.ai_model.clone(), mode)),
-        _ => Box::new(MockEngine),
+    if mode == PrivacyMode::OnDevice || config.ai_provider != "openai" {
+        return Box::new(MockEngine);
+    }
+    match OpenAiEngine::new(config, mode) {
+        Some(engine) => Box::new(engine),
+        None => Box::new(MockEngine),
     }
 }
 
@@ -135,12 +137,44 @@ pub struct PortfolioSnapshot {
     /// False when the caller lacks `balance.view`: the engine then speaks in percentages only.
     pub show_amounts: bool,
     pub total: Decimal,
+    /// Market return since yesterday's close and since last week's close, in percent
+    /// (`portfolio::day_and_week_returns`); `None` without a snapshot that old.
+    pub day_return_pct: Option<Decimal>,
+    pub week_return_pct: Option<Decimal>,
     pub adherence_pct: Option<Decimal>,
     pub tolerance_pts: Decimal,
     pub categories: Vec<CategorySnapshot>,
     pub holdings: Vec<HoldingSnapshot>,
     pub quotes: usize,
     pub quotes_as_of: Option<DateTime<Utc>>,
+}
+
+/// This month's spending against the budget of the account in context, from the same summary as
+/// `GET /budget/{month}`. Only loaded when the caller may see amounts (`balance.view`), as the budget routes require.
+#[derive(Debug, Clone)]
+pub struct BudgetSnapshot {
+    /// First day of the month.
+    pub month: NaiveDate,
+    pub variable_budget: Decimal,
+    pub total_spent: Decimal,
+    pub remaining_budget: Decimal,
+    pub spent_pct: Decimal,
+    pub over_budget: bool,
+    pub days_in_month: u32,
+    pub days_passed: u32,
+    /// Budget categories with spending this month, most spent first.
+    pub categories: Vec<BudgetCategorySnapshot>,
+    pub uncategorized_spent: Decimal,
+}
+
+#[derive(Debug, Clone)]
+pub struct BudgetCategorySnapshot {
+    pub label: String,
+    pub spent: Decimal,
+    pub cap: Decimal,
+    pub used_pct: Decimal,
+    /// `ok`, `warning` or `over`.
+    pub status: String,
 }
 
 #[derive(Debug, Clone)]
@@ -167,6 +201,8 @@ pub struct EngineContext {
     pub people: Vec<PersonRef>,
     pub autonomy: Autonomy,
     pub portfolio: Option<PortfolioSnapshot>,
+    /// The budget of the same account this month (`None` without an account or without `balance.view`).
+    pub budget: Option<BudgetSnapshot>,
     pub memory: Vec<String>,
     pub news: Vec<NewsItem>,
 }
@@ -653,6 +689,16 @@ fn report_draft(
     if let Some(adherence) = ctx.portfolio.as_ref().and_then(|p| p.adherence_pct) {
         body["adherence"] = json!(adherence);
     }
+    // The morning hero: market return since yesterday's and since last week's close (`meta` is added when the run
+    // is recorded, with its real time and duration).
+    if let ("morning", Some(p)) = (kind, ctx.portfolio.as_ref()) {
+        if let Some(day) = p.day_return_pct {
+            body["yesterdayPct"] = json!(day);
+        }
+        if let Some(week) = p.week_return_pct {
+            body["weekPct"] = json!(week);
+        }
+    }
     let prediction = match (kind, ctx.portfolio.as_ref().and_then(|p| p.adherence_pct)) {
         ("weekly" | "briefing", Some(adh)) => {
             let floor = (adh - dec!(5)).max(Decimal::ZERO);
@@ -757,6 +803,17 @@ fn mock_reply(req: &ChatRequest) -> ChatReply {
         );
     };
 
+    // Spending: answered from the month's budget, before "mese" sends the question to the portfolio summary.
+    if is_spending_question(&text) {
+        let content = match &ctx.budget {
+            Some(b) => spending_text(b),
+            None => format!(
+                "Non vedi gli importi di «{}», quindi non posso dirti quanto hai speso questo mese.",
+                p.account_name
+            ),
+        };
+        return reply(content.clone(), Some(json!({ "kind": "text", "text": content })));
+    }
     if ["scend", "croll", "calo", "perd", "dimezz"].iter().any(|k| text.contains(k)) {
         let pct = parse_percent(&text).unwrap_or(dec!(10)).min(dec!(100));
         return impact_reply(p, &text, pct, reply);
@@ -816,6 +873,77 @@ fn mock_reply(req: &ChatRequest) -> ChatReply {
             .into(),
         None,
     )
+}
+
+/// "Quanto ho speso?", "come va il budget", "le mie spese di questo mese"… Words are matched by their start, so
+/// "sospeso" (a paused item) is not spending.
+pub(super) fn is_spending_question(text: &str) -> bool {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| ["spes", "spend", "budget", "uscit"].iter().any(|k| w.starts_with(k)))
+}
+
+/// This month's spending against the variable budget and the categories that weigh most, with the numbers of
+/// `GET /budget/{month}` (`totalSpent`, `variableBudget`, `remainingBudget`, `spentPct`, `categories[].spent`).
+pub(super) fn spending_text(b: &BudgetSnapshot) -> String {
+    let month = month_name(b.month.month());
+    let days_left = b.days_in_month.saturating_sub(b.days_passed);
+    if b.total_spent.is_zero() {
+        return if b.variable_budget.is_zero() {
+            format!("A {month} non hai ancora registrato spese e non hai fissato un budget per le spese variabili.")
+        } else {
+            format!(
+                "A {month} non hai ancora registrato spese: il budget di {} è tutto da usare.",
+                fmt_eur(b.variable_budget)
+            )
+        };
+    }
+    let mut text = if b.variable_budget.is_zero() {
+        format!("A {month} hai speso {}; non hai fissato un budget per le spese variabili.", fmt_eur(b.total_spent))
+    } else if b.over_budget {
+        format!(
+            "A {month} hai speso {} su un budget di {}: l'hai superato di {}.",
+            fmt_eur(b.total_spent),
+            fmt_eur(b.variable_budget),
+            fmt_eur(b.total_spent - b.variable_budget)
+        )
+    } else {
+        let left = if days_left > 0 {
+            format!(", restano {} per {}", fmt_eur(b.remaining_budget), count(days_left as usize, "giorno", "giorni"))
+        } else {
+            format!(", ne restano {}", fmt_eur(b.remaining_budget))
+        };
+        format!(
+            "A {month} hai speso {} su un budget di {} ({}%){left}.",
+            fmt_eur(b.total_spent),
+            fmt_eur(b.variable_budget),
+            fmt_num(b.spent_pct, 0)
+        )
+    };
+    let top: Vec<String> = b
+        .categories
+        .iter()
+        .take(3)
+        .map(|c| {
+            let of_cap = if c.cap.is_zero() {
+                String::new()
+            } else if c.status == "over" {
+                format!(", oltre il tetto di {}", fmt_eur(c.cap))
+            } else {
+                format!(", {}% del tetto", fmt_num(c.used_pct, 0))
+            };
+            format!("{} {}{of_cap}", c.label, fmt_eur(c.spent))
+        })
+        .collect();
+    match top.len() {
+        0 => {}
+        1 => text.push_str(&format!(" La voce principale: {}.", top[0])),
+        _ => text.push_str(&format!(" Le voci principali: {}.", top.join("; "))),
+    }
+    if !b.uncategorized_spent.is_zero() {
+        text.push_str(&format!(" Senza categoria: {}.", fmt_eur(b.uncategorized_spent)));
+    }
+    text
 }
 
 fn impact_reply(
@@ -1073,6 +1201,58 @@ mod tests {
     }
 
     #[test]
+    fn spending_questions_are_told_apart() {
+        assert!(is_spending_question("Quanto ho speso questo mese?"));
+        assert!(is_spending_question("come va il budget"));
+        assert!(is_spending_question("Le mie spese di dicembre"));
+        assert!(!is_spending_question("Perché Bitcoin è sospeso?"));
+        assert!(!is_spending_question("Come va il mese?"));
+    }
+
+    #[test]
+    fn spending_text_reads_the_budget() {
+        let cat = |label: &str, spent, cap, used_pct, status: &str| BudgetCategorySnapshot {
+            label: label.into(),
+            spent,
+            cap,
+            used_pct,
+            status: status.into(),
+        };
+        let mut b = BudgetSnapshot {
+            month: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            variable_budget: dec!(1000),
+            total_spent: dec!(512),
+            remaining_budget: dec!(488),
+            spent_pct: dec!(51.2),
+            over_budget: false,
+            days_in_month: 31,
+            days_passed: 7,
+            categories: vec![
+                cat("Cibo", dec!(312), dec!(400), dec!(78), "warning"),
+                cat("Svago", dec!(150), dec!(100), dec!(150), "over"),
+            ],
+            uncategorized_spent: dec!(50),
+        };
+        assert_eq!(
+            spending_text(&b),
+            "A dicembre hai speso € 512 su un budget di € 1.000 (51%), restano € 488 per 24 giorni. \
+             Le voci principali: Cibo € 312, 78% del tetto; Svago € 150, oltre il tetto di € 100. \
+             Senza categoria: € 50."
+        );
+        b.total_spent = dec!(1200);
+        b.over_budget = true;
+        b.categories.truncate(1);
+        b.uncategorized_spent = Decimal::ZERO;
+        assert_eq!(
+            spending_text(&b),
+            "A dicembre hai speso € 1.200 su un budget di € 1.000: l'hai superato di € 200. \
+             La voce principale: Cibo € 312, 78% del tetto."
+        );
+        b.total_spent = Decimal::ZERO;
+        assert!(spending_text(&b).contains("non hai ancora registrato spese"));
+    }
+
+    #[test]
     fn mock_reply_refuses_to_move_money() {
         let ctx = EngineContext {
             now: Utc::now(),
@@ -1083,6 +1263,7 @@ mod tests {
             people: vec![],
             autonomy: Autonomy::Propose,
             portfolio: None,
+            budget: None,
             memory: vec![],
             news: vec![],
         };
@@ -1091,25 +1272,26 @@ mod tests {
     }
 
     #[test]
-    fn engine_selection_follows_provider_key_and_privacy_mode() {
+    fn engine_selection_follows_provider_config_and_privacy_mode() {
         let mut config = Config::for_tests("postgres://unused");
         let label = |c: &Config, m: &str| select(c, PrivacyMode::parse(m)).model_label();
         let id = |c: &Config, m: &str| select(c, PrivacyMode::parse(m)).model_id();
         assert_eq!(label(&config, "cloud_full"), "mock deterministico");
         assert_eq!(id(&config, "cloud_full"), "mock");
 
-        config.ai_provider = "anthropic".into();
-        // No key: the mock, whatever the mode.
+        config.ai_provider = "openai".into();
+        // No URL or model: the mock, whatever the mode.
         assert_eq!(label(&config, "cloud_full"), "mock deterministico");
 
-        config.anthropic_api_key = Some("sk-test".into());
-        config.ai_model = "claude-sonnet-5-5".into();
-        assert_eq!(label(&config, "cloud_full"), "claude-sonnet-5-5 · cloud completo");
-        assert_eq!(id(&config, "cloud_full"), "claude-sonnet-5-5");
+        // No key is fine (local servers).
+        config.ai_api_url = Some("http://localhost:11434/v1".into());
+        config.ai_model = Some("gpt-4o-mini".into());
+        assert_eq!(label(&config, "cloud_full"), "gpt-4o-mini · cloud completo");
+        assert_eq!(id(&config, "cloud_full"), "gpt-4o-mini");
         assert_eq!(id(&config, "on_device"), "mock");
-        assert_eq!(label(&config, "cloud_anonymized"), "claude-sonnet-5-5 · cloud anonimizzato");
+        assert_eq!(label(&config, "cloud_anonymized"), "gpt-4o-mini · cloud anonimizzato");
         // Unknown modes are treated as anonymized, on_device never reaches the cloud.
-        assert_eq!(label(&config, "something"), "claude-sonnet-5-5 · cloud anonimizzato");
+        assert_eq!(label(&config, "something"), "gpt-4o-mini · cloud anonimizzato");
         assert_eq!(label(&config, "on_device"), "mock deterministico");
 
         config.ai_provider = "mock".into();

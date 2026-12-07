@@ -221,6 +221,26 @@ async fn two_holders_need_both_approvals_and_the_previous_version_is_archived() 
     let (_, list) = papa.get(&papa.acct("/plans")).await;
     assert_eq!(list[1]["status"], "active");
 
+    // The list says who proposed it and who still has to sign, without a detail call.
+    let row = &list[0];
+    assert_eq!(row["submitter"]["id"], papa.person_id.to_string());
+    assert!(row["submitter"]["displayName"].as_str().is_some_and(|n| !n.is_empty()));
+    let approvals = &row["approvals"];
+    assert_eq!(approvals["total"], 2);
+    assert_eq!(approvals["approved"][0]["id"], papa.person_id.to_string());
+    assert_eq!(approvals["pending"][0]["id"], mamma_person.to_string());
+    assert_eq!(approvals["pending"][0]["displayName"], "Co-titolare");
+    assert!(approvals["rejected"].as_array().unwrap().is_empty());
+    assert_eq!(approvals["awaitingMe"], false, "the submitter already signed");
+    let (_, list) = mamma.get(&papa.acct("/plans")).await;
+    assert_eq!(list[0]["approvals"]["awaitingMe"], true);
+    let (_, list) = viewer.get(&papa.acct("/plans")).await;
+    assert_eq!(list[0]["approvals"]["awaitingMe"], false, "a viewer does not sign");
+    assert_eq!(list[1]["approvals"]["awaitingMe"], false);
+    let (_, detail) = mamma.get(&papa.acct(&format!("/plans/{v2}"))).await;
+    assert_eq!(detail["submitter"]["id"], papa.person_id.to_string());
+    assert_eq!(detail["submittedBy"], papa.person_id.to_string());
+
     let (status, body) =
         mamma.post(&papa.acct(&format!("/plans/{v2}/approve")), json!({ "comment": "ok per me" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -373,6 +393,12 @@ async fn monthly_run_is_frozen_from_the_active_plan_and_tracks_progress() {
     let (_, run) =
         c.patch(&c.acct(&format!("/monthly-runs/{run_id}/items/{ftse}")), json!({ "state": "paused" })).await;
     assert!(run["items"][0]["doneAt"].is_null());
+    // A paused item is on hold: it leaves what is planned for the month, and the month cannot be completed.
+    assert_eq!(run["progress"]["planned"], 180.0);
+    assert_eq!(run["progress"]["paused"], 440.0);
+    assert_eq!(run["progress"]["done"], 0.0);
+    assert_eq!(run["progress"]["itemsTotal"], 1);
+    assert_eq!(run["progress"]["completed"], false);
     let (status, _) =
         c.patch(&c.acct(&format!("/monthly-runs/{run_id}/items/{ftse}")), json!({ "state": "maybe" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -410,6 +436,52 @@ async fn monthly_run_is_frozen_from_the_active_plan_and_tracks_progress() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = other.get(&other.acct(&format!("/monthly-runs/{run_id}"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn skip_remaining_skips_what_is_not_done_and_patch_undoes_it() {
+    let app = TestApp::new().await;
+    let c = app.register("Salta mese").await;
+    active_plan(&app, &c).await;
+    let (_, run) = c.get(&c.acct("/monthly-runs/current")).await;
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let ids: Vec<String> = run["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().into()).collect();
+    let item = |id: &str| c.acct(&format!("/monthly-runs/{run_id}/items/{id}"));
+    // FTSE done, Risparmio todo, Trading paused.
+    c.patch(&item(&ids[0]), json!({ "state": "done" })).await;
+    let (_, run) = c.patch(&item(&ids[2]), json!({ "state": "paused" })).await;
+    assert_eq!(run["progress"]["planned"], 620.0);
+
+    let skip = c.acct(&format!("/monthly-runs/{run_id}/skip-remaining"));
+    let (status, run) = c.post(&skip, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let states: Vec<&str> = run["items"].as_array().unwrap().iter().map(|i| i["state"].as_str().unwrap()).collect();
+    assert_eq!(states, ["done", "skipped", "skipped"]);
+    assert_eq!(run["progress"]["planned"], 440.0);
+    assert_eq!(run["progress"]["skipped"], 200.0);
+    assert_eq!(run["progress"]["paused"], 0.0);
+    assert_eq!(run["progress"]["pct"], 100.0);
+    assert_eq!(run["progress"]["completed"], false);
+    // Nothing left to skip: a no-op, by month key too.
+    let month = run["month"].as_str().unwrap().to_owned();
+    let (status, again) = c.post(&c.acct(&format!("/monthly-runs/{month}/skip-remaining")), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["progress"], run["progress"]);
+
+    // "Annulla": each item goes back to its previous state with the item PATCH.
+    c.patch(&item(&ids[1]), json!({ "state": "todo" })).await;
+    let (status, run) = c.patch(&item(&ids[2]), json!({ "state": "paused" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["progress"]["planned"], 620.0);
+    assert_eq!(run["progress"]["skipped"], 0.0);
+
+    // Not for another account, nor on a closed month.
+    let other = app.register("Altro salto").await;
+    let (status, _) = other.post(&skip, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    c.post(&c.acct(&format!("/monthly-runs/{run_id}/close")), json!({})).await;
+    let (status, _) = c.post(&skip, json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
 async fn cash(app: &TestApp, account_id: Uuid, category_id: Uuid, balance: i64) {

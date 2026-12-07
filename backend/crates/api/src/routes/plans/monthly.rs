@@ -17,7 +17,7 @@ use entity::{asset_categories, holdings, monthly_run_items, monthly_runs, plan_v
 use rust_decimal::{Decimal, RoundingStrategy};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -47,6 +47,7 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/{account_id}/monthly-runs/{run}", get(by_key))
         .route("/accounts/{account_id}/monthly-runs/{run}/items", post(add_item))
         .route("/accounts/{account_id}/monthly-runs/{run}/items/{item_id}", patch(update_item))
+        .route("/accounts/{account_id}/monthly-runs/{run}/skip-remaining", post(skip_remaining))
         .route("/accounts/{account_id}/monthly-runs/{run}/close", post(close))
 }
 
@@ -112,20 +113,22 @@ impl From<monthly_run_items::Model> for RunItemDto {
 #[serde(rename_all = "camelCase")]
 #[schema(as = MonthlyRunProgress)]
 pub struct Progress {
-    /// Σ amounts of the items that are not skipped: what is still meant to be done this month.
+    /// Σ amounts of the items that are neither skipped nor paused: what is still meant to be done this month.
     pub planned: Decimal,
     pub done: Decimal,
     pub remaining: Decimal,
     /// Σ amounts of the skipped items: money of the plan that this month will not invest.
     pub skipped: Decimal,
-    /// `round(done / planned × 100)`, clamped to 0–100. Skipped items are left out, so a month can be at 100% and
-    /// still not `completed`.
+    /// Σ amounts of the paused items: on hold, not planned for this month unless they are resumed.
+    pub paused: Decimal,
+    /// `round(done / planned × 100)`, clamped to 0–100. Skipped and paused items are left out, so a month can be at
+    /// 100% and still not `completed`.
     pub pct: Decimal,
     pub items_done: usize,
-    /// Items that are not skipped.
+    /// Items that are neither skipped nor paused.
     pub items_total: usize,
-    /// The whole plan of the month was carried out: every item is done and none was skipped. The single definition
-    /// of a "completed month" (monthly plan, statistics, agent).
+    /// The whole plan of the month was carried out: every item is done, none was skipped or paused. The single
+    /// definition of a "completed month" (monthly plan, statistics, agent).
     pub completed: bool,
     /// The month is over (or closed) and not `completed`: "sotto il piano".
     pub under_plan: bool,
@@ -572,6 +575,66 @@ pub(super) async fn add_item(
     Ok((StatusCode::CREATED, Json(build(&state.db, run).await?)))
 }
 
+/// "Salta il resto del mese": every item that is not done (`todo` or `paused`) becomes `skipped`, in one transaction.
+/// Skipped items never carry a transaction or a goal credit, so undoing is a plain
+/// `PATCH …/items/{id}` back to each item's previous state (`todo` or `paused`).
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/monthly-runs/{run}/skip-remaining",
+    operation_id = "skipRemainingMonthlyRunItems",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("run" = String, Path, description = "Mese `YYYY-MM` oppure id del piano del mese", example = "2026-12"),
+    ),
+    responses(
+        (status = 200, description = "Voci non fatte saltate; il piano del mese aggiornato", body = RunDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o mese non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il mese è chiuso", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn skip_remaining(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, key)): Path<(Uuid, String)>,
+) -> ApiResult<Json<RunDto>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::PlanEdit)?;
+    ctx.require_writable()?;
+    let run = resolve(&state.db, account_id, &key).await?;
+    require_open(&run)?;
+
+    let txn = state.db.begin().await?;
+    // Lock the items so a concurrent tick cannot mark one done while it is being skipped.
+    let pending = monthly_run_items::Entity::find()
+        .filter(monthly_run_items::Column::RunId.eq(run.id))
+        .filter(monthly_run_items::Column::State.is_in(["todo", "paused"]))
+        .order_by_asc(monthly_run_items::Column::Sort)
+        .lock_exclusive()
+        .all(&txn)
+        .await?;
+    if !pending.is_empty() {
+        let before: Vec<_> = pending.iter().map(|i| json!({ "id": i.id, "state": i.state })).collect();
+        let ids: Vec<Uuid> = pending.iter().map(|i| i.id).collect();
+        let skipped: Decimal = pending.iter().map(|i| i.amount).sum();
+        monthly_run_items::Entity::update_many()
+            .col_expr(monthly_run_items::Column::State, Expr::value("skipped"))
+            .filter(monthly_run_items::Column::Id.is_in(ids.clone()))
+            .exec(&txn)
+            .await?;
+        audit::Event::on(&ctx, "monthly_run.items_skipped", Some(run.id))
+            .before(json!({ "items": before }))
+            .after(json!({ "month": run.month, "itemIds": ids, "skipped": skipped }))
+            .record(&txn)
+            .await?;
+    }
+    txn.commit().await?;
+    Ok(Json(build(&state.db, run).await?))
+}
+
 /// Close the month: it becomes read-only.
 #[utoipa::path(
     post,
@@ -752,8 +815,9 @@ pub fn run_progress(items: &[monthly_run_items::Model], run: &monthly_runs::Mode
 
 /// Progress of a month. `closed` is the run's status: a closed run is over even when its month is not.
 pub fn progress(items: &[monthly_run_items::Model], run_month: NaiveDate, today: NaiveDate, closed: bool) -> Progress {
-    let counted: Vec<_> = items.iter().filter(|i| i.state != "skipped").collect();
-    let skipped: Decimal = items.iter().filter(|i| i.state == "skipped").map(|i| i.amount).sum();
+    let counted: Vec<_> = items.iter().filter(|i| i.state != "skipped" && i.state != "paused").collect();
+    let sum_of = |state: &str| -> Decimal { items.iter().filter(|i| i.state == state).map(|i| i.amount).sum() };
+    let (skipped, paused) = (sum_of("skipped"), sum_of("paused"));
     let planned: Decimal = counted.iter().map(|i| i.amount).sum();
     let done: Decimal = counted.iter().filter(|i| i.state == "done").map(|i| i.amount).sum();
     let pct = if planned > Decimal::ZERO {
@@ -776,6 +840,7 @@ pub fn progress(items: &[monthly_run_items::Model], run_month: NaiveDate, today:
         done,
         remaining: planned - done,
         skipped,
+        paused,
         pct,
         items_done,
         items_total: counted.len(),
@@ -834,10 +899,14 @@ mod tests {
         let items =
             [item(dec!(440), "done"), item(dec!(460), "done"), item(dec!(80), "todo"), item(dec!(20), "paused")];
         let p = progress(&items, d(2026, 12, 1), d(2026, 12, 7), false);
-        assert_eq!(p.planned, dec!(1000));
+        // The paused item is on hold: not planned for the month.
+        assert_eq!(p.planned, dec!(980));
+        assert_eq!(p.paused, dec!(20));
         assert_eq!(p.done, dec!(900));
-        assert_eq!(p.pct, dec!(90));
+        assert_eq!(p.remaining, dec!(80));
+        assert_eq!(p.pct, dec!(92));
         assert_eq!(p.items_done, 2);
+        assert_eq!(p.items_total, 3);
         assert_eq!(p.days_left, 24);
         assert!(!p.completed);
         assert!(!p.under_plan, "the month is still running");
@@ -851,6 +920,13 @@ mod tests {
         assert!(!p.completed);
         assert!(p.under_plan);
         assert_eq!(p.days_left, 0);
+
+        // A paused item: 100% of what is planned, but the month is not completed either.
+        let paused = [item(dec!(100), "done"), item(dec!(20), "paused")];
+        let p = progress(&paused, d(2026, 11, 1), d(2026, 12, 7), true);
+        assert_eq!((p.planned, p.pct, p.paused, p.skipped), (dec!(100), dec!(100), dec!(20), dec!(0)));
+        assert!(!p.completed);
+        assert!(p.under_plan);
 
         let all_done = [item(dec!(100), "done"), item(dec!(50), "done")];
         let p = progress(&all_done, d(2026, 11, 1), d(2026, 12, 7), true);

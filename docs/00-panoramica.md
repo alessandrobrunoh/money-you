@@ -92,7 +92,7 @@ Dichiarati nei mockup e adattati alle decisioni v1 ([04-modello-dominio.md](04-m
 |---|---|---|
 | App | PWA Angular 22 installabile, una colonna da telefono; ogni schermata legge e scrive sull'API | [01-architettura-frontend.md](01-architettura-frontend.md) |
 | API | Rust, Axum, SeaORM, PostgreSQL; calcola totali, aderenza, tasse e ribilanciamento; job in background (sveglie dell'agente, prezzi, piani programmati) | [06-architettura-backend.md](06-architettura-backend.md) |
-| Agente | Motore Claude quando configurato, altrimenti un motore deterministico sul server | [features/07-agente.md](features/07-agente.md) |
+| Agente | Un provider AI compatibile con OpenAI quando configurato, altrimenti un motore deterministico sul server | [features/07-agente.md](features/07-agente.md) |
 | Deploy | Immagini Docker (API e nginx), Compose, CI GitHub Actions | [07-deploy.md](07-deploy.md) |
 
 ## Mappa delle aree

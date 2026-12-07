@@ -1,70 +1,75 @@
-//! The Claude engine against a fake Messages API on 127.0.0.1 (no real network): engine selection by privacy
-//! mode, anonymisation of what leaves the server, cost accounting, retries and friendly failures.
+//! The OpenAI-compatible engine against a fake Chat Completions API on 127.0.0.1 (no real network): engine
+//! selection by privacy mode, anonymisation of what leaves the server, cost accounting, retries, servers without
+//! tool support and friendly failures.
 //!
-//! The fake's behaviour is chosen by the API key's prefix, so tests running in parallel never interfere:
-//! `ok-…` answers, `fail-500-…` always fails, `flaky-429-…` fails once with 429 then answers, `garbage-…` answers
-//! with plain text instead of JSON. Every request body is recorded under its key.
+//! Each test points `AI_API_URL` at its own path on the fake, `http://{fake}/{scenario}-{uuid}/v1/`, so tests
+//! running in parallel never interfere and nothing touches the process environment. The scenario prefix picks the
+//! fake's behaviour: `ok-…` answers with a tool call, `fail-500-…` always fails, `flaky-429-…` fails once with 429
+//! then answers, `garbage-…` answers with plain text, `notools-…` rejects `tools` with a 400 and answers in
+//! `content` without them, `ignore-…` ignores the tools and answers with JSON in `content`. Every request is
+//! recorded under its path with its `Authorization` header.
 
 mod common;
 
 use std::{
     collections::HashMap,
+    net::SocketAddr,
     sync::{Mutex, OnceLock},
 };
 
 use axum::{
     Json, Router,
+    extract::Path,
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::post,
 };
 use common::{Client, TestApp};
+use rust_decimal::{Decimal, dec};
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const MODEL: &str = "claude-sonnet-5-5";
-/// Usage the fake reports: 10k input, 2k output, 5k cache write, 3k cache read on Sonnet 5.5 = 0,0455 €.
-const COST: f64 = 0.0455;
+const MODEL: &str = "gpt-test-mini";
+/// Usage the fake reports (10k prompt, 2k completion) at 2 $ / 10 $ per million: 0,04 $ × 0,86 = 0,0344 €.
+const COST: f64 = 0.0344;
+const PRICE_INPUT: Decimal = dec!(2);
+const PRICE_OUTPUT: Decimal = dec!(10);
 const CHAT_REPLY: &str = "Il portafoglio è vicino al piano: per ora non serve cambiare nulla.";
 const GARBAGE: &str = "Scusa, ecco la risposta senza JSON.";
 
-fn requests() -> &'static Mutex<HashMap<String, Vec<Value>>> {
-    static REQUESTS: OnceLock<Mutex<HashMap<String, Vec<Value>>>> = OnceLock::new();
+/// One request as the fake saw it.
+#[derive(Clone, Debug)]
+struct Seen {
+    body: Value,
+    auth: Option<String>,
+}
+
+fn requests() -> &'static Mutex<HashMap<String, Vec<Seen>>> {
+    static REQUESTS: OnceLock<Mutex<HashMap<String, Vec<Seen>>>> = OnceLock::new();
     REQUESTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn recorded(key: &str) -> Vec<Value> {
-    requests().lock().map(|r| r.get(key).cloned().unwrap_or_default()).unwrap_or_default()
+fn recorded(scenario: &str) -> Vec<Seen> {
+    requests().lock().map(|r| r.get(scenario).cloned().unwrap_or_default()).unwrap_or_default()
 }
 
-fn usage() -> Value {
+fn completion(message: Value, finish: &str) -> Value {
     json!({
-        "input_tokens": 10_000,
-        "output_tokens": 2_000,
-        "cache_creation_input_tokens": 5_000,
-        "cache_read_input_tokens": 3_000
-    })
-}
-
-fn message(text: &str) -> Value {
-    json!({
-        "id": "msg_fake",
-        "type": "message",
-        "role": "assistant",
+        "id": "chatcmpl-fake",
+        "object": "chat.completion",
         "model": MODEL,
-        "content": [{ "type": "text", "text": text }],
-        "stop_reason": "end_turn",
-        "usage": usage()
+        "choices": [{ "index": 0, "message": message, "finish_reason": finish }],
+        "usage": { "prompt_tokens": 10_000, "completion_tokens": 2_000, "total_tokens": 12_000 }
     })
 }
 
-/// A valid structured answer for the task named in the second system block.
+/// A valid structured answer for the task named in the system message.
 fn answer_for(body: &Value) -> Value {
-    let task = body["system"][1]["text"].as_str().unwrap_or_default();
-    let answer = if task.starts_with("COMPITO: chat") {
+    let system = body["messages"][0]["content"].as_str().unwrap_or_default();
+    if system.contains("COMPITO: chat") {
         json!({ "reply": CHAT_REPLY, "rich": null, "suggestion": null })
-    } else if task.starts_with("COMPITO: giro") {
+    } else if system.contains("COMPITO: giro") {
         json!({
             "steps": [
                 { "title": "Ho letto il portafoglio", "detail": "Crypto sotto il target." },
@@ -95,72 +100,111 @@ fn answer_for(body: &Value) -> Value {
             "maxLines": null,
             "channel": "push"
         })
-    };
-    message(&answer.to_string())
+    }
 }
 
-async fn messages(headers: HeaderMap, Json(body): Json<Value>) -> impl IntoResponse {
-    let key = headers.get("x-api-key").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+fn tool_call(body: &Value) -> Value {
+    completion(
+        json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{
+                "id": "call_1",
+                "type": "function",
+                "function": { "name": "answer", "arguments": answer_for(body).to_string() }
+            }]
+        }),
+        "tool_calls",
+    )
+}
+
+fn text(content: &str) -> Value {
+    completion(json!({ "role": "assistant", "content": content }), "stop")
+}
+
+async fn chat_completions(
+    Path(scenario): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned);
     let attempts = {
         let mut all = requests().lock().unwrap_or_else(|e| e.into_inner());
-        let list = all.entry(key.clone()).or_default();
-        list.push(body.clone());
+        let list = all.entry(scenario.clone()).or_default();
+        list.push(Seen { body: body.clone(), auth });
         list.len()
     };
-    let error = |status: StatusCode| {
-        (status, Json(json!({ "type": "error", "error": { "type": "api_error", "message": "fake" } }))).into_response()
+    let error = |status: StatusCode, message: &str| {
+        (status, Json(json!({ "error": { "message": message, "type": "invalid_request_error" } }))).into_response()
     };
-    if headers.get("anthropic-version").is_none() {
-        return error(StatusCode::BAD_REQUEST);
-    }
-    if key.starts_with("fail-500") {
-        error(StatusCode::INTERNAL_SERVER_ERROR)
-    } else if key.starts_with("flaky-429") && attempts == 1 {
-        let mut res = error(StatusCode::TOO_MANY_REQUESTS);
+    let has_tools = body.get("tools").is_some();
+    if scenario.starts_with("fail-500") {
+        error(StatusCode::INTERNAL_SERVER_ERROR, "fake")
+    } else if scenario.starts_with("flaky-429") && attempts == 1 {
+        let mut res = error(StatusCode::TOO_MANY_REQUESTS, "slow down");
         res.headers_mut().insert("retry-after", axum::http::HeaderValue::from_static("0"));
         res
-    } else if key.starts_with("garbage") {
-        Json(message(GARBAGE)).into_response()
+    } else if scenario.starts_with("garbage") {
+        Json(text(GARBAGE)).into_response()
+    } else if scenario.starts_with("notools") && has_tools {
+        error(StatusCode::BAD_REQUEST, "registry.ollama.ai/library/fake does not support tools")
+    } else if scenario.starts_with("notools") || scenario.starts_with("ignore") {
+        Json(text(&answer_for(&body).to_string())).into_response()
     } else {
-        Json(answer_for(&body)).into_response()
+        Json(tool_call(&body)).into_response()
     }
 }
 
-/// Start the fake once, on its own thread and runtime (each test has its own runtime, which dies with it),
-/// and point the engine at it.
-fn fake() {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    STARTED.get_or_init(|| {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fake Anthropic");
+/// Start the fake once, on its own thread and runtime (each test has its own runtime, which dies with it).
+fn fake() -> SocketAddr {
+    static ADDR: OnceLock<SocketAddr> = OnceLock::new();
+    *ADDR.get_or_init(|| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fake AI provider");
         let addr = listener.local_addr().expect("fake address");
         listener.set_nonblocking(true).expect("nonblocking listener");
         std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("fake runtime");
             rt.block_on(async move {
                 let listener = tokio::net::TcpListener::from_std(listener).expect("tokio listener");
-                let app = Router::new().route("/v1/messages", post(messages));
+                let app = Router::new().route("/{scenario}/v1/chat/completions", post(chat_completions));
                 axum::serve(listener, app).await.expect("fake server");
             });
         });
-        // SAFETY: every test calls `fake()` before doing anything else, and the other test threads wait on this
-        // `OnceLock` while it runs, so nothing reads the environment concurrently.
-        unsafe { std::env::set_var("ANTHROPIC_BASE_URL", format!("http://{addr}")) };
-    });
+        addr
+    })
 }
 
-async fn app_with_key(key: &str) -> TestApp {
-    fake();
-    let key = key.to_owned();
+/// A unique scenario path for one test.
+fn scenario(kind: &str) -> String {
+    format!("{kind}-{}", Uuid::now_v7())
+}
+
+struct Provider<'a> {
+    scenario: &'a str,
+    key: Option<&'a str>,
+    priced: bool,
+}
+
+async fn app_with(p: Provider<'_>) -> TestApp {
+    let url = format!("http://{}/{}/v1/", fake(), p.scenario);
+    let key = p.key.map(str::to_owned);
+    let priced = p.priced;
     TestApp::with_config(move |c| {
-        c.ai_provider = "anthropic".into();
-        c.anthropic_api_key = Some(key);
-        c.ai_model = MODEL.into();
+        c.ai_provider = "openai".into();
+        c.ai_api_url = Some(url);
+        c.ai_api_key = key;
+        c.ai_model = Some(MODEL.into());
+        if priced {
+            c.ai_price_input_per_mtok = PRICE_INPUT;
+            c.ai_price_output_per_mtok = PRICE_OUTPUT;
+        }
     })
     .await
 }
 
-fn key(prefix: &str) -> String {
-    format!("{prefix}-{}", Uuid::now_v7())
+/// A priced provider with a key: the usual setup.
+async fn app_for(scenario: &str) -> TestApp {
+    app_with(Provider { scenario, key: Some("sk-test"), priced: true }).await
 }
 
 async fn sql(app: &TestApp, q: String) {
@@ -241,10 +285,21 @@ async fn month_usage(c: &Client<'_>) -> Value {
     usage[0].clone()
 }
 
+/// `n` appears in `text` as a number of its own (not inside a longer number, an id or a fraction), so random
+/// hex in the payload can never match by chance.
+fn has_number(text: &str, n: &str) -> bool {
+    text.match_indices(n).any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + n.len()..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+            && !after.is_some_and(|c| c.is_ascii_alphanumeric())
+    })
+}
+
 #[tokio::test]
 async fn anonymized_chat_round_trip_records_the_cost() {
-    let k = key("ok");
-    let app = app_with_key(&k).await;
+    let s = scenario("ok");
+    let app = app_for(&s).await;
     let mario = app.register("Mario").await;
     let btc = seed_portfolio(&app, &mario).await;
     set_mode(&app, &mario, "cloud_anonymized").await;
@@ -261,13 +316,17 @@ async fn anonymized_chat_round_trip_records_the_cost() {
     assert_eq!(usage["costEur"], json!(COST));
     assert_eq!(usage["calls"], 1);
 
-    // What left the server: roles instead of names, percentages instead of euro, no ids, no emails.
-    let sent = recorded(&k);
+    // The request: bearer key, the rules first, the answer forced through the `answer` function.
+    let sent = recorded(&s);
     assert_eq!(sent.len(), 1);
-    let body = &sent[0];
+    assert_eq!(sent[0].auth.as_deref(), Some("Bearer sk-test"));
+    let body = &sent[0].body;
     assert_eq!(body["model"], MODEL);
-    assert_eq!(body["system"][1]["cache_control"]["type"], "ephemeral");
-    assert_eq!(body["output_config"]["format"]["type"], "json_schema");
+    assert_eq!(body["messages"][0]["role"], "system");
+    assert_eq!(body["tools"][0]["function"]["name"], "answer");
+    assert_eq!(body["tool_choice"]["function"]["name"], "answer");
+
+    // What left the server: roles instead of names, percentages instead of euro, no ids, no emails.
     let text = body.to_string();
     for secret in [
         "Mario".to_owned(),
@@ -277,30 +336,31 @@ async fn anonymized_chat_round_trip_records_the_cost() {
         mario.household_id.to_string(),
         btc.to_string(),
         "1.000 €".to_owned(),
-        "4000".to_owned(),
-        "3000".to_owned(),
     ] {
         assert!(!text.contains(&secret), "`{secret}` was sent to the model: {text}");
+    }
+    for amount in ["4000", "3000", "1000"] {
+        assert!(!has_number(&text, amount), "the amount {amount} was sent to the model: {text}");
     }
     assert!(text.contains("titolare"), "{text}");
     assert!(text.contains("25% del patrimonio"), "{text}");
 
     // The hub names the engine and the privacy mode in use.
     let (_, hub) = mario.get("/agent/hub").await;
-    assert_eq!(hub["model"], "claude-sonnet-5-5 · cloud anonimizzato", "{hub}");
+    assert_eq!(hub["model"], format!("{MODEL} · cloud anonimizzato"), "{hub}");
 }
 
 #[tokio::test]
 async fn full_mode_sends_the_data_as_is() {
-    let k = key("ok");
-    let app = app_with_key(&k).await;
+    let s = scenario("ok");
+    let app = app_for(&s).await;
     let luigi = app.register("Luigi").await;
     seed_portfolio(&app, &luigi).await;
     set_mode(&app, &luigi, "cloud_full").await;
 
     let (status, ex) = ask(&luigi, "Ho 1.000 € sul conto: dove li metto?").await;
     assert_eq!(status, StatusCode::CREATED, "{ex}");
-    let text = recorded(&k)[0].to_string();
+    let text = recorded(&s)[0].body.to_string();
     assert!(text.contains("Luigi"), "{text}");
     assert!(text.contains("Personale"), "{text}");
     assert!(text.contains("1.000 €"), "{text}");
@@ -308,8 +368,8 @@ async fn full_mode_sends_the_data_as_is() {
 
 #[tokio::test]
 async fn on_device_mode_never_calls_the_model() {
-    let k = key("ok");
-    let app = app_with_key(&k).await;
+    let s = scenario("ok");
+    let app = app_for(&s).await;
     let mario = app.register("Mario").await;
     seed_portfolio(&app, &mario).await;
     set_mode(&app, &mario, "on_device").await;
@@ -321,13 +381,32 @@ async fn on_device_mode_never_calls_the_model() {
     let (status, run) = mario.post("/agent/runs", json!({})).await;
     assert_eq!(status, StatusCode::CREATED, "{run}");
     assert_eq!(run["model"], "mock", "the run stores the model that ran it");
-    assert!(recorded(&k).is_empty());
+    assert!(recorded(&s).is_empty());
+}
+
+#[tokio::test]
+async fn without_a_key_no_authorization_header_is_sent_and_unpriced_calls_are_free() {
+    let s = scenario("ok");
+    let app = app_with(Provider { scenario: &s, key: None, priced: false }).await;
+    let mario = app.register("Mario").await;
+    seed_portfolio(&app, &mario).await;
+
+    let (status, ex) = ask(&mario, "Come va?").await;
+    assert_eq!(status, StatusCode::CREATED, "{ex}");
+    assert_eq!(ex["reply"]["content"], CHAT_REPLY);
+    let sent = recorded(&s);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].auth, None, "a local server gets no Authorization header");
+    // The call counts, but with no prices it costs nothing.
+    let usage = month_usage(&mario).await;
+    assert_eq!(usage["calls"], 1);
+    assert_eq!(usage["costEur"], json!(0.0));
 }
 
 #[tokio::test]
 async fn upstream_errors_become_a_friendly_reply_and_a_failed_run() {
-    let k = key("fail-500");
-    let app = app_with_key(&k).await;
+    let s = scenario("fail-500");
+    let app = app_for(&s).await;
     let mario = app.register("Mario").await;
     seed_portfolio(&app, &mario).await;
 
@@ -336,7 +415,7 @@ async fn upstream_errors_become_a_friendly_reply_and_a_failed_run() {
     let content = ex["reply"]["content"].as_str().unwrap();
     assert!(content.contains("non riesco"), "{content}");
     // One retry, then give up; nothing is billed.
-    assert_eq!(recorded(&k).len(), 2);
+    assert_eq!(recorded(&s).len(), 2);
     let usage = month_usage(&mario).await;
     assert_eq!(usage["calls"], 0);
     assert_eq!(usage["costEur"], json!(0.0));
@@ -345,27 +424,27 @@ async fn upstream_errors_become_a_friendly_reply_and_a_failed_run() {
     assert_eq!(status, StatusCode::CREATED, "{run}");
     assert_eq!(run["status"], "failed");
     assert_eq!(run["accountId"], mario.account_id.to_string());
-    assert_eq!(recorded(&k).len(), 4);
+    assert_eq!(recorded(&s).len(), 4);
 }
 
 #[tokio::test]
 async fn a_rate_limited_call_is_retried_once() {
-    let k = key("flaky-429");
-    let app = app_with_key(&k).await;
+    let s = scenario("flaky-429");
+    let app = app_for(&s).await;
     let mario = app.register("Mario").await;
     seed_portfolio(&app, &mario).await;
 
     let (status, ex) = ask(&mario, "Come va?").await;
     assert_eq!(status, StatusCode::CREATED, "{ex}");
     assert_eq!(ex["reply"]["content"], CHAT_REPLY);
-    assert_eq!(recorded(&k).len(), 2);
+    assert_eq!(recorded(&s).len(), 2);
     assert_eq!(month_usage(&mario).await["costEur"], json!(COST));
 }
 
 #[tokio::test]
 async fn an_answer_that_is_not_json_is_kept_as_text() {
-    let k = key("garbage");
-    let app = app_with_key(&k).await;
+    let s = scenario("garbage");
+    let app = app_for(&s).await;
     let mario = app.register("Mario").await;
     seed_portfolio(&app, &mario).await;
 
@@ -376,9 +455,48 @@ async fn an_answer_that_is_not_json_is_kept_as_text() {
 }
 
 #[tokio::test]
+async fn a_server_without_tools_is_asked_again_with_the_schema_in_the_prompt() {
+    let s = scenario("notools");
+    let app = app_for(&s).await;
+    let mario = app.register("Mario").await;
+    seed_portfolio(&app, &mario).await;
+
+    let (status, ex) = ask(&mario, "Come va?").await;
+    assert_eq!(status, StatusCode::CREATED, "{ex}");
+    assert_eq!(ex["reply"]["content"], CHAT_REPLY);
+    let sent = recorded(&s);
+    assert_eq!(sent.len(), 2, "the 400 is not retried as is");
+    assert!(sent[0].body.get("tools").is_some());
+    assert!(sent[1].body.get("tools").is_none() && sent[1].body.get("tool_choice").is_none());
+    let system = sent[1].body["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("\"suggestion\""), "the schema moves into the prompt: {system}");
+    assert_eq!(month_usage(&mario).await["costEur"], json!(COST), "only the answered call is billed");
+
+    // Runs work the same way.
+    let (status, run) = mario.post("/agent/runs", json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["conclusion"], "Conclusione scritta dal modello.");
+}
+
+#[tokio::test]
+async fn a_server_that_ignores_tools_can_answer_in_the_content() {
+    let s = scenario("ignore");
+    let app = app_for(&s).await;
+    let mario = app.register("Mario").await;
+    seed_portfolio(&app, &mario).await;
+
+    let (status, d) =
+        mario.post("/agent/automations/parse", json!({ "text": "Il lunedì alle otto voglio il report" })).await;
+    assert_eq!(status, StatusCode::OK, "{d}");
+    assert_eq!(d["trigger"], json!({ "type": "schedule", "time": "08:00", "days": ["mon"] }));
+    assert_eq!(recorded(&s).len(), 1);
+}
+
+#[tokio::test]
 async fn runs_and_rule_parsing_go_through_the_model() {
-    let k = key("ok");
-    let app = app_with_key(&k).await;
+    let s = scenario("ok");
+    let app = app_for(&s).await;
     let mario = app.register("Mario").await;
     seed_portfolio(&app, &mario).await;
 
@@ -388,12 +506,12 @@ async fn runs_and_rule_parsing_go_through_the_model() {
     assert_eq!(run["conclusion"], "Conclusione scritta dal modello.");
     assert_eq!(run["costEur"], json!(COST));
     assert_eq!(run["steps"][0]["title"], "Ho letto il portafoglio");
-    assert_eq!(run["model"], "claude-sonnet-5-5", "the run stores the Claude model id");
+    assert_eq!(run["model"], MODEL, "the run stores the provider's model id");
     // The deterministic numbers stay: the rebalance proposal is still computed on the server.
     assert_eq!(run["suggestionIds"].as_array().unwrap().len(), 1, "{run}");
-    let sent = recorded(&k);
+    let sent = recorded(&s);
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["output_config"]["effort"], "medium");
+    assert_eq!(sent[0].body["max_tokens"], 8_192);
 
     let (status, d) =
         mario.post("/agent/automations/parse", json!({ "text": "Il lunedì alle otto voglio il report" })).await;
@@ -401,9 +519,9 @@ async fn runs_and_rule_parsing_go_through_the_model() {
     assert_eq!(d["trigger"], json!({ "type": "schedule", "time": "08:00", "days": ["mon"] }));
     assert_eq!(d["action"], json!({ "type": "report", "kind": "weekly" }));
     assert_eq!(d["costEur"], json!(COST));
-    assert_eq!(recorded(&k).len(), 2);
+    assert_eq!(recorded(&s).len(), 2);
 
     let usage = month_usage(&mario).await;
     assert_eq!(usage["calls"], 2);
-    assert_eq!(usage["costEur"], json!(0.091));
+    assert_eq!(usage["costEur"], json!(0.0688));
 }

@@ -107,18 +107,20 @@ export class PositionsApi {
   /* ───────── connections ───────── */
 
   /**
-   * Connects a catalogue platform with the chosen integration method (its first one by default), or reactivates a
-   * disconnected connection that used the same method.
+   * Connects a catalogue platform with the chosen integration method (its first one by default). A disconnected
+   * connection to the same platform is reactivated instead, switching its method when the platform offers it.
    */
   async connect(platform: PlatformDto, chosen?: ConnectionMethod): Promise<ConnectionDto> {
     const method = chosen ?? platform.integrationMethods?.[0] ?? 'manual';
-    const old = this.connections().find(
-      (c) => c.platformId === platform.id && c.status === 'disconnected' && c.method === method,
-    );
+    const disconnected = this.connections().filter((c) => c.platformId === platform.id && c.status === 'disconnected');
+    const old =
+      disconnected.find((c) => c.method === method) ??
+      (platform.integrationMethods?.includes(method) ? disconnected[0] : undefined);
     const consentExpiresAt = method === 'psd2' ? consentExpiry() : undefined;
     const result = old
       ? await this.client.patch<ConnectionDto>(this.path(`/connections/${old.id}`), {
           status: 'active',
+          ...(old.method !== method ? { method } : {}),
           ...(consentExpiresAt ? { consentExpiresAt } : {}),
         })
       : await this.client.post<ConnectionDto>(this.path('/connections'), {

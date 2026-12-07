@@ -10,7 +10,7 @@ e le decisioni D1–D10. Avvio e comandi: [`backend/README.md`](../backend/READM
 - Auth: **Argon2id** per le password, **JWT HS256** per gli access token, refresh token opachi (SHA-256 in DB),
   **TOTP** (RFC 6238, implementato con `hmac` + `sha1`).
 - `rust_decimal` per gli importi, `validator` per gli input, `thiserror`/`anyhow` per gli errori.
-- `reqwest` per le chiamate esterne (Claude, feed dei prezzi), `lettre` per l'SMTP, `csv` per gli import.
+- `reqwest` per le chiamate esterne (provider AI, feed dei prezzi), `lettre` per l'SMTP, `csv` per gli import.
 
 ## Struttura
 
@@ -145,6 +145,9 @@ numeri differiscono per scelta, hanno nomi di campo diversi. Il test `key_number
     ultimo giorno) e arriva al valore live.
   - `portfolio/history?range=1m` è invece un mese mobile (oggi − 1 mese). Le due cifre non vanno mostrate con la
     stessa etichetta.
+  - Il report del mattino (`yesterdayPct`, `weekPct`) usa `returnPct`, solo mercato: dall'ultimo snapshot entro ieri
+    e dall'ultimo entro la domenica prima della settimana corrente, fino al valore live
+    (`portfolio::day_and_week_returns`). Il seed calcola gli stessi numeri dai suoi ledger.
 - **Aderenza e scostamento** (`domain/valuation.rs`): `deviationPts = weightPct − targetPct` sui valori mostrati (una
   decimale), quindi chi lo ricalcola ottiene lo stesso numero. `adherencePct` usa i pesi esatti, arrotondati a una
   decimale alla fine (`valuation::adherence_pct`). Riepilogo, dettaglio del piano, `rebalance.adherenceBefore`, chat
@@ -159,10 +162,12 @@ numeri differiscono per scelta, hanno nomi di campo diversi. Il test `key_number
   - `recurring-costs/calendar.monthlyAverage` = media dell'anno solare sulle scadenze effettive, che tiene conto
     dell'inizio e della fine dei prestiti.
 - **Mesi completati** (`monthly-runs[].progress`):
-  - `completed` vale solo se ogni voce del mese è `done`: una voce saltata (`skipped`) basta a renderlo incompleto;
+  - `completed` vale solo se ogni voce del mese è `done`: una voce saltata (`skipped`) o in pausa (`paused`) basta a
+    renderlo incompleto;
   - `underPlan` = mese finito (o chiuso) e non `completed`, cioè "sotto il piano";
-  - `skipped` è l'importo saltato. `pct` misura il fatto rispetto alle voci non saltate, quindi un mese può essere al
-    100% senza essere `completed`.
+  - `planned` = Σ delle voci né saltate né in pausa: una voce in pausa non è prevista per il mese finché non torna
+    `todo`. `skipped` e `paused` sono gli importi saltati e in pausa; `itemsTotal` conta le voci previste;
+  - `pct` misura il fatto rispetto a `planned`, quindi un mese può essere al 100% senza essere `completed`.
 
 ## Servizi in background
 
@@ -212,7 +217,8 @@ strumento viene registrato e non ferma gli altri.
 | `PUBLIC_APP_URL` | `http://localhost:4200` | base dei link nelle email |
 | `JOBS_ENABLED` | `true` | scheduler nel processo |
 | `PRICE_PROVIDER` | `none` | feed dei prezzi (tabella sopra) |
-| `AI_PROVIDER`, `ANTHROPIC_API_KEY`, `AI_MODEL` | `mock`, —, `claude-sonnet-5-5` | motore dell'agente |
+| `AI_PROVIDER`, `AI_API_URL`, `AI_API_KEY`, `AI_MODEL` | `mock`, —, —, — | motore dell'agente (`mock` o `openai`); con `openai` URL e modello sono obbligatori, altrimenti l'avvio fallisce |
+| `AI_PRICE_INPUT_PER_MTOK`, `AI_PRICE_OUTPUT_PER_MTOK` | `0`, `0` | USD per milione di token; a 0 il budget AI non ferma nulla |
 | `SMTP_URL`, `MAIL_FROM` | —, `Money You <no-reply@money-you.app>` | invio email; senza `SMTP_URL` solo log |
 
 ## Endpoint
@@ -286,6 +292,11 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `imports`, `imports/csv`, `imports/{id}`, `imports/{id}/confirm`, `imports/{id}/reject` | GET POST, POST, GET, POST, POST |
 | `taxes?year=` | GET |
 
+- **Collegamenti**: `PATCH connections/{id}` accetta `status` (`active`/`disconnected`), `consentExpiresAt` e
+  `method`. Il metodo deve essere tra gli `integrationMethods` della piattaforma (422 altrimenti); cambiarlo azzera
+  credenziali, verifica di sola lettura e consenso del metodo precedente. Così una piattaforma scollegata si ricollega
+  con un altro metodo sullo stesso collegamento, senza crearne uno nuovo. Riattivare o cambiare metodo risponde 409
+  se la piattaforma ha già un collegamento attivo con quel metodo, come il `POST`.
 - **Categorie e ruoli**: le categorie sono dell'utente (chiave, nome, colore), ma ognuna ha un `role` che dice cosa
   contiene: `cash` (liquidità, conti deposito), `equity` (azionario diversificato), `bond` (obbligazioni), `thematic`
   (settori e temi), `crypto`, `trading`, `commodity` (oro, ETC), `real_estate`, `other`. Le regole che devono sapere
@@ -321,9 +332,15 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `plans/{id}/diff?against=` | GET |
 | `monthly-runs`, `monthly-runs/current`, `monthly-runs/{YYYY-MM o id}` | GET, GET, GET |
 | `monthly-runs/{run}/items`, `monthly-runs/{run}/items/{id}`, `monthly-runs/{run}/close` | POST, PATCH, POST |
+| `monthly-runs/{run}/skip-remaining` | POST |
 | `rebalance/preview`, `rebalance/apply` | POST, POST |
 
-L'invio registra chi ha inviato (`submitted_by`/`submitted_at`) e solo lui può ritirare la versione.
+L'invio registra chi ha inviato (`submitted_by`/`submitted_at`) e solo lui può ritirare la versione. Lista e
+dettaglio espongono `submittedBy` (id) e `submitter` (`{ id, displayName, initials, color }`), anche quando chi ha
+inviato non è tra i firmatari. Ogni voce di `GET plans` porta anche `approvals`, il riepilogo delle firme
+(`approved`, `pending`, `rejected` come persone, `total`, `awaitingMe`): `awaitingMe` vale se la versione è
+`pending_approval`, la decisione di chi chiama è ancora `pending` e ha `plan.approve`, così il client non chiede il
+dettaglio di ogni piano per sapere cosa deve firmare.
 
 **Piano del mese**: `PATCH monthly-runs/{run}/items/{id}` con `{ state, holdingId?, recordTransaction? }`. Segnare una
 voce `done` con una posizione registra l'operazione su quella posizione (titoli: `pac` se la voce ha un giorno PAC,
@@ -334,11 +351,17 @@ proporzione. Togliere `done` storna la transazione (se nessuno l'ha già stornat
 voce espone la transazione e la posizione collegate, e l'obiettivo quando ne finanzia uno solo; ogni voce accredita un
 obiettivo al massimo una volta.
 
+**Salta il resto del mese**: `POST monthly-runs/{run}/skip-remaining` porta a `skipped` tutte le voci non fatte
+(`todo` e `paused`) in una sola transazione, registra l'evento di audit `monthly_run.items_skipped` (stati precedenti
+compresi) e restituisce il mese. Su un mese chiuso risponde 409; se non resta nulla da saltare non cambia niente.
+Non c'è un endpoint inverso: una voce saltata non ha transazioni né accrediti, quindi "Annulla" è un
+`PATCH monthly-runs/{run}/items/{id}` per voce che la riporta allo stato precedente (`todo` o `paused`).
+
 ### Obiettivi
 | Path | Metodi |
 |---|---|
 | `/goals` (tutta la famiglia) | GET |
-| `/accounts/{a}/goals`, `/accounts/{a}/goals/{id}` | GET POST, GET PATCH |
+| `/accounts/{a}/goals`, `/accounts/{a}/goals/{id}` | GET POST, GET PATCH DELETE |
 | `/accounts/{a}/goals/{id}/archive`, `.../funding`, `.../contributions` | POST, PUT, GET POST |
 
 `PUT .../funding` accetta solo voci del piano attivo o in bozza del conto e rifiuta con 422 una fonte che, sommata a
@@ -347,6 +370,11 @@ quelle degli altri obiettivi attivi, prenoterebbe più dell'importo mensile dell
 monthlyAmount }]`) e salva obiettivo e fonti in un'unica transazione: con una fonte non valida o già impegnata
 (422 `exceeds_item` su `monthlyAmount`, con `params.free`) non viene creato nulla.
 I versamenti nati dal piano del mese portano il riferimento alla voce.
+`DELETE /accounts/{a}/goals/{id}` (204) elimina un obiettivo attivo o archiviato, senza archiviarlo prima: la conferma
+spetta al client. Le fonti spariscono con l'obiettivo, quindi le voci del piano che impegnavano tornano libere; i
+versamenti vengono cancellati (i soldi restano nelle posizioni) e le voci del piano del mese che lo avevano accreditato
+restano come sono, senza collegamento. L'evento di audit `goal.deleted` conserva l'obiettivo, le fonti rilasciate
+(`funding`, `releasedMonthly`) e quanti versamenti aveva.
 
 ### Budget (`/accounts/{a}/…`)
 | Path | Metodi |
@@ -379,17 +407,30 @@ suggerimento registra la decisione e dice cosa fare, non esegue nulla. Ognuno ve
 famiglia e quelle legate a un conto dove ha `agent.use`; le conversazioni restano private a chi le ha aperte.
 
 - **Motore** (trait `AgentEngine`, scelto a ogni chiamata da `engine::select`): `MockEngine` deterministico (risposte
-  in italiano costruite dai dati reali) oppure `AnthropicEngine`, che chiama Claude con la Messages API quando
-  `AI_PROVIDER=anthropic` e c'è `ANTHROPIC_API_KEY`. Con `ai_mode = on_device` si usa sempre il mock. Il prompt di
-  sistema è stabile e in cache, la risposta è un JSON vincolato e validato, e numeri, fonti e payload vengono sempre
-  dal server; timeout 30 s, un nuovo tentativo su 429/5xx, e un errore diventa una risposta di cortesia o
-  un'esecuzione fallita, mai un 500. Il costo si calcola dall'`usage` della risposta e conta nel budget mensile
-  (409 quando la chiamata lo supererebbe).
+  in italiano costruite dai dati reali) oppure `OpenAiEngine` (`openai.rs`), che chiama
+  `{AI_API_URL}/chat/completions` di qualsiasi API compatibile con OpenAI (OpenAI, OpenRouter, Groq, Mistral,
+  Ollama, LM Studio) quando `AI_PROVIDER=openai`. `AI_API_KEY` va in `Authorization: Bearer`; vuota, nessun header.
+  Con `ai_mode = on_device` si usa sempre il mock. Il messaggio di sistema (regole + compito) è stabile e viene
+  prima, così i provider che mettono in cache i prefissi lo riusano. La risposta arriva come chiamata forzata alla
+  funzione `answer` (`tools` + `tool_choice`, letta da `tool_calls`) con lo schema JSON del compito come parametri;
+  un server che ignora i tools può rispondere con il JSON in `content`, e uno che li rifiuta con 400 viene
+  richiamato senza, con lo schema nel prompt (allo stesso modo `max_tokens` diventa `max_completion_tokens` se il
+  modello lo chiede). La risposta è validata e numeri, fonti e payload vengono sempre dal server; timeout 30 s, un
+  nuovo tentativo su 429/5xx e sugli errori di connessione, e un errore diventa una risposta di cortesia o
+  un'esecuzione fallita, mai un 500. Il costo è `usage.prompt_tokens`/`completion_tokens` ai prezzi configurati
+  (`AI_PRICE_INPUT_PER_MTOK`, `AI_PRICE_OUTPUT_PER_MTOK`, USD per milione, convertiti in euro) e conta nel budget
+  mensile (409 quando la chiamata lo supererebbe). Senza prezzi le chiamate costano 0 e il budget non le ferma: lo
+  dice un avviso all'avvio. `agent_runs.model` e `RunDetail.model` contengono `mock` o il valore di `AI_MODEL`.
 - **Privacy** (`privacy.rs`, preferenza `ai_mode` dell'utente, default `cloud_anonymized`): con `cloud_full` il
   contesto parte così com'è; con `cloud_anonymized` le persone diventano il loro ruolo ("titolare",
   "cointestatario"), i nomi dei conti spariscono, ogni importo assoluto diventa una percentuale del totale del conto,
   email e id vengono tolti. La mappatura per rimettere i valori reali nella risposta non lascia il server. Senza
   `balance.view` gli importi non partono mai, qualunque sia la modalità.
+- **Spese in chat**: le domande su spese, uscite o budget ("Quanto ho speso questo mese?") ricevono le spese del mese
+  in corso contro il budget variabile, i giorni che restano e le voci principali con il loro tetto. I numeri sono
+  quelli di `GET budget/{month}` (stessa funzione), calcolati solo se la persona ha `account.view` e `balance.view`
+  sul conto; altrimenti il mock dice che non vede gli importi. Lo stesso riepilogo entra nel contesto inviato al
+  modello (sezione `budget`, con gli importi tolti in modalità anonima).
 - **`POST automations/parse`** (`{ text, accountId? }`): trasforma una frase in italiano in una bozza validata
   (`name`, `trigger`, `action`, `notify`, riepilogo QUANDO / FA / AVVISA, costo) senza salvare nulla; la persona la
   rivede e la salva con `POST automations`. Se il modello non risponde o la sua bozza non è valida, regole a parole
@@ -405,6 +446,12 @@ famiglia e quelle legate a un conto dove ha `agent.use`; le conversazioni restan
   action?: { label, link } }` e le notizie (`news`) hanno sempre `meta` e `impact` (`Impatto alto/medio/basso`). Il
   briefing mensile usa invece `actions` come schede con `id`, `title`, `body`, `cta`. I testi generati concordano il
   numero in italiano ("1 notizia", "2 notizie").
+  Ogni report scritto da un'esecuzione ha `meta` ("Scritto dall'agente · dom 6 dic, 07:00 · 41 s": inizio nel fuso
+  della famiglia e `durationMs` dell'esecuzione), aggiunto quando l'esecuzione viene registrata, per qualsiasi motore.
+  Il report del mattino porta anche `yesterdayPct` e `weekPct` (vedi "Numeri chiave") quando esistono snapshot così
+  vecchi. I titoli sono solo parole: gli importi stanno in campi propri (settimanale: `weekChange`,
+  `weekContributions`, `marketTotal`, `weekPct`) e le etichette (`growth[].label`) sono parole intere; accorciarle
+  spetta al client.
 - **Sveglie**: ore di silenzio e limiti giornalieri si valutano nel fuso della famiglia (`agent_settings.timezone`,
   default Europe/Rome). Il job `agent-wakes` le esegue; una sveglia non eseguita diventa `skipped` e il motivo
   (pausa, ore di silenzio, limite, budget, …) va nel registro come `agent.wake_skipped`.
@@ -438,10 +485,10 @@ riscrive le quotazioni dimostrative solo se mancano o non sono più recenti di q
 
 `cargo test -p api` esegue 160 test unitari (regole di dominio, permessi, token, TOTP, parser CSV, privacy, schedule)
 e 108 test di integrazione che chiamano il router vero su PostgreSQL (auth e sicurezza, email, job, prezzi, agente con
-Claude, collegamenti tra moduli). Ogni test registra utenti nuovi, cioè una famiglia nuova, quindi i test non si
+un provider AI, collegamenti tra moduli). Ogni test registra utenti nuovi, cioè una famiglia nuova, quindi i test non si
 disturbano e il database non va azzerato. Ogni modulo ha almeno un test di accesso negato (estraneo → 404,
-viewer → 403). Le chiamate esterne non escono dalla macchina: i test dell'agente puntano `ANTHROPIC_BASE_URL` a un
-server finto locale e le email restano nel log.
+viewer → 403). Le chiamate esterne non escono dalla macchina: i test dell'agente (`tests/agent_openai.rs`) puntano
+`AI_API_URL` di ogni test a un percorso suo su un server finto locale, e le email restano nel log.
 
 ## Limiti noti e prossimi passi
 

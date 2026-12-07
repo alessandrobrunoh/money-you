@@ -25,10 +25,31 @@ export interface PlanSummaryDto {
   submittedAt: string | null;
 }
 
+/** A household person next to what they did (`HouseholdPersonRef`). */
+export interface PlanPersonRefDto {
+  id: string;
+  displayName: string;
+  initials: string;
+  color: string;
+}
+
+/** `PlanApprovalsSummary`: the holders' signatures at a glance. */
+export interface PlanApprovalsSummaryDto {
+  approved: PlanPersonRefDto[];
+  pending: PlanPersonRefDto[];
+  rejected: PlanPersonRefDto[];
+  total: number;
+  /** The version waits for my signature (and I may approve plans on the account). */
+  awaitingMe: boolean;
+}
+
 /** `GET /accounts/{a}/plans`, newest first. */
 export interface PlanListItemDto extends PlanSummaryDto {
   itemCount: number;
   itemsTotal: number;
+  /** Who sent the version for approval, with their name. */
+  submitter: PlanPersonRefDto | null;
+  approvals: PlanApprovalsSummaryDto;
 }
 
 export interface PlanTargetDto {
@@ -73,6 +94,8 @@ export interface PlanDetailDto extends PlanSummaryDto {
   items: PlanItemDto[];
   itemsTotal: number;
   unallocated: number;
+  /** Who sent the version for approval; not necessarily among the approvers. */
+  submitter: PlanPersonRefDto | null;
   approvals: PlanApprovalDto[];
   approvedCount: number;
   adherence: { total: number; tolerancePts: number; adherencePct: number | null } | null;
@@ -146,18 +169,20 @@ export interface RunItemDto {
 }
 
 export interface RunProgressDto {
-  /** Σ amounts of the items that are not skipped. */
+  /** Σ amounts of the items that are neither skipped nor paused. */
   planned: number;
   done: number;
   remaining: number;
   /** Σ amounts of the skipped items: plan money this month will not invest. */
   skipped: number;
-  /** Over the items that are not skipped, so a month can be at 100% and still not `completed`. */
+  /** Σ amounts of the paused items: on hold, not planned for the month. */
+  paused: number;
+  /** Over `planned`, so a month can be at 100% and still not `completed`. */
   pct: number;
   itemsDone: number;
-  /** Items that are not skipped. */
+  /** Items that are neither skipped nor paused. */
   itemsTotal: number;
-  /** Every item done and none skipped: the one definition of a completed month (also used by Statistiche). */
+  /** Every item done, none skipped or paused: the one definition of a completed month (also used by Statistiche). */
   completed: boolean;
   /** The month is over (or closed) and not `completed`: "sotto il piano". */
   underPlan: boolean;

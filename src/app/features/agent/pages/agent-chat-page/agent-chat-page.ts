@@ -1,5 +1,5 @@
 import { afterNextRender, ChangeDetectionStrategy, Component, DOCUMENT, inject, Injector, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { Chip } from '../../../../shared/ui/chip/chip';
 import { Icon } from '../../../../shared/ui/icon/icon';
@@ -36,6 +36,7 @@ export class AgentChatPage {
   private readonly injector = inject(Injector);
   private readonly agent = inject(AgentApi);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
 
   private threadId: string | null = null;
 
@@ -55,7 +56,19 @@ export class AgentChatPage {
   ];
 
   constructor() {
+    this.prefill();
     void this.load();
+  }
+
+  /**
+   * `/agent/chat?q=…` puts the question in the composer without sending it, so the person can edit it first. The
+   * parameter is then dropped from the URL, so going back here doesn't refill it.
+   */
+  private prefill(): void {
+    const q = this.route.snapshot.queryParamMap.get('q')?.trim();
+    if (!q) return;
+    this.draft.set(q);
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { q: null }, replaceUrl: true });
   }
 
   protected onMenu(action: ChatMenuAction): void {

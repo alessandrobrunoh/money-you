@@ -6,7 +6,7 @@ use api::domain::month;
 use axum::http::StatusCode;
 use chrono::{NaiveDate, TimeZone, Utc};
 use common::{Client, TestApp};
-use entity::{asset_categories, goal_funding_sources, goals};
+use entity::{asset_categories, audit_events, goal_funding_sources, goals};
 use rust_decimal::dec;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set};
 use serde_json::{Value, json};
@@ -322,6 +322,85 @@ async fn goal_with_funding_is_created_all_or_nothing() {
     let (status, goal) = c.post(&c.acct("/goals"), json!({ "name": "Y", "targetAmount": 100, "funding": [] })).await;
     assert_eq!(status, StatusCode::CREATED);
     assert!(goal["funding"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn deleting_a_goal_releases_its_funding_and_is_audited() {
+    let app = TestApp::new().await;
+    let c = app.register("Elimina").await;
+    let plan = active_plan(&app, &c).await;
+    let risparmio = item_id(&plan, "Risparmio Revolut");
+
+    let (status, goal) = c
+        .post(
+            &c.acct("/goals"),
+            json!({
+                "name": "Vacanza",
+                "targetAmount": 3000,
+                "savedAmount": 200,
+                "funding": [{ "planItemId": risparmio, "monthlyAmount": 150 }]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{goal}");
+    let goal_id = goal["id"].as_str().unwrap().to_owned();
+    let (status, _) =
+        c.post(&c.acct(&format!("/goals/{goal_id}/contributions")), json!({ "amount": 50, "note": "Extra" })).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // While it exists, the item has only 30 € free.
+    let (status, _) = c
+        .post(
+            &c.acct("/goals"),
+            json!({ "name": "Bici", "targetAmount": 900, "funding": [{ "planItemId": risparmio, "monthlyAmount": 180 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, body) = c.delete(&c.acct(&format!("/goals/{goal_id}"))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = c.get(&c.acct(&format!("/goals/{goal_id}"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        goal_funding_sources::Entity::find()
+            .filter(goal_funding_sources::Column::GoalId.eq(goal_id.parse::<Uuid>().unwrap()))
+            .all(&app.db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let event = audit_events::Entity::find()
+        .filter(audit_events::Column::Action.eq("goal.deleted"))
+        .filter(audit_events::Column::SubjectId.eq(goal_id.parse::<Uuid>().unwrap()))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .expect("audit event");
+    let before = event.before.unwrap();
+    assert_eq!(before["goal"]["name"], "Vacanza");
+    assert_eq!(before["releasedMonthly"], 150.0);
+    assert_eq!(before["contributions"], 1);
+
+    // The funding is free again: the whole item can go to another goal.
+    let (status, bici) = c
+        .post(
+            &c.acct("/goals"),
+            json!({ "name": "Bici", "targetAmount": 900, "funding": [{ "planItemId": risparmio, "monthlyAmount": 180 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{bici}");
+
+    // Archived goals can be deleted too; a deleted goal is gone (404), and so is another account's.
+    let bici_id = bici["id"].as_str().unwrap().to_owned();
+    let (status, _) = c.post(&c.acct(&format!("/goals/{bici_id}/archive")), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let other = app.register("Altro conto").await;
+    let (status, _) = other.delete(&other.acct(&format!("/goals/{bici_id}"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = c.delete(&c.acct(&format!("/goals/{bici_id}"))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = c.delete(&c.acct(&format!("/goals/{bici_id}"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
