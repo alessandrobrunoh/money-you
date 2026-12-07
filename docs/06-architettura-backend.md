@@ -412,6 +412,11 @@ famiglia e quelle legate a un conto dove ha `agent.use`; le conversazioni restan
   "cointestatario"), i nomi dei conti spariscono, ogni importo assoluto diventa una percentuale del totale del conto,
   email e id vengono tolti. La mappatura per rimettere i valori reali nella risposta non lascia il server. Senza
   `balance.view` gli importi non partono mai, qualunque sia la modalità.
+- **Spese in chat**: le domande su spese, uscite o budget ("Quanto ho speso questo mese?") ricevono le spese del mese
+  in corso contro il budget variabile, i giorni che restano e le voci principali con il loro tetto. I numeri sono
+  quelli di `GET budget/{month}` (stessa funzione), calcolati solo se la persona ha `account.view` e `balance.view`
+  sul conto; altrimenti il mock dice che non vede gli importi. Lo stesso riepilogo entra nel contesto inviato al
+  modello (sezione `budget`, con gli importi tolti in modalità anonima).
 - **`POST automations/parse`** (`{ text, accountId? }`): trasforma una frase in italiano in una bozza validata
   (`name`, `trigger`, `action`, `notify`, riepilogo QUANDO / FA / AVVISA, costo) senza salvare nulla; la persona la
   rivede e la salva con `POST automations`. Se il modello non risponde o la sua bozza non è valida, regole a parole

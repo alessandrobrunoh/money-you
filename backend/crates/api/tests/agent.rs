@@ -480,6 +480,50 @@ async fn chat_round_trip_answers_from_real_data() {
 }
 
 #[tokio::test]
+async fn chat_answers_spending_from_the_budget() {
+    let app = TestApp::new().await;
+    let mario = app.register("Mario").await;
+    seed_portfolio(&app, &mario).await;
+    let today = Utc::now().with_timezone(&chrono_tz::Europe::Rome).date_naive();
+    let month = today.format("%Y-%m").to_string();
+    let (status, _) = mario
+        .put(&mario.acct(&format!("/budget/{month}")), json!({"expectedIncome": 3000, "variableBudget": 1000}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, food) =
+        mario.post(&mario.acct("/budget/categories"), json!({"label": "Cibo e spesa", "monthlyCap": 400})).await;
+    let (_, fun) = mario.post(&mario.acct("/budget/categories"), json!({"label": "Svago", "monthlyCap": 100})).await;
+    for (amount, category) in [(312, Some(&food["id"])), (150, Some(&fun["id"])), (50, None)] {
+        let (status, body) = mario
+            .post(
+                &mario.acct("/expenses"),
+                json!({"day": today, "amount": amount, "description": "Spesa", "budgetCategoryId": category}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let (_, budget) = mario.get(&mario.acct(&format!("/budget/{month}"))).await;
+    assert_eq!(budget["totalSpent"], json!(512.0));
+    assert_eq!(budget["remainingBudget"], json!(488.0));
+
+    let (_, thread) = mario.post("/agent/threads", json!({})).await;
+    let path = format!("/agent/threads/{}/messages", thread["id"].as_str().unwrap());
+    let (status, ex) = mario.post(&path, json!({"content": "Quanto ho speso questo mese?"})).await;
+    assert_eq!(status, StatusCode::CREATED, "{ex}");
+    let content = ex["reply"]["content"].as_str().unwrap();
+    assert!(content.contains("hai speso € 512 su un budget di € 1.000 (51%)"), "{content}");
+    assert!(content.contains("restano € 488"), "{content}");
+    assert!(content.contains("Cibo e spesa € 312, 78% del tetto"), "{content}");
+    assert!(content.contains("Svago € 150, oltre il tetto di € 100"), "{content}");
+    assert!(content.contains("Senza categoria: € 50."), "{content}");
+    assert!(!content.contains("vale"), "not the portfolio value: {content}");
+
+    // Other questions about the month still get the portfolio summary.
+    let (_, ex) = mario.post(&path, json!({"content": "Come va il mese?"})).await;
+    assert!(ex["reply"]["content"].as_str().unwrap().contains("vale"), "{ex}");
+}
+
+#[tokio::test]
 async fn threads_are_private_to_their_person() {
     let app = TestApp::new().await;
     let mario = app.register("Mario").await;

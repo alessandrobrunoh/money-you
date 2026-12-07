@@ -24,6 +24,7 @@ mod categories;
 mod expenses;
 mod loans;
 mod month;
+pub use month::summary as month_summary;
 mod recurring;
 
 pub fn router() -> Router<AppState> {

@@ -147,6 +147,34 @@ pub struct PortfolioSnapshot {
     pub quotes_as_of: Option<DateTime<Utc>>,
 }
 
+/// This month's spending against the budget of the account in context, from the same summary as
+/// `GET /budget/{month}`. Only loaded when the caller may see amounts (`balance.view`), as the budget routes require.
+#[derive(Debug, Clone)]
+pub struct BudgetSnapshot {
+    /// First day of the month.
+    pub month: NaiveDate,
+    pub variable_budget: Decimal,
+    pub total_spent: Decimal,
+    pub remaining_budget: Decimal,
+    pub spent_pct: Decimal,
+    pub over_budget: bool,
+    pub days_in_month: u32,
+    pub days_passed: u32,
+    /// Budget categories with spending this month, most spent first.
+    pub categories: Vec<BudgetCategorySnapshot>,
+    pub uncategorized_spent: Decimal,
+}
+
+#[derive(Debug, Clone)]
+pub struct BudgetCategorySnapshot {
+    pub label: String,
+    pub spent: Decimal,
+    pub cap: Decimal,
+    pub used_pct: Decimal,
+    /// `ok`, `warning` or `over`.
+    pub status: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct NewsItem {
     pub title: String,
@@ -171,6 +199,8 @@ pub struct EngineContext {
     pub people: Vec<PersonRef>,
     pub autonomy: Autonomy,
     pub portfolio: Option<PortfolioSnapshot>,
+    /// The budget of the same account this month (`None` without an account or without `balance.view`).
+    pub budget: Option<BudgetSnapshot>,
     pub memory: Vec<String>,
     pub news: Vec<NewsItem>,
 }
@@ -771,6 +801,17 @@ fn mock_reply(req: &ChatRequest) -> ChatReply {
         );
     };
 
+    // Spending: answered from the month's budget, before "mese" sends the question to the portfolio summary.
+    if is_spending_question(&text) {
+        let content = match &ctx.budget {
+            Some(b) => spending_text(b),
+            None => format!(
+                "Non vedi gli importi di «{}», quindi non posso dirti quanto hai speso questo mese.",
+                p.account_name
+            ),
+        };
+        return reply(content.clone(), Some(json!({ "kind": "text", "text": content })));
+    }
     if ["scend", "croll", "calo", "perd", "dimezz"].iter().any(|k| text.contains(k)) {
         let pct = parse_percent(&text).unwrap_or(dec!(10)).min(dec!(100));
         return impact_reply(p, &text, pct, reply);
@@ -830,6 +871,77 @@ fn mock_reply(req: &ChatRequest) -> ChatReply {
             .into(),
         None,
     )
+}
+
+/// "Quanto ho speso?", "come va il budget", "le mie spese di questo mese"… Words are matched by their start, so
+/// "sospeso" (a paused item) is not spending.
+pub(super) fn is_spending_question(text: &str) -> bool {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| ["spes", "spend", "budget", "uscit"].iter().any(|k| w.starts_with(k)))
+}
+
+/// This month's spending against the variable budget and the categories that weigh most, with the numbers of
+/// `GET /budget/{month}` (`totalSpent`, `variableBudget`, `remainingBudget`, `spentPct`, `categories[].spent`).
+pub(super) fn spending_text(b: &BudgetSnapshot) -> String {
+    let month = month_name(b.month.month());
+    let days_left = b.days_in_month.saturating_sub(b.days_passed);
+    if b.total_spent.is_zero() {
+        return if b.variable_budget.is_zero() {
+            format!("A {month} non hai ancora registrato spese e non hai fissato un budget per le spese variabili.")
+        } else {
+            format!(
+                "A {month} non hai ancora registrato spese: il budget di {} è tutto da usare.",
+                fmt_eur(b.variable_budget)
+            )
+        };
+    }
+    let mut text = if b.variable_budget.is_zero() {
+        format!("A {month} hai speso {}; non hai fissato un budget per le spese variabili.", fmt_eur(b.total_spent))
+    } else if b.over_budget {
+        format!(
+            "A {month} hai speso {} su un budget di {}: l'hai superato di {}.",
+            fmt_eur(b.total_spent),
+            fmt_eur(b.variable_budget),
+            fmt_eur(b.total_spent - b.variable_budget)
+        )
+    } else {
+        let left = if days_left > 0 {
+            format!(", restano {} per {}", fmt_eur(b.remaining_budget), count(days_left as usize, "giorno", "giorni"))
+        } else {
+            format!(", ne restano {}", fmt_eur(b.remaining_budget))
+        };
+        format!(
+            "A {month} hai speso {} su un budget di {} ({}%){left}.",
+            fmt_eur(b.total_spent),
+            fmt_eur(b.variable_budget),
+            fmt_num(b.spent_pct, 0)
+        )
+    };
+    let top: Vec<String> = b
+        .categories
+        .iter()
+        .take(3)
+        .map(|c| {
+            let of_cap = if c.cap.is_zero() {
+                String::new()
+            } else if c.status == "over" {
+                format!(", oltre il tetto di {}", fmt_eur(c.cap))
+            } else {
+                format!(", {}% del tetto", fmt_num(c.used_pct, 0))
+            };
+            format!("{} {}{of_cap}", c.label, fmt_eur(c.spent))
+        })
+        .collect();
+    match top.len() {
+        0 => {}
+        1 => text.push_str(&format!(" La voce principale: {}.", top[0])),
+        _ => text.push_str(&format!(" Le voci principali: {}.", top.join("; "))),
+    }
+    if !b.uncategorized_spent.is_zero() {
+        text.push_str(&format!(" Senza categoria: {}.", fmt_eur(b.uncategorized_spent)));
+    }
+    text
 }
 
 fn impact_reply(
@@ -1087,6 +1199,58 @@ mod tests {
     }
 
     #[test]
+    fn spending_questions_are_told_apart() {
+        assert!(is_spending_question("Quanto ho speso questo mese?"));
+        assert!(is_spending_question("come va il budget"));
+        assert!(is_spending_question("Le mie spese di dicembre"));
+        assert!(!is_spending_question("Perché Bitcoin è sospeso?"));
+        assert!(!is_spending_question("Come va il mese?"));
+    }
+
+    #[test]
+    fn spending_text_reads_the_budget() {
+        let cat = |label: &str, spent, cap, used_pct, status: &str| BudgetCategorySnapshot {
+            label: label.into(),
+            spent,
+            cap,
+            used_pct,
+            status: status.into(),
+        };
+        let mut b = BudgetSnapshot {
+            month: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            variable_budget: dec!(1000),
+            total_spent: dec!(512),
+            remaining_budget: dec!(488),
+            spent_pct: dec!(51.2),
+            over_budget: false,
+            days_in_month: 31,
+            days_passed: 7,
+            categories: vec![
+                cat("Cibo", dec!(312), dec!(400), dec!(78), "warning"),
+                cat("Svago", dec!(150), dec!(100), dec!(150), "over"),
+            ],
+            uncategorized_spent: dec!(50),
+        };
+        assert_eq!(
+            spending_text(&b),
+            "A dicembre hai speso € 512 su un budget di € 1.000 (51%), restano € 488 per 24 giorni. \
+             Le voci principali: Cibo € 312, 78% del tetto; Svago € 150, oltre il tetto di € 100. \
+             Senza categoria: € 50."
+        );
+        b.total_spent = dec!(1200);
+        b.over_budget = true;
+        b.categories.truncate(1);
+        b.uncategorized_spent = Decimal::ZERO;
+        assert_eq!(
+            spending_text(&b),
+            "A dicembre hai speso € 1.200 su un budget di € 1.000: l'hai superato di € 200. \
+             La voce principale: Cibo € 312, 78% del tetto."
+        );
+        b.total_spent = Decimal::ZERO;
+        assert!(spending_text(&b).contains("non hai ancora registrato spese"));
+    }
+
+    #[test]
     fn mock_reply_refuses_to_move_money() {
         let ctx = EngineContext {
             now: Utc::now(),
@@ -1097,6 +1261,7 @@ mod tests {
             people: vec![],
             autonomy: Autonomy::Propose,
             portfolio: None,
+            budget: None,
             memory: vec![],
             news: vec![],
         };

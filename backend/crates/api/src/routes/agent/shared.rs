@@ -17,8 +17,8 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::engine::{
-    self, AgentEngine, Autonomy, CategorySnapshot, EngineContext, HoldingSnapshot, NewsItem, PersonRef,
-    PortfolioSnapshot, PrivacyMode, SuggestionDraft,
+    self, AgentEngine, Autonomy, BudgetCategorySnapshot, BudgetSnapshot, CategorySnapshot, EngineContext,
+    HoldingSnapshot, NewsItem, PersonRef, PortfolioSnapshot, PrivacyMode, SuggestionDraft,
 };
 use crate::{
     audit::{self, Actor},
@@ -457,17 +457,56 @@ pub async fn engine_context(
         .find(|(id, _)| *id == scope.person_id())
         .map_or_else(|| "titolare".to_owned(), |(_, p)| p.role.clone());
     let now = Utc::now();
+    let today = now.with_timezone(&household_tz(settings)).date_naive();
+    let budget = match account {
+        // The budget routes need `account.view` + `balance.view`: the agent sees the budget under the same rule.
+        Some((a, perms)) if perms.contains(&Permission::AccountView) && perms.contains(&Permission::BalanceView) => {
+            Some(budget_snapshot(db, a.id, month::start_of(today)).await?)
+        }
+        _ => None,
+    };
     Ok(EngineContext {
         now,
-        today: now.with_timezone(&household_tz(settings)).date_naive(),
+        today,
         tz: household_tz(settings),
         person_name: scope.hh.person.display_name.clone(),
         person_role,
         people: people.into_iter().map(|(_, p)| p).collect(),
         autonomy: autonomy(settings),
         portfolio,
+        budget,
         memory,
         news,
+    })
+}
+
+/// The month's budget as `GET /budget/{month}` computes it (`budget::month_summary`), trimmed for the engine.
+pub async fn budget_snapshot(db: &impl ConnectionTrait, account_id: Uuid, m: NaiveDate) -> ApiResult<BudgetSnapshot> {
+    let s = crate::routes::budget::month_summary(db, account_id, m).await?;
+    let mut categories: Vec<BudgetCategorySnapshot> = s
+        .categories
+        .into_iter()
+        .filter(|c| !c.spent.is_zero())
+        .map(|c| BudgetCategorySnapshot {
+            label: c.label,
+            spent: c.spent,
+            cap: c.cap,
+            used_pct: c.used_pct,
+            status: c.status.to_owned(),
+        })
+        .collect();
+    categories.sort_by_key(|c| std::cmp::Reverse(c.spent));
+    Ok(BudgetSnapshot {
+        month: m,
+        variable_budget: s.variable_budget,
+        total_spent: s.total_spent,
+        remaining_budget: s.remaining_budget,
+        spent_pct: s.spent_pct,
+        over_budget: s.over_budget,
+        days_in_month: s.days_in_month,
+        days_passed: s.days_passed,
+        categories,
+        uncategorized_spent: s.uncategorized_spent,
     })
 }
 
