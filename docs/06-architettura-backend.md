@@ -37,7 +37,7 @@ accanto alle route del modulo che possiede i dati.
 
 ## Schema
 
-Undici migrazioni: le prime otto una per contesto (`001_identity`, `002_household`, `003_catalog`, `004_portfolio`,
+Dodici migrazioni: le prime otto una per contesto (`001_identity`, `002_household`, `003_catalog`, `004_portfolio`,
 `005_plans`, `006_budget`, `007_goals`, `008_agent`), le successive aggiungono tabelle e colonne trasversali. Convenzioni:
 
 - chiavi `uuid` (generate dall'app come UUID v7), date e ore `timestamptz`;
@@ -252,6 +252,15 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `imports`, `imports/csv`, `imports/{id}`, `imports/{id}/confirm`, `imports/{id}/reject` | GET POST, POST, GET, POST, POST |
 | `taxes?year=` | GET |
 
+- **Categorie e ruoli**: le categorie sono dell'utente (chiave, nome, colore), ma ognuna ha un `role` che dice cosa
+  contiene: `cash` (liquidità, conti deposito), `equity` (azionario diversificato), `bond` (obbligazioni), `thematic`
+  (settori e temi), `crypto`, `trading`, `commodity` (oro, ETC), `real_estate`, `other`. Le regole che devono sapere
+  cosa c'è in una categoria leggono il ruolo, mai la chiave: la categoria di default di uno strumento (per ruolo,
+  preferendo la chiave indicata dal catalogo), le frasi delle automazioni ("se le crypto superano il 5%"), i default
+  di un conto nuovo (`domain/category.rs`). `GET`/`POST`/`PATCH categories` espongono e accettano `role`; senza `role`
+  il `POST` lo deduce da chiave e nome ("Obbligazioni" → `bond`, altrimenti `other`). La migrazione
+  `012_category_roles` ha assegnato i ruoli alle categorie esistenti con la stessa regola. Il ruolo compare anche in
+  `allocation.categories[]` del portafoglio e in `category` delle posizioni.
 - `portfolio/history?range=` accetta `1m`, `3m`, `1y` (default), `ytd` (dal 1° gennaio dell'anno in corso,
   Europe/Rome) e `all`.
 - `POST transactions` e `POST transactions/{id}/reverse` rispondono 201 con `{ transaction, holding }`: la transazione

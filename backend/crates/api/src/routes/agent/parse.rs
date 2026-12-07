@@ -4,7 +4,7 @@
 //! Recognised, in this order:
 //! - **price**: an instrument named in the text plus "scende/cala/sale del N%" (→ `move`, 24 h unless "in N ore")
 //!   or "sotto/sopra N €" (→ `below` / `above`);
-//! - **weight**: a category ("crypto", "liquidità", "etf", "tematici", "trading") plus "supera/oltre/si scosta
+//! - **weight**: a category, by its name or by words for its role ("crypto", "liquidità", "obbligazioni", "etf"…) plus "supera/oltre/si scosta
 //!   ... N%" (→ `weight_drift`; "supera il 5%" with a 3% target means a drift of 2 points);
 //! - **schedule**: "alle 8", "alle 18:30", weekdays, "ogni giorno/mattina/sera";
 //! - **news**: "notizia/notizie" ("importante" → high impact).
@@ -17,6 +17,7 @@ use rust_decimal::{Decimal, dec};
 use serde_json::{Value, json};
 
 use super::engine::{AutomationDraft, ParseRequest, numbers, parse_percent};
+use crate::domain::category;
 
 pub fn mock_parse(req: &ParseRequest) -> Option<AutomationDraft> {
     let t = req.text.to_lowercase();
@@ -93,19 +94,27 @@ fn hours_window(t: &str) -> Option<u32> {
 }
 
 fn weight_trigger(req: &ParseRequest, t: &str) -> Option<Value> {
-    const ALIASES: &[(&str, &[&str])] = &[
-        ("crypto", &["crypto", "cripto", "criptovalut"]),
-        ("liquidita", &["liquidità", "liquidita", "contanti", "cash"]),
-        ("etf-core", &["etf core", "etf"]),
-        ("tematici", &["tematic"]),
-        ("trading", &["trading"]),
+    // Roles in the order their words are tried: the generic "etf" of equity comes last, so "ETF tematici" is
+    // thematic.
+    const ROLE_ORDER: &[&str] = &[
+        category::CRYPTO,
+        category::CASH,
+        category::THEMATIC,
+        category::TRADING,
+        category::BOND,
+        category::COMMODITY,
+        category::REAL_ESTATE,
+        category::EQUITY,
     ];
     let pct = parse_percent(t)?;
-    let key = ALIASES
-        .iter()
-        .find(|(_, words)| contains_any(t, words))
-        .map(|(k, _)| (*k).to_owned())
-        .or_else(|| req.categories.iter().find(|c| word_in(t, &c.label)).map(|c| c.key.clone()))?;
+    // The category's own name first, then what it holds: the account's category with that role.
+    let key = req.categories.iter().find(|c| word_in(t, &c.label)).map(|c| c.key.clone()).or_else(|| {
+        ROLE_ORDER
+            .iter()
+            .filter(|role| contains_any(t, category::role_words(role)))
+            .find_map(|role| req.categories.iter().find(|c| c.role == *role))
+            .map(|c| c.key.clone())
+    })?;
     let drift_words = ["scost", "fuori target", "devia", "allontan"];
     let above_words = ["super", "oltre", "sopra", "più del", "piu del", "pesa"];
     let threshold = if contains_any(t, &drift_words) {
@@ -288,11 +297,33 @@ mod tests {
                 text: text.into(),
                 account_id: Some(Uuid::now_v7()),
                 instruments: vec![InstrumentRef { id: btc, name: "Bitcoin".into(), ticker: format!("BTC-{btc}") }],
-                categories: vec![CategoryRef {
-                    key: "crypto".into(),
-                    label: "Crypto".into(),
-                    target_pct: Some(dec!(3)),
-                }],
+                categories: vec![
+                    CategoryRef {
+                        key: "crypto".into(),
+                        label: "Crypto".into(),
+                        role: "crypto".into(),
+                        target_pct: Some(dec!(3)),
+                    },
+                    // User-made categories: only their role says what they hold.
+                    CategoryRef {
+                        key: "salvadanaio".into(),
+                        label: "Salvadanaio".into(),
+                        role: "cash".into(),
+                        target_pct: Some(dec!(30)),
+                    },
+                    CategoryRef {
+                        key: "core".into(),
+                        label: "Core".into(),
+                        role: "equity".into(),
+                        target_pct: Some(dec!(57)),
+                    },
+                    CategoryRef {
+                        key: "temi".into(),
+                        label: "Temi".into(),
+                        role: "thematic".into(),
+                        target_pct: Some(dec!(10)),
+                    },
+                ],
                 people: vec![],
             },
             btc,
@@ -336,7 +367,11 @@ mod tests {
         assert_eq!(d.trigger, json!({"type": "weight_drift", "thresholdPts": 2.0, "categoryKey": "crypto"}));
         assert_eq!(d.action, json!({"type": "suggest_rebalance"}));
         let (d, _) = parse("Se la liquidità si scosta di 4% dal target dimmelo");
-        assert_eq!(d.trigger, json!({"type": "weight_drift", "thresholdPts": 4.0, "categoryKey": "liquidita"}));
+        assert_eq!(d.trigger, json!({"type": "weight_drift", "thresholdPts": 4.0, "categoryKey": "salvadanaio"}));
+        let (d, _) = parse("Se gli ETF tematici superano il 12% avvisami");
+        assert_eq!(d.trigger, json!({"type": "weight_drift", "thresholdPts": 2.0, "categoryKey": "temi"}));
+        let (d, _) = parse("Se le azioni si scostano di 3% dal target avvisami");
+        assert_eq!(d.trigger["categoryKey"], "core");
     }
 
     #[test]

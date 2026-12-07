@@ -17,10 +17,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
-use super::{Access, constraint_conflict, ctx, invalid};
+use super::{Access, constraint_conflict, ctx, invalid, one_of};
 use crate::{
     audit,
     auth::AuthUser,
+    domain::category,
     error::{ApiError, ApiResult},
     state::AppState,
 };
@@ -46,11 +47,15 @@ pub struct CategoryDto {
     pub color: String,
     /// Display order, ascending.
     pub sort: i32,
+    /// What the category holds, for the rules that must not depend on the key: `cash`, `equity`, `bond`,
+    /// `thematic`, `crypto`, `trading`, `commodity`, `real_estate`, `other`.
+    #[schema(example = "equity")]
+    pub role: String,
 }
 
 impl From<asset_categories::Model> for CategoryDto {
     fn from(c: asset_categories::Model) -> Self {
-        Self { id: c.id, key: c.key, label: c.label, color: c.color, sort: c.sort }
+        Self { id: c.id, key: c.key, label: c.label, color: c.color, sort: c.sort, role: c.role }
     }
 }
 
@@ -70,6 +75,10 @@ pub struct CreateCategory {
     pub color: String,
     /// Defaults to last.
     pub sort: Option<i32>,
+    /// `cash`, `equity`, `bond`, `thematic`, `crypto`, `trading`, `commodity`, `real_estate`, `other`. When absent it
+    /// is guessed from the key and the label ("Obbligazioni" → `bond`, "Immobili" → `real_estate`, else `other`).
+    #[schema(example = "bond")]
+    pub role: Option<String>,
 }
 
 /// Category changes; absent fields are kept. The key cannot change.
@@ -84,6 +93,8 @@ pub struct UpdateCategory {
     #[schema(min_length = 1, max_length = 30)]
     pub color: Option<String>,
     pub sort: Option<i32>,
+    /// `cash`, `equity`, `bond`, `thematic`, `crypto`, `trading`, `commodity`, `real_estate`, `other`.
+    pub role: Option<String>,
 }
 
 fn is_slug(s: &str) -> bool {
@@ -143,7 +154,7 @@ pub(super) async fn list(
         (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
         (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
         (status = 409, description = "Esiste già una categoria con questa chiave", body = crate::openapi::ErrorResponse),
-        (status = 422, description = "Chiave, nome o colore non validi", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Chiave, nome, colore o ruolo non validi", body = crate::openapi::ErrorResponse),
     )
 )]
 pub(super) async fn create(
@@ -158,6 +169,13 @@ pub(super) async fn create(
     if !is_slug(key) {
         return Err(invalid("key", "Usa solo lettere minuscole, cifre, «-» o «_»"));
     }
+    let role = match req.role.as_deref() {
+        Some(r) => {
+            one_of("role", r, category::ROLES)?;
+            r.to_owned()
+        }
+        None => category::infer_role(key, req.label.trim()).to_owned(),
+    };
     let sort = match req.sort {
         Some(s) => s,
         None => {
@@ -175,6 +193,7 @@ pub(super) async fn create(
         label: Set(req.label.trim().to_owned()),
         color: Set(req.color.trim().to_owned()),
         sort: Set(sort),
+        role: Set(role),
     }
     .insert(&txn)
     .await
@@ -185,7 +204,7 @@ pub(super) async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-/// Rename, recolor or reorder an asset category.
+/// Rename, recolor, reorder or change the role of an asset category.
 #[utoipa::path(
     patch,
     path = "/accounts/{account_id}/categories/{id}",
@@ -202,7 +221,7 @@ pub(super) async fn create(
         (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
         (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
         (status = 404, description = "Conto o categoria non trovati", body = crate::openapi::ErrorResponse),
-        (status = 422, description = "Nome o colore non validi", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Nome, colore o ruolo non validi", body = crate::openapi::ErrorResponse),
     )
 )]
 pub(super) async fn update(
@@ -212,6 +231,9 @@ pub(super) async fn update(
     Json(req): Json<UpdateCategory>,
 ) -> ApiResult<Json<CategoryDto>> {
     req.validate()?;
+    if let Some(r) = req.role.as_deref() {
+        one_of("role", r, category::ROLES)?;
+    }
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     let existing = find(&state.db, account_id, id).await?;
     let before = CategoryDto::from(existing.clone());
@@ -224,6 +246,9 @@ pub(super) async fn update(
     }
     if let Some(s) = req.sort {
         am.sort = Set(s);
+    }
+    if let Some(r) = req.role {
+        am.role = Set(r);
     }
     let txn = state.db.begin().await?;
     let dto = CategoryDto::from(am.update(&txn).await?);

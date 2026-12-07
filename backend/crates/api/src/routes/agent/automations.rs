@@ -497,7 +497,7 @@ async fn parse_text(
             .await?
             .categories
             .into_iter()
-            .map(|c| CategoryRef { key: c.key, label: c.label, target_pct: c.target_pct })
+            .map(|c| CategoryRef { key: c.key, label: c.label, role: c.role, target_pct: c.target_pct })
             .collect(),
         None => vec![],
     };

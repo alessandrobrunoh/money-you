@@ -58,6 +58,9 @@ pub struct CategoryAllocation {
     pub key: String,
     pub label: String,
     pub color: String,
+    /// What the category holds (`cash`, `equity`, `bond`, `thematic`, `crypto`, `trading`, `commodity`,
+    /// `real_estate`, `other`): see `domain::category`.
+    pub role: String,
     pub value: Decimal,
     pub weight_pct: Decimal,
     pub target_pct: Option<Decimal>,
@@ -100,6 +103,7 @@ pub fn allocate(
                 key: c.key.clone(),
                 label: c.label.clone(),
                 color: c.color.clone(),
+                role: c.role.clone(),
                 value: money(value),
                 weight_pct: pct(weight),
                 target_pct: target.map(pct),
@@ -201,6 +205,7 @@ mod tests {
             label: key.into(),
             color: "primary".into(),
             sort: 0,
+            role: "other".into(),
         }
     }
 

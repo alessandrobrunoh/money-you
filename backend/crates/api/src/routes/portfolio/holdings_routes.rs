@@ -34,6 +34,7 @@ use crate::{
     audit,
     auth::AuthUser,
     domain::{
+        category,
         position::{HoldingKind, TxKind},
         valuation::{holding_cost, holding_value, money, pct, share_pct},
     },
@@ -63,6 +64,9 @@ pub struct CategoryRef {
     pub key: String,
     pub label: String,
     pub color: String,
+    /// See `AssetCategory.role`.
+    #[schema(example = "equity")]
+    pub role: String,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -268,6 +272,7 @@ impl Lookup {
                 key: c.key.clone(),
                 label: c.label.clone(),
                 color: c.color.clone(),
+                role: c.role.clone(),
             }),
             platform: h.platform_id.and_then(|p| self.platforms.get(&p)).cloned().map(Into::into),
             connection_id: h.connection_id,
@@ -330,20 +335,27 @@ async fn category_of(db: &impl ConnectionTrait, account_id: Uuid, id: Uuid) -> A
         .ok_or_else(|| invalid("categoryId", "Categoria non trovata"))
 }
 
-/// The account category for an instrument's `default_category` key.
+/// The account category an instrument goes to when none is chosen: one with the instrument's role (from the catalog's
+/// `default_category` key, else its kind), preferring the category whose key is that `default_category`, then the
+/// first in display order. Works with renamed or user-made categories, since only the role is matched.
 pub(super) async fn default_category(
     db: &impl ConnectionTrait,
     account_id: Uuid,
     instrument: &instruments::Model,
 ) -> ApiResult<Option<asset_categories::Model>> {
-    let Some(key) = instrument.default_category.as_deref() else {
-        return Ok(None);
-    };
-    Ok(asset_categories::Entity::find()
+    let role = category::instrument_role(instrument.default_category.as_deref(), &instrument.kind);
+    let candidates = asset_categories::Entity::find()
         .filter(asset_categories::Column::AccountId.eq(account_id))
-        .filter(asset_categories::Column::Key.eq(key))
-        .one(db)
-        .await?)
+        .filter(asset_categories::Column::Role.eq(role))
+        .order_by_asc(asset_categories::Column::Sort)
+        .all(db)
+        .await?;
+    let preferred = instrument.default_category.as_deref();
+    let by_key = candidates.iter().position(|c| Some(c.key.as_str()) == preferred);
+    Ok(match by_key {
+        Some(i) => candidates.into_iter().nth(i),
+        None => candidates.into_iter().next(),
+    })
 }
 
 // ---------- handlers ----------

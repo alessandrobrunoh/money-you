@@ -155,7 +155,7 @@ pub async fn insert(db: &impl ConnectionTrait, ctx: &mut Ctx<'_>) -> anyhow::Res
         ctx.accounts.insert(key, account.id);
         let categories =
             asset_categories::Entity::find().filter(asset_categories::Column::AccountId.eq(account.id)).all(db).await?;
-        for (cat_key, _, _) in setup::DEFAULT_CATEGORIES {
+        for (cat_key, ..) in setup::DEFAULT_CATEGORIES {
             let id = categories
                 .iter()
                 .find(|c| c.key == *cat_key)

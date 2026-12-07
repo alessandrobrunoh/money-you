@@ -106,6 +106,8 @@ pub enum Autonomy {
 pub struct CategorySnapshot {
     pub key: String,
     pub label: String,
+    /// `domain::category` role.
+    pub role: String,
     pub value: Decimal,
     pub weight_pct: Decimal,
     pub target_pct: Option<Decimal>,
@@ -212,6 +214,8 @@ pub struct InstrumentRef {
 pub struct CategoryRef {
     pub key: String,
     pub label: String,
+    /// `domain::category` role: sentences name what a category holds ("le crypto"), not its key.
+    pub role: String,
     pub target_pct: Option<Decimal>,
 }
 
@@ -1016,6 +1020,7 @@ mod tests {
         CategorySnapshot {
             key: key.into(),
             label: key.into(),
+            role: "other".into(),
             value,
             weight_pct: Decimal::ZERO,
             target_pct: Some(target),

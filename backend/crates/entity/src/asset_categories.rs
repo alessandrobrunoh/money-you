@@ -21,6 +21,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub color: String,
     pub sort: i32,
+    #[sea_orm(column_type = "Text")]
+    pub role: String,
     #[sea_orm(
         belongs_to,
         from = "account_id",

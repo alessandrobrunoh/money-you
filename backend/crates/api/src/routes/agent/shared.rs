@@ -328,6 +328,7 @@ pub async fn portfolio_snapshot(
         .map(|c| CategorySnapshot {
             key: c.key.clone(),
             label: c.label.clone(),
+            role: c.role.clone(),
             value: c.value,
             weight_pct: c.weight_pct,
             target_pct: c.target_pct,

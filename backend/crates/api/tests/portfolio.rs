@@ -163,6 +163,30 @@ async fn trade(user: &Client<'_>, holding: &Value, kind: &str, qty: f64, price: 
 // ---------- tests ----------
 
 #[tokio::test]
+async fn instruments_go_to_the_category_with_their_role() {
+    let app = TestApp::new().await;
+    let user = app.register("Roles").await;
+    // A bond has no default key: it goes to the account's category with the `bond` role, whatever its key.
+    let (status, _) = user
+        .post(
+            &user.acct("/categories"),
+            json!({ "key": "reddito-fisso", "label": "Reddito fisso", "color": "secondary", "role": "bond" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let btp =
+        instrument(&app, Seed { kind: "bond", regime: "government_bond", category: None, ..Default::default() }).await;
+    let b = security(&user, btp.id, 1.0, 100.0).await;
+    assert_eq!(b["category"]["key"], "reddito-fisso");
+    assert_eq!(b["category"]["role"], "bond");
+    // A thematic ETF lands in "tematici" through its default key's role.
+    let smh = instrument(&app, Seed { category: Some("tematici"), ..Default::default() }).await;
+    let s = security(&user, smh.id, 1.0, 100.0).await;
+    assert_eq!(s["category"]["key"], "tematici");
+    assert_eq!(s["category"]["role"], "thematic");
+}
+
+#[tokio::test]
 async fn buying_recomputes_the_average_price_and_overselling_is_refused() {
     let app = TestApp::new().await;
     let user = app.register("Avg Price").await;
@@ -171,6 +195,7 @@ async fn buying_recomputes_the_average_price_and_overselling_is_refused() {
     // Category comes from the instrument's default; the starting quantity becomes an opening buy.
     let h = security(&user, etf.id, 10.0, 100.0).await;
     assert_eq!(h["category"]["key"], "etf-core");
+    assert_eq!(h["category"]["role"], "equity");
     close(&h["quantity"], 10.0);
     close(&h["value"], 1200.0);
     close(&h["cost"], 1000.0);
@@ -519,12 +544,49 @@ async fn categories_crud_and_delete_conflicts() {
     let (status, list) = user.get(&user.acct("/categories")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list.as_array().unwrap().len(), 5);
+    let roles: Vec<(&str, &str)> =
+        list.as_array().unwrap().iter().map(|c| (c["key"].as_str().unwrap(), c["role"].as_str().unwrap())).collect();
+    assert_eq!(
+        roles,
+        [
+            ("liquidita", "cash"),
+            ("etf-core", "equity"),
+            ("tematici", "thematic"),
+            ("crypto", "crypto"),
+            ("trading", "trading")
+        ]
+    );
+
+    // An explicit role wins; an unknown one is a 422; PATCH changes it.
+    let (status, bonds) = user
+        .post(
+            &user.acct("/categories"),
+            json!({ "key": "reddito", "label": "Reddito fisso", "color": "secondary", "role": "bond" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{bonds}");
+    assert_eq!(bonds["role"], "bond");
+    let (status, body) =
+        user.post(&user.acct("/categories"), json!({ "key": "x", "label": "X", "color": "x", "role": "stocks" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body["error"]["details"]["role"].is_array());
+    let bonds_id = bonds["id"].as_str().unwrap();
+    let (status, patched) =
+        user.patch(&user.acct(&format!("/categories/{bonds_id}")), json!({ "role": "other" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(patched["role"], "other");
+    let (status, _) = user.patch(&user.acct(&format!("/categories/{bonds_id}")), json!({ "role": "nope" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = user.delete(&user.acct(&format!("/categories/{bonds_id}"))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 
     let (status, cat) = user
         .post(&user.acct("/categories"), json!({ "key": "immobili", "label": "Immobili", "color": "tertiary" }))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{cat}");
     assert_eq!(cat["sort"], 5);
+    // Without a role it is guessed from key and label.
+    assert_eq!(cat["role"], "real_estate");
     let (status, _) =
         user.post(&user.acct("/categories"), json!({ "key": "immobili", "label": "Doppia", "color": "x" })).await;
     assert_eq!(status, StatusCode::CONFLICT);

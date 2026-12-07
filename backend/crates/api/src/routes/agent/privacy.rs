@@ -390,6 +390,7 @@ mod tests {
                 categories: vec![CategorySnapshot {
                     key: "crypto".into(),
                     label: "Crypto".into(),
+                    role: "crypto".into(),
                     value: dec!(1000),
                     weight_pct: dec!(25),
                     target_pct: Some(dec!(50)),
