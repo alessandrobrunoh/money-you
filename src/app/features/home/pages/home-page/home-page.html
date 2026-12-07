@@ -2,7 +2,7 @@
   <a start class="account-chip" routerLink="/accounts/switch"
      [attr.aria-label]="'Conto ' + household.activeAccount().name + ', cambia conto'">
     <mu-avatar [initials]="household.activeAccount().initials" shape="cookie" tone="tertiary" [size]="32" />
-    <span class="mu-title-s">{{ household.activeAccount().name }}</span>
+    <span class="mu-title-s account-name">{{ household.activeAccount().name }}</span>
     <mu-icon name="arrow_drop_down" [size]="20" class="mu-text-variant" />
   </a>
   <button
@@ -18,6 +18,7 @@
       <span class="bell-dot" aria-hidden="true"></span>
     }
   </span>
+  <mu-profile-menu />
 </mu-top-app-bar>
 
 <mu-page fab>

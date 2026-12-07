@@ -15,6 +15,7 @@ import { Media } from '../../../../shared/ui/media/media';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { ProfileMenu } from '../../../settings/components/profile-menu/profile-menu';
 import { AccountCards } from '../../components/account-cards/account-cards';
 import { AllocationCard } from '../../components/allocation-card/allocation-card';
 import { maskAmount } from '../../components/mask';
@@ -44,6 +45,7 @@ const ACCOUNT_CARDS = 3;
     Media,
     Page,
     PlanCard,
+    ProfileMenu,
     QuickLinks,
     RouterLink,
     SectionHeader,
