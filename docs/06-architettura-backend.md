@@ -350,6 +350,16 @@ famiglia e quelle legate a un conto dove ha `agent.use`; le conversazioni restan
   rivede e la salva con `POST automations`. Se il modello non risponde o la sua bozza non è valida, regole a parole
   chiave riconoscono prezzi ("scende del 5%", "sotto 80 €"), pesi di categoria, orari e notizie; una frase non
   capita è un 422.
+- **Esecuzioni** (`GET runs/{id}`): `durationMs` è `finishedAt − startedAt` ma mai meno della somma dei
+  `durationMs` dei passi (il motore deterministico dichiara i passi senza aspettarli). Date e ore scritte nei testi
+  dei passi e dei report usano il fuso della famiglia (`agent_settings.timezone`); i campi `startedAt`/`finishedAt`
+  restano istanti RFC 3339 da formattare sul client.
+- **Report** (`GET reports/{id}`): il `body` ha una forma comune descritta in OpenAPI (`AgentReportBody`).
+  `summary` è sempre una lista di frasi brevi, una per riga, per ogni tipo di report (i report salvati con una
+  stringa arrivano come lista di un elemento); le righe "Cosa fare" (`actions`) sono oggetti `{ text, icon, tone,
+  action?: { label, link } }` e le notizie (`news`) hanno sempre `meta` e `impact` (`Impatto alto/medio/basso`). Il
+  briefing mensile usa invece `actions` come schede con `id`, `title`, `body`, `cta`. I testi generati concordano il
+  numero in italiano ("1 notizia", "2 notizie").
 - **Sveglie**: ore di silenzio e limiti giornalieri si valutano nel fuso della famiglia (`agent_settings.timezone`,
   default Europe/Rome). Il job `agent-wakes` le esegue; una sveglia non eseguita diventa `skipped` e il motivo
   (pausa, ore di silenzio, limite, budget, …) va nel registro come `agent.wake_skipped`.

@@ -429,12 +429,7 @@ pub(super) fn mock_run(req: &RunRequest) -> RunOutcome {
                         .iter()
                         .map(|c| format!("{} {}", c.label, fmt_pts(c.deviation_pts.unwrap_or_default())))
                         .collect();
-                    format!(
-                        "{} {} fuori target ({})",
-                        off.len(),
-                        if off.len() == 1 { "categoria" } else { "categorie" },
-                        list.join(", ")
-                    )
+                    format!("{} fuori target ({})", count(off.len(), "categoria", "categorie"), list.join(", "))
                 };
                 summary.push(format!("Aderenza al piano {}%: {offs}.", fmt_num(adh, 0)));
                 format!("Aderenza {}% · tolleranza ±{} pt · {offs}", fmt_num(adh, 0), fmt_num(p.tolerance_pts, 1))
@@ -452,7 +447,7 @@ pub(super) fn mock_run(req: &RunRequest) -> RunOutcome {
     let news_detail = if ctx.news.is_empty() {
         "Nessuna notizia sui tuoi strumenti".to_owned()
     } else {
-        format!("{} notizie sui tuoi strumenti, {high} ad alto impatto", ctx.news.len())
+        format!("{} sui tuoi strumenti, {high} ad alto impatto", count(ctx.news.len(), "notizia", "notizie"))
     };
     steps.push(step("Ha letto le notizie", news_detail, 1_800 + 600 * ctx.news.len().min(5) as i32));
     let sources: Vec<SourceDraft> = ctx
@@ -462,7 +457,7 @@ pub(super) fn mock_run(req: &RunRequest) -> RunOutcome {
         .map(|n| SourceDraft { title: n.title.clone(), url: Some(n.url.clone()), publisher: Some(n.publisher.clone()) })
         .collect();
     if high > 0 {
-        summary.push(format!("{high} notizie ad alto impatto su strumenti che hai."));
+        summary.push(format!("{} ad alto impatto sui tuoi strumenti.", count(high, "notizia", "notizie")));
     }
 
     // 5. Decision
@@ -501,7 +496,11 @@ pub(super) fn mock_run(req: &RunRequest) -> RunOutcome {
             let body: Vec<&str> = conclusion.split(". ").take(lines as usize).collect();
             notification =
                 Some(NotificationDraft { title: a.name.clone(), body: body.join(". "), link: Some("/agent".into()) });
-            steps.push(step("Ha preparato la notifica", format!("Massimo {lines} righe"), 100));
+            steps.push(step(
+                "Ha preparato la notifica",
+                format!("Al massimo {}", count(lines as usize, "riga", "righe")),
+                100,
+            ));
         }
     }
 
@@ -584,7 +583,7 @@ fn conclusion_text(ctx: &EngineContext, off: &[&CategorySnapshot], high_news: us
         (None, _) => parts.push("Nessun piano attivo da seguire".into()),
     }
     if high_news > 0 {
-        parts.push(format!("{high_news} notizie ad alto impatto da leggere"));
+        parts.push(format!("{} ad alto impatto da leggere", count(high_news, "notizia", "notizie")));
     } else {
         parts.push("Nessuna notizia che cambi il piano".into());
     }
@@ -617,18 +616,36 @@ fn report_draft(
     } else {
         format!("{title}: {} da riallineare", off.iter().map(|c| c.label.as_str()).collect::<Vec<_>>().join(", "))
     };
-    let news: Vec<Value> = ctx
-        .news
-        .iter()
-        .take(5)
-        .map(|n| json!({ "title": n.title, "publisher": n.publisher, "url": n.url, "level": n.level, "direction": n.direction }))
-        .collect();
-    let actions: Vec<String> = if off.is_empty() {
-        vec!["Niente da comprare o vendere.".into()]
+    let news: Vec<Value> = ctx.news.iter().take(5).map(report_news).collect();
+    let mut actions = Vec::new();
+    if off.is_empty() {
+        actions.push(report_action("Niente da comprare o vendere oggi.", "check", "success", None));
     } else {
-        vec!["Indirizza i prossimi versamenti verso le categorie sotto target.".into()]
-    };
-    let body = json!({ "summary": summary, "kpis": kpis, "news": news, "actions": actions });
+        let under: Vec<&str> = off
+            .iter()
+            .filter(|c| c.deviation_pts.is_some_and(|d| d < Decimal::ZERO))
+            .map(|c| c.label.as_str())
+            .collect();
+        let text = if under.is_empty() {
+            "Rallenta i versamenti sulle categorie sopra target, senza vendere.".to_owned()
+        } else {
+            format!("Indirizza i prossimi versamenti verso {}, sotto target.", under.join(", "))
+        };
+        actions.push(report_action(&text, "savings", "primary", Some(("Ribilancia", "/plans/rebalance"))));
+    }
+    let high = ctx.news.iter().filter(|n| n.level == "high").count();
+    if high > 0 {
+        let text = if high == 1 {
+            "Leggi la notizia ad alto impatto.".to_owned()
+        } else {
+            format!("Leggi le {high} notizie ad alto impatto.")
+        };
+        actions.push(report_action(&text, "article", "warning", Some(("Notizie", "/agent/news"))));
+    }
+    let mut body = json!({ "summary": summary, "kpis": kpis, "news": news, "actions": actions });
+    if let Some(adherence) = ctx.portfolio.as_ref().and_then(|p| p.adherence_pct) {
+        body["adherence"] = json!(adherence);
+    }
     let prediction = match (kind, ctx.portfolio.as_ref().and_then(|p| p.adherence_pct)) {
         ("weekly" | "briefing", Some(adh)) => {
             let floor = (adh - dec!(5)).max(Decimal::ZERO);
@@ -644,6 +661,47 @@ fn report_draft(
         _ => None,
     };
     (ReportDraft { kind: kind.into(), title, period_start: start, period_end: end, body }, prediction)
+}
+
+/// A "Cosa fare" row of a report body (`AgentReportAction` in OpenAPI): text, icon, tone and an optional link.
+pub fn report_action(text: &str, icon: &str, tone: &str, link: Option<(&str, &str)>) -> Value {
+    let mut row = json!({ "text": text, "icon": icon, "tone": tone });
+    if let Some((label, link)) = link {
+        row["action"] = json!({ "label": label, "link": link });
+    }
+    row
+}
+
+/// A news row of a report body (`AgentReportNews` in OpenAPI): the pill under the title says the impact.
+pub fn report_news(n: &NewsItem) -> Value {
+    let impact = match n.level.as_str() {
+        "high" => "Impatto alto",
+        "medium" => "Impatto medio",
+        _ => "Impatto basso",
+    };
+    let (icon, tone) = match (n.direction.as_str(), n.level.as_str()) {
+        ("negative", "high") => ("trending_down", "error"),
+        ("negative", _) => ("trending_down", "warning"),
+        ("positive", _) => ("trending_up", "success"),
+        _ => ("article", "secondary"),
+    };
+    let meta = if n.instruments.is_empty() {
+        n.publisher.clone()
+    } else {
+        format!("{} · {}", n.publisher, n.instruments.join(", "))
+    };
+    json!({
+        "title": n.title,
+        "meta": meta,
+        "icon": icon,
+        "tone": tone,
+        "impact": impact,
+        "impactTone": tone,
+        "url": n.url,
+        "publisher": n.publisher,
+        "level": n.level,
+        "direction": n.direction,
+    })
 }
 
 fn month_name(m: u32) -> &'static str {
@@ -724,9 +782,14 @@ fn mock_reply(req: &ChatRequest) -> ChatReply {
     }
     if text.contains("riassunto") || text.contains("mese") || text.contains("come va") {
         let mut content = if p.show_amounts {
-            format!("«{}» vale {} su {} posizioni.", p.account_name, fmt_eur(p.total), p.holdings.len())
+            format!(
+                "«{}» vale {} su {}.",
+                p.account_name,
+                fmt_eur(p.total),
+                count(p.holdings.len(), "posizione", "posizioni")
+            )
         } else {
-            format!("«{}» ha {} posizioni.", p.account_name, p.holdings.len())
+            format!("«{}» ha {}.", p.account_name, count(p.holdings.len(), "posizione", "posizioni"))
         };
         match p.adherence_pct {
             Some(a) => content.push_str(&format!(" Aderenza al piano {}%.", fmt_num(a, 0))),
@@ -826,7 +889,7 @@ fn allocation_reply(
             "intro": "Per tornare in linea senza vendere nulla:",
             "rows": rows,
             "score": format!("Aderenza {} → {}", fmt_num(before, 0), fmt_num(after, 0)),
-            "context": format!("{} posizioni · target del piano attivo", p.holdings.len()),
+            "context": format!("{} · target del piano attivo", count(p.holdings.len(), "posizione", "posizioni")),
         })),
     )
 }

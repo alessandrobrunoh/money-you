@@ -314,6 +314,11 @@ async fn automations_validate_their_rule_and_run_through_the_engine() {
     let (status, report) = mario.get(&format!("/agent/reports/{report_id}")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(report["predictions"].as_array().unwrap().len(), 1);
+    // One body shape: the summary is a list of lines, every "Cosa fare" row has a text.
+    let summary = report["body"]["summary"].as_array().unwrap();
+    assert!(!summary.is_empty() && summary.iter().all(|l| l.as_str().is_some_and(|s| !s.is_empty())), "{report}");
+    let actions = report["body"]["actions"].as_array().unwrap();
+    assert!(actions.iter().all(|a| a["text"].as_str().is_some_and(|t| !t.is_empty())), "{report}");
     let (status, read) = mario.post(&format!("/agent/reports/{report_id}/read"), json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(read["read"], true);

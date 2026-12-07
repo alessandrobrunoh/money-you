@@ -338,7 +338,7 @@ async fn articles(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()
         ),
         (
             "btc-slide",
-            "Bitcoin slides as traders lock in gains",
+            "Bitcoin scende: i trader incassano i guadagni",
             "Prese di profitto dopo il massimo di novembre, nessuna notizia negativa specifica.",
             "Reuters",
             TODAY,
@@ -581,7 +581,7 @@ async fn runs(
             ("Si è riprogrammato", "Ricontrolla alle 16:00 se scende sotto 88.000 €".into(), 100),
         ],
         &[
-            ("Bitcoin slides as traders lock in gains", "https://news.demo.money-you.app/2026-12-06/btc-slide", "Reuters"),
+            ("Bitcoin scende: i trader incassano i guadagni", "https://news.demo.money-you.app/2026-12-06/btc-slide", "Reuters"),
             ("Liquidazioni da 400 milioni sui futures crypto", "https://news.demo.money-you.app/2026-12-06/liquidations", "CoinDesk"),
             ("Cripto, perché scendono oggi", "https://news.demo.money-you.app/2026-12-06/crypto-why", "Il Sole 24 Ore"),
         ]).await?;
@@ -641,9 +641,11 @@ async fn reports(
         "yesterdayPct": n.yesterday_pct,
         "weekPct": week_pct,
         "adherence": adherence,
-        "summary": format!(
-            "Borse chiuse nel weekend: gli ETF restano ai prezzi di venerdì. Bitcoin è a {} €. Nessun asset si è mosso abbastanza da cambiare il tuo piano.",
-            it(dec!(91500))),
+        "summary": [
+            "Borse chiuse nel weekend: gli ETF restano ai prezzi di venerdì.",
+            format!("Bitcoin è a {} €.", it(dec!(91500))),
+            "Nessun asset si è mosso abbastanza da cambiare il tuo piano."
+        ],
         "news": [
             {"title": "Semiconduttori: nuovi limiti all'export verso la Cina", "meta": "Semiconduttori · 3% del piano",
              "icon": "memory", "tone": "warning", "impact": "Impatto medio", "impactTone": "warning"},
@@ -681,7 +683,7 @@ async fn reports(
         (date(2026, 12, 5), date(2026, 12, 5)),
         "Sabato tranquillo, nessuna azione",
         json!({"meta": "Scritto dall'agente · sab 5 dic, 07:00 · 39 s", "adherence": adherence,
-               "summary": "Mercati chiusi, crypto stabili. Nessuna azione sul piano.", "news": [], "actions": []}),
+               "summary": ["Mercati chiusi, crypto stabili.", "Nessuna azione sul piano."], "news": [], "actions": []}),
         ts(date(2026, 12, 5), 7, 1),
         true,
     )
@@ -765,7 +767,7 @@ async fn reports(
     report(db, ctx, None, "special", 7, (date(2026, 11, 28), date(2026, 11, 28)),
         "Cosa significherebbe un taglio BCE",
         json!({"title": "Cosa significherebbe un taglio BCE",
-               "summary": "Un taglio di 25 pb ridurrebbe di circa 5 € l'anno gli interessi del Risparmio Revolut; obiettivi invariati."}),
+               "summary": ["Un taglio di 25 pb ridurrebbe di circa 5 € l'anno gli interessi del Risparmio Revolut.", "Gli obiettivi restano invariati."]}),
         ts(date(2026, 11, 28), 12, 0), true).await?;
 
     let crypto_weight = n.weight("crypto");
