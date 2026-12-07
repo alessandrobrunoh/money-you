@@ -18,13 +18,14 @@ import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { ProfileMenu } from '../../../settings/components/profile-menu/profile-menu';
 import { AccountCards } from '../../components/account-cards/account-cards';
 import { AllocationCard } from '../../components/allocation-card/allocation-card';
+import { BudgetCard } from '../../components/budget-card/budget-card';
 import { maskAmount } from '../../components/mask';
 import { PlanCard } from '../../components/plan-card/plan-card';
 import { QuickLinks } from '../../components/quick-links/quick-links';
 import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 import { WealthHero } from '../../components/wealth-hero/wealth-hero';
 import { HomeApi } from '../../data/home-api';
-import { ACCOUNT_CARD_SHAPE, HOME_QUICK_LINKS, HomeAccountCard, PlanAction } from '../../data/home.models';
+import { ACCOUNT_CARD_SHAPE, HOME_QUICK_LINKS, HomeAccountCard, PLAN_ACTION_LINK, PlanAction } from '../../data/home.models';
 import { SuggestionsApi, applyLabel } from '../../data/suggestions-api';
 
 /** How many accounts fit in the "I tuoi conti" row. */
@@ -37,6 +38,7 @@ const ACCOUNT_CARDS = 3;
     AccountCards,
     AllocationCard,
     Avatar,
+    BudgetCard,
     Card,
     Fab,
     Icon,
@@ -83,13 +85,9 @@ export class HomePage {
     return shown.map((a) => ({
       accountId: a.id,
       shape: ACCOUNT_CARD_SHAPE[a.kind] ?? 'circle',
-      link: a.kind === 'child' ? `/accounts/child/${a.id}` : '/accounts/switch',
+      // a child account opens its page; the active one the switcher; any other switches on tap
+      link: a.kind === 'child' ? `/accounts/child/${a.id}` : a.id === activeId ? '/accounts/switch' : '',
     }));
-  });
-
-  protected readonly allocationLink = computed(() => {
-    const key = this.portfolio.outOfTarget()[0]?.id ?? this.portfolio.categories()[0]?.id;
-    return key ? `/home/allocation/${key}` : '/home/categories';
   });
 
   // ----- Agent suggestion under the out-of-target rows -----
@@ -111,7 +109,7 @@ export class HomePage {
   });
 
   protected readonly familyAction = computed(() =>
-    maskAmount(`Famiglia ${formatEuro(this.household.familyTotal())}`, this.hidden()),
+    maskAmount(`Tutta la famiglia ${formatEuro(this.household.familyTotal())}`, this.hidden()),
   );
 
   protected readonly bellLabel = computed(() => {
@@ -120,11 +118,7 @@ export class HomePage {
   });
 
   protected onPlanAction(action: PlanAction): void {
-    if (action === 'edit') {
-      void this.router.navigateByUrl('/plans/targets');
-    } else {
-      void this.router.navigateByUrl('/plans/monthly');
-    }
+    void this.router.navigateByUrl(PLAN_ACTION_LINK[action]);
   }
 
   protected async onSuggestion(action: 'ignore' | 'apply'): Promise<void> {

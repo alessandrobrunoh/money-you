@@ -4,7 +4,7 @@ import { Icon } from '../../../../shared/ui/icon/icon';
 import { Shape } from '../../../../shared/ui/shape/shape';
 import { QuickLink } from '../../data/home.models';
 
-/** 2.1 "Quick Links": 56px expressive shapes with a label (Statistiche, Rischio, Mercati, Tasse). */
+/** 2.1 "Quick Links": 56px expressive shapes with a label, three per row (Budget, Costi fissi, Tasse, Statistiche…). */
 @Component({
   selector: 'mu-quick-links',
   imports: [Icon, RouterLink, Shape],
@@ -26,12 +26,15 @@ import { QuickLink } from '../../data/home.models';
       width: 100%;
     }
     nav {
-      display: flex;
-      justify-content: space-between;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      justify-items: center;
+      row-gap: 16px;
       padding: 4px 0;
     }
     .link {
-      width: 80px;
+      width: 88px;
+      min-height: 48px;
       display: flex;
       flex-direction: column;
       align-items: center;

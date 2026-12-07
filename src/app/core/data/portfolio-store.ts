@@ -3,8 +3,14 @@ import { Injectable, computed, inject } from '@angular/core';
 import { api } from '../api/api-client';
 import { SessionService } from '../auth/session';
 import { AssetCategory, CategoryId } from '../models/finance';
+import { formatNumber } from '../../shared/format/format';
 import { categoryColor } from './category-colors';
 import { HistoryDto, HoldingDto, PortfolioSummaryDto } from './portfolio.models';
+
+/** Plan adherence as the server gives it, one decimal when it has one: "94,2", "94" (never rounded to "94" from 94,2). */
+export function formatAdherence(value: number): string {
+  return formatNumber(value, { decimals: Number.isInteger(value) ? 0 : 1 });
+}
 
 /**
  * Portfolio of the active account from the API (`/accounts/{id}/portfolio`, `/holdings`, `/portfolio/history`).
@@ -39,18 +45,16 @@ export class PortfolioStore {
 
   readonly totalValue = computed(() => this.summary()?.total ?? 0);
 
-  /** Change over the last ~30 days, from the history series. */
-  readonly monthDelta = computed(() => {
-    const points = this.historyData()?.points ?? [];
-    if (points.length < 2) return 0;
-    const last = points[points.length - 1];
-    const cutoff = new Date(last.day);
-    cutoff.setDate(cutoff.getDate() - 30);
-    const base = [...points].reverse().find((p) => new Date(p.day) <= cutoff) ?? points[0];
-    return Math.round((last.totalValue - base.totalValue) * 100) / 100;
-  });
+  /**
+   * This calendar month as the server defines it (`summary.month`): `change` includes new money, `gain` is market
+   * only. `null` before the first month has closed. Never recompute it from the history: that is a rolling window.
+   */
+  readonly month = computed(() => this.summary()?.month ?? null);
 
-  /** Plan adherence score 0–100 ("94 aderenza"); 0 when there is no active plan. */
+  /** Change since the start of the month, deposits included (`summary.month.change`); 0 when not available. */
+  readonly monthDelta = computed(() => this.month()?.change ?? 0);
+
+  /** Plan adherence 0–100 with one decimal ("94,2"); 0 when there is no active plan. */
   readonly adherence = computed(() => this.summary()?.adherencePct ?? 0);
   /** Same as `adherence`, but `null` when there is no active plan, so screens can show "—" instead of 0. */
   readonly adherenceScore = computed(() => this.summary()?.adherencePct ?? null);
@@ -63,9 +67,12 @@ export class PortfolioStore {
       categoryId: c.categoryId,
       label: c.label,
       color: categoryColor(c.color),
+      role: c.role,
       value: c.value,
       actualPct: c.weightPct,
       targetPct: c.targetPct ?? 0,
+      hasTarget: c.targetPct !== null,
+      deviationPts: c.deviationPts,
       positions: counts.get(c.categoryId) ?? 0,
     }));
   });

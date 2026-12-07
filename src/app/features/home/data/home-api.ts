@@ -54,7 +54,8 @@ export class HomeApi {
   /** Morning report teaser; `null` when the agent has not written one yet. */
   readonly morningReport = computed<HomeMorningReport | null>(() => {
     const r = this.latestMorning();
-    if (!r) return null;
+    // The report is about one account: don't show Personale's report on Cointestato.
+    if (!r || (r.accountId && r.accountId !== this.accountId())) return null;
     const today = new Date().toISOString().slice(0, 10);
     const fresh = !r.read && r.createdAt.slice(0, 10) === today;
     const news = this.morningRes.hasValue() ? (this.morningRes.value().body.news?.length ?? 0) : null;
