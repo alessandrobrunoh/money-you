@@ -31,14 +31,20 @@ function withToken(req: HttpRequest<unknown>, token: string | null): HttpRequest
 }
 
 /**
- * Adds `Authorization: Bearer` to API calls. On a 401 it refreshes the tokens once (shared across concurrent
- * requests) and retries; if that fails the session expires and the app goes back to the login page.
+ * Adds `Authorization: Bearer` to API calls. A token known to be expired is refreshed before the call, so reopening
+ * the app after a while does not log a 401 for `/auth/me`. On a 401 it still refreshes once (shared across
+ * concurrent requests) and retries; if that fails the session expires and the app goes back to the login page.
  */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   if (!isApi(req) || isPublic(req)) return next(req);
   const session = inject(SessionService);
 
-  return next(withToken(req, session.accessToken())).pipe(
+  // A failed early refresh falls through to the normal path: the 401 below ends the session as before.
+  const send = session.accessTokenStale()
+    ? from(session.refresh()).pipe(switchMap(() => next(withToken(req, session.accessToken()))))
+    : next(withToken(req, session.accessToken()));
+
+  return send.pipe(
     catchError((err: unknown) => {
       if (!(err instanceof HttpErrorResponse) || err.status !== 401) return throwError(() => err);
       return from(session.refresh()).pipe(
