@@ -374,7 +374,9 @@ pub async fn insert_versions(db: &impl ConnectionTrait, ctx: &mut Ctx<'_>) -> an
             based_on_id: Set(based_on),
             created_by: Set(Some(ctx.person(v.author)?)),
             created_at: Set(at(v.created, 21, 0)),
-            ..Default::default()
+            // Every version past the draft was sent for approval by its author, right after writing it.
+            submitted_by: Set(if v.status == "draft" { None } else { Some(ctx.person(v.author)?) }),
+            submitted_at: Set((v.status != "draft").then(|| at(v.created, 21, 0))),
         }
         .insert(db)
         .await?;

@@ -404,6 +404,33 @@ async fn key_numbers_agree_across_endpoints() {
     assert_eq!(p["completed"], false);
 }
 
+/// "Famiglia 2027" on the joint account: the list says who proposed it and that Mamma has to sign.
+#[tokio::test]
+async fn pending_joint_plan_names_its_submitter_in_the_list() {
+    let app = seeded().await;
+    let household = demo_household(&app.db).await;
+    let joint = account_id(&app.db, household, "Cointestato").await;
+    let mut lists = Vec::new();
+    for email in [OWNER_EMAIL, MAMMA_EMAIL] {
+        let (_, tokens) = login(&app, email, DEMO_PASSWORD).await;
+        let token = tokens["accessToken"].as_str().unwrap().to_owned();
+        let (status, list) = app.send(Method::GET, &format!("/accounts/{joint}/plans"), Some(&token), None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        lists.push(list);
+    }
+    let pending = |list: &Value| -> Value {
+        list.as_array().unwrap().iter().find(|p| p["name"] == "Famiglia 2027").cloned().expect("Famiglia 2027")
+    };
+    let (papa_view, mamma_view) = (pending(&lists[0]), pending(&lists[1]));
+    assert_eq!(papa_view["status"], "pending_approval");
+    assert_eq!(papa_view["submitter"]["id"], papa_view["submittedBy"]);
+    assert!(papa_view["submitter"]["displayName"].as_str().is_some_and(|n| !n.is_empty()));
+    assert_eq!(papa_view["approvals"]["approved"][0]["id"], papa_view["submittedBy"]);
+    assert_eq!(papa_view["approvals"]["pending"][0]["displayName"], "Mamma");
+    assert_eq!(papa_view["approvals"]["awaitingMe"], false);
+    assert_eq!(mamma_view["approvals"]["awaitingMe"], true);
+}
+
 /// Report bodies: titles are wording only (amounts in their own fields), labels are full words, and every morning
 /// report has its `meta` line and both market returns.
 #[tokio::test]

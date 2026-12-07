@@ -329,7 +329,12 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `monthly-runs/{run}/skip-remaining` | POST |
 | `rebalance/preview`, `rebalance/apply` | POST, POST |
 
-L'invio registra chi ha inviato (`submitted_by`/`submitted_at`) e solo lui può ritirare la versione.
+L'invio registra chi ha inviato (`submitted_by`/`submitted_at`) e solo lui può ritirare la versione. Lista e
+dettaglio espongono `submittedBy` (id) e `submitter` (`{ id, displayName, initials, color }`), anche quando chi ha
+inviato non è tra i firmatari. Ogni voce di `GET plans` porta anche `approvals`, il riepilogo delle firme
+(`approved`, `pending`, `rejected` come persone, `total`, `awaitingMe`): `awaitingMe` vale se la versione è
+`pending_approval`, la decisione di chi chiama è ancora `pending` e ha `plan.approve`, così il client non chiede il
+dettaglio di ogni piano per sapere cosa deve firmare.
 
 **Piano del mese**: `PATCH monthly-runs/{run}/items/{id}` con `{ state, holdingId?, recordTransaction? }`. Segnare una
 voce `done` con una posizione registra l'operazione su quella posizione (titoli: `pac` se la voce ha un giorno PAC,

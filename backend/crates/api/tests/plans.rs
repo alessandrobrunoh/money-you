@@ -221,6 +221,26 @@ async fn two_holders_need_both_approvals_and_the_previous_version_is_archived() 
     let (_, list) = papa.get(&papa.acct("/plans")).await;
     assert_eq!(list[1]["status"], "active");
 
+    // The list says who proposed it and who still has to sign, without a detail call.
+    let row = &list[0];
+    assert_eq!(row["submitter"]["id"], papa.person_id.to_string());
+    assert!(row["submitter"]["displayName"].as_str().is_some_and(|n| !n.is_empty()));
+    let approvals = &row["approvals"];
+    assert_eq!(approvals["total"], 2);
+    assert_eq!(approvals["approved"][0]["id"], papa.person_id.to_string());
+    assert_eq!(approvals["pending"][0]["id"], mamma_person.to_string());
+    assert_eq!(approvals["pending"][0]["displayName"], "Co-titolare");
+    assert!(approvals["rejected"].as_array().unwrap().is_empty());
+    assert_eq!(approvals["awaitingMe"], false, "the submitter already signed");
+    let (_, list) = mamma.get(&papa.acct("/plans")).await;
+    assert_eq!(list[0]["approvals"]["awaitingMe"], true);
+    let (_, list) = viewer.get(&papa.acct("/plans")).await;
+    assert_eq!(list[0]["approvals"]["awaitingMe"], false, "a viewer does not sign");
+    assert_eq!(list[1]["approvals"]["awaitingMe"], false);
+    let (_, detail) = mamma.get(&papa.acct(&format!("/plans/{v2}"))).await;
+    assert_eq!(detail["submitter"]["id"], papa.person_id.to_string());
+    assert_eq!(detail["submittedBy"], papa.person_id.to_string());
+
     let (status, body) =
         mamma.post(&papa.acct(&format!("/plans/{v2}/approve")), json!({ "comment": "ok per me" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");

@@ -379,6 +379,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
             crate::domain::valuation::Allocation,
             crate::domain::valuation::CategoryAllocation,
             versions::PlanListItem,
+            versions::ApprovalsSummary,
             versions::TargetDto,
             versions::ApprovalDto,
             versions::PlanDetail,

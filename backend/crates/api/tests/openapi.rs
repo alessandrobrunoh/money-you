@@ -211,6 +211,7 @@ async fn plans_routes_are_documented() {
         "PlanDetail",
         "PlanDiff",
         "PlanApproval",
+        "PlanApprovalsSummary",
         "MonthlyRun",
         "MonthlyRunItem",
         "RebalancePreview",
