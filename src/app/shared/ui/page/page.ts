@@ -5,7 +5,8 @@ import { booleanAttribute, ChangeDetectionStrategy, Component, input } from '@an
  * `8px 16px 24px` padding and 14px gap between blocks.
  *
  * - `gap`: 12 / 14 (default) / 16 / 18 / 20 as in the mockups
- * - `fab`: extra bottom padding (96px) so a floating action button does not cover content
+ * - `fab`: extra bottom padding (96px) so a floating action button does not cover content. Automatic: whenever a
+ *   floating `mu-fab` is on screen, every `mu-page` gets that padding (rule in `styles.scss`), so you rarely need it
  * - `padding`: override the CSS padding shorthand (e.g. `'40px 24px 0'` for 1.1 welcome)
  *
  * Put `mu-top-app-bar` (and `mu-tabs`) before it and `mu-bottom-actions` after it.

@@ -194,7 +194,7 @@ Content column = mockup "Content" layer: `padding: 8px 16px 24px`, flex column.
 | input | type | default | notes |
 |---|---|---|---|
 | `gap` | number | `14` | mockups use 12 / 14 / 16 / 18 / 20 (read the Content `gap-[..]`) |
-| `fab` | boolean | `false` | bottom padding 96px (screens with a FAB / extended FAB) |
+| `fab` | boolean | `false` | bottom padding 96px. Automatic while a floating `mu-fab` is on screen (rule in `styles.scss`) |
 | `padding` | string | – | CSS padding override, e.g. `'40px 24px 0'` (1.1) |
 
 ---

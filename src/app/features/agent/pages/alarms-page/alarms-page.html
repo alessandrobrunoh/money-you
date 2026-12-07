@@ -97,7 +97,7 @@
   </mu-card>
 </mu-page>
 
-<button type="button" mu-fab icon="alarm" label="Nuova sveglia" float="bottom" (click)="startNew()"></button>
+<button type="button" mu-fab icon="alarm" label="Nuova sveglia" float="bottom" scrollMode="hide" (click)="startNew()"></button>
 
 <mu-bottom-sheet [(open)]="sheetOpen" [title]="editing() ? 'Modifica sveglia' : 'Nuova sveglia'">
   <mu-text-field label="Cosa deve fare" [(value)]="draftLabel" [readonly]="!!editing()" />

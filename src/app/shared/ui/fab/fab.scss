@@ -119,6 +119,29 @@
   bottom: calc(16px + env(safe-area-inset-bottom));
 }
 
+/* scrollMode="hide": slides away while the page scrolls down (no longer focusable or tappable once hidden) */
+:host(.mu-fab--floating) {
+  transition:
+    border-radius var(--mu-dur-medium) var(--mu-ease-spring),
+    box-shadow var(--mu-dur-short) linear,
+    padding var(--mu-dur-medium) var(--mu-ease-spring),
+    gap var(--mu-dur-medium) var(--mu-ease-spring),
+    transform var(--mu-dur-medium) var(--mu-ease-spring),
+    opacity var(--mu-dur-short) linear,
+    visibility 0s linear 0s;
+}
+
+:host(.mu-fab--hidden) {
+  transform: scale(0.4);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform var(--mu-dur-medium) var(--mu-ease-emphasized),
+    opacity var(--mu-dur-short) linear,
+    visibility 0s linear var(--mu-dur-medium);
+}
+
 @keyframes mu-fab-in {
   from {
     transform: scale(0.4);

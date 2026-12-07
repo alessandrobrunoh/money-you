@@ -142,15 +142,21 @@ Top-layer popover anchored under an element; light-dismiss, Esc, arrows/Home/End
 | `mu-fab` (attr value) | `'primary' \| 'secondary' \| 'tertiary' \| 'surface' \| 'filled'` | `primary` | `primary` = primary-container (all mockups) |
 | `icon` | `string` | **required** | |
 | `label` | `string` | — | extended FAB ("Nuovo piano"); without it set `aria-label` |
+| `aria-label` | `string` | — | accessible name of an icon-only FAB; always kept (also while collapsed) |
 | `size` | `'s' \| 'm' \| 'l'` | `m` | 40 / 56 / 96 |
 | `float` | `'none' \| 'above-nav' \| 'bottom'` | `none` | fixed at the bottom-end of the 430px app frame, 16px from the edge; `above-nav` sits 16px above the bottom navigation bar, `bottom` for screens without it |
-| `collapsed` | boolean attr | `false` | hides the label (spring), e.g. while scrolling |
+| `scrollMode` | `'auto' \| 'collapse' \| 'hide' \| 'none'` | `auto` | floating only, while the page scrolls down: `auto` = collapse an extended FAB to its icon, hide an icon-only one; both return on scroll up, near the top and at the end of the page |
+| `collapsed` | boolean attr | `false` | force the label hidden (spring) |
 
-Floating FABs are `position: fixed`: add ~88px bottom padding to the page so the last content isn't covered.
+A floating FAB never covers content for good: while one is on screen every `mu-page` reserves 96px at its bottom
+(global rule in `styles.scss`, no `fab` input needed), and it gets out of the way while the page scrolls.
+Use at most one FAB per screen, and none when a visible row or button already does the same thing (Collegamenti
+lists "Altre piattaforme", so it has no FAB).
 
 ```html
 <button mu-fab icon="add" label="Nuovo piano" float="above-nav" (click)="create()"></button>
-<button mu-fab icon="add" aria-label="Aggiungi" float="above-nav"></button>
+<a mu-fab icon="add" aria-label="Nuova posizione" float="above-nav" routerLink="/positions/new"></a>
+<button mu-fab icon="alarm" label="Nuova sveglia" float="bottom" scrollMode="hide" (click)="startNew()"></button>
 ```
 
 ## Chip — `button[mu-chip]`, `a[mu-chip]`

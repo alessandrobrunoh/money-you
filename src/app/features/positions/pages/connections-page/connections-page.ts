@@ -8,7 +8,6 @@ import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
-import { Fab } from '../../../../shared/ui/fab/fab';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
@@ -95,7 +94,6 @@ function toCard(c: ConnectionDto): ConnectionCard {
     ListIcon,
     Callout,
     Button,
-    Fab,
     ProgressBar,
     BottomSheet,
   ],

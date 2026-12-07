@@ -298,6 +298,14 @@ svg {
   outline-offset: 2px;
 }
 
+/*
+ * A floating FAB (mu-fab with float="above-nav" | "bottom") reserves room under the last block of the page:
+ * FAB 56px + 16px offset + 24px breathing room, plus the home indicator on screens without the nav bar.
+ */
+body:has(.mu-fab--floating) mu-page {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
 /* ---------- Type scale (from the mockups) ----------
  * Use these classes in templates, e.g. <h1 class="mu-headline-m">.
  */

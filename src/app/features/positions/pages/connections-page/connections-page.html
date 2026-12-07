@@ -1,6 +1,6 @@
 <mu-top-app-bar variant="large" title="Collegamenti" [subtitle]="loaded() ? subtitle() : ''" />
 
-<mu-page [gap]="12" fab>
+<mu-page [gap]="12">
   @if (error(); as message) {
     <mu-callout tone="error" icon="error" role="alert">{{ message }}</mu-callout>
   }
@@ -126,8 +126,6 @@
     </a>
   </mu-list>
 </mu-page>
-
-<a mu-fab icon="link" label="Collega" float="bottom" routerLink="/connections/new"></a>
 
 <ng-template #disconnectButton let-c>
   <button mu-button="text" size="s" icon="link_off" class="disconnect" (click)="askDisconnect(c)">Scollega</button>
