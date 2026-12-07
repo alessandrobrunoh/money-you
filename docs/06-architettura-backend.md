@@ -296,6 +296,9 @@ obiettivo al massimo una volta.
 
 `PUT .../funding` accetta solo voci del piano attivo o in bozza del conto e rifiuta con 422 una fonte che, sommata a
 quelle degli altri obiettivi attivi, prenoterebbe più dell'importo mensile della voce ("Da «X» restano liberi N €/mese").
+`POST /accounts/{a}/goals` accetta le stesse fonti nel campo opzionale `funding` (`[{ planItemId?, label?,
+monthlyAmount }]`) e salva obiettivo e fonti in un'unica transazione: con una fonte non valida o già impegnata
+(422 `exceeds_item` su `monthlyAmount`, con `params.free`) non viene creato nulla.
 I versamenti nati dal piano del mese portano il riferimento alla voce.
 
 ### Budget (`/accounts/{a}/…`)

@@ -251,6 +251,11 @@ pub struct CreateGoal {
     pub expected_return_pct: Option<Decimal>,
     /// Already put aside (a labelled share of existing holdings).
     pub saved_amount: Option<Decimal>,
+    /// Funding sources to store with the goal, as in `PUT …/funding` (at most 20). The goal and its sources are
+    /// saved in one transaction: an invalid or over-booked source (422 `exceeds_item` on `monthlyAmount`) creates
+    /// nothing.
+    #[validate(nested)]
+    pub funding: Option<Vec<FundingInput>>,
 }
 
 /// Goal changes; absent fields are kept, `null` clears `deadline`.
@@ -403,7 +408,7 @@ async fn list(
         (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
         (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
         (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
-        (status = 422, description = "Dati non validi", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi, fonti non valide o voce del piano già impegnata (`exceeds_item`): non viene creato nulla", body = crate::openapi::ErrorResponse),
     )
 )]
 async fn create(
@@ -428,6 +433,9 @@ async fn create(
         return Err(invalid("savedAmount", "range", "L'importo messo da parte non può essere negativo"));
     }
     let deadline = parse_deadline(req.deadline.as_deref())?;
+    if let Some(sources) = &req.funding {
+        check_source_count(sources.len())?;
+    }
 
     let now = Utc::now();
     let txn = state.db.begin().await?;
@@ -451,6 +459,14 @@ async fn create(
     .insert(&txn)
     .await?;
     audit::Event::on(&ctx, "goal.created", Some(goal.id)).after(&goal).record(&txn).await?;
+    if let Some(sources) = req.funding.filter(|s| !s.is_empty()) {
+        // An error here drops `txn`, so the goal is not created either.
+        let (count, total) = replace_funding(&txn, account_id, goal.id, sources).await?;
+        audit::Event::on(&ctx, "goal.funding_updated", Some(goal.id))
+            .after(json!({ "sources": count, "monthlyTotal": total }))
+            .record(&txn)
+            .await?;
+    }
     txn.commit().await?;
     Ok((StatusCode::CREATED, Json(goal_detail(&state, goal).await?)))
 }
@@ -632,32 +648,54 @@ async fn put_funding(
     ctx.require(Permission::GoalsEdit)?;
     ctx.require_writable()?;
     req.validate()?;
-    if req.sources.len() > MAX_SOURCES {
-        return Err(invalid("sources", "too_many", format!("Al massimo {MAX_SOURCES} fonti")));
-    }
+    check_source_count(req.sources.len())?;
     let goal = find_goal(&state.db, account_id, goal_id).await?;
     require_not_archived(&goal)?;
 
     let txn = state.db.begin().await?;
+    let (count, total) = replace_funding(&txn, account_id, goal.id, req.sources).await?;
+    audit::Event::on(&ctx, "goal.funding_updated", Some(goal.id))
+        .after(json!({ "sources": count, "monthlyTotal": total }))
+        .record(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(Json(goal_detail(&state, goal).await?))
+}
+
+fn check_source_count(n: usize) -> ApiResult<()> {
+    if n > MAX_SOURCES {
+        return Err(invalid("sources", "too_many", format!("Al massimo {MAX_SOURCES} fonti")));
+    }
+    Ok(())
+}
+
+/// Validate and store the goal's funding sources inside `txn`, replacing the previous ones; returns how many were
+/// stored and their monthly total. Any invalid source fails the whole call, so the caller's transaction rolls back.
+async fn replace_funding(
+    txn: &impl ConnectionTrait,
+    account_id: Uuid,
+    goal_id: Uuid,
+    sources: Vec<FundingInput>,
+) -> ApiResult<(usize, Decimal)> {
     // Serialise funding changes of the account's goals so two goals cannot over-book the same item concurrently.
     goals::Entity::find()
         .filter(goals::Column::AccountId.eq(account_id))
         .filter(goals::Column::ArchivedAt.is_null())
         .lock_exclusive()
-        .all(&txn)
+        .all(txn)
         .await?;
-    let booked = booked_by_other_goals(&txn, account_id, goal.id).await?;
+    let booked = booked_by_other_goals(txn, account_id, goal_id).await?;
 
-    let mut rows = Vec::with_capacity(req.sources.len());
+    let mut rows = Vec::with_capacity(sources.len());
     // Σ requested per plan item within this request.
     let mut requested: HashMap<Uuid, Decimal> = HashMap::new();
-    for source in req.sources {
+    for source in sources {
         if source.monthly_amount < Decimal::ZERO || source.monthly_amount > MAX_AMOUNT {
             return Err(invalid("monthlyAmount", "range", "L'importo mensile non può essere negativo"));
         }
         let label = match source.plan_item_id {
             Some(item_id) => {
-                let (item, plan) = linkable_item(&txn, account_id, item_id).await?;
+                let (item, plan) = linkable_item(txn, account_id, item_id).await?;
                 let available = item_amount(&item, &plan);
                 let others = booked.get(&item_id).copied().unwrap_or_default();
                 let free = (available - others).max(Decimal::ZERO);
@@ -676,27 +714,21 @@ async fn put_funding(
     }
 
     goal_funding_sources::Entity::delete_many()
-        .filter(goal_funding_sources::Column::GoalId.eq(goal.id))
-        .exec(&txn)
+        .filter(goal_funding_sources::Column::GoalId.eq(goal_id))
+        .exec(txn)
         .await?;
     for (plan_item_id, label, monthly_amount) in &rows {
         goal_funding_sources::ActiveModel {
             id: Set(Uuid::now_v7()),
-            goal_id: Set(goal.id),
+            goal_id: Set(goal_id),
             plan_item_id: Set(*plan_item_id),
             label: Set(label.clone()),
             monthly_amount: Set(*monthly_amount),
         }
-        .insert(&txn)
+        .insert(txn)
         .await?;
     }
-    let total: Decimal = rows.iter().map(|r| r.2).sum();
-    audit::Event::on(&ctx, "goal.funding_updated", Some(goal.id))
-        .after(json!({ "sources": rows.len(), "monthlyTotal": total }))
-        .record(&txn)
-        .await?;
-    txn.commit().await?;
-    Ok(Json(goal_detail(&state, goal).await?))
+    Ok((rows.len(), rows.iter().map(|r| r.2).sum()))
 }
 
 /// The goal's contributions, newest first (at most 500).
