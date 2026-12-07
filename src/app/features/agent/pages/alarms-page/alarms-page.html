@@ -1,16 +1,15 @@
-<mu-top-app-bar variant="large" title="Sveglie">
+<mu-top-app-bar variant="large" title="Programma" subtitle="Quando lavora l'agente" backLink="/agent">
   <a mu-icon-button icon="history" label="Attività dell'agente" routerLink="/agent/activity"></a>
 </mu-top-app-bar>
 
 <ng-template #alarmRow let-a>
-  <button type="button" mu-list-item [headline]="a.title" headlineStyle="strong" [supporting]="a.supporting" (click)="startEdit(a)">
+  <button type="button" mu-list-item [headline]="a.title" headlineStyle="strong" [supporting]="a.supporting" chevron (click)="startEdit(a)">
     <mu-list-icon
       leading
       [icon]="a.source === 'agent' ? 'stars' : 'schedule'"
       [shape]="a.source === 'agent' ? 'cookie' : 'circle'"
-      [tone]="a.source === 'agent' ? 'primary' : 'neutral'"
+      [tone]="a.source === 'agent' ? 'tertiary' : 'neutral'"
     />
-    <mu-badge trailing [tone]="a.source === 'agent' ? 'primary' : 'neutral'">{{ a.source === 'agent' ? 'AGENTE' : 'REGOLA' }}</mu-badge>
   </button>
 </ng-template>
 
@@ -22,7 +21,7 @@
     @for (a of dayAlarms(); track a.id) {
       <ng-container [ngTemplateOutlet]="alarmRow" [ngTemplateOutletContext]="{ $implicit: a }" />
     } @empty {
-      <mu-list-item headline="Nessuna sveglia" headlineStyle="strong" supporting="L'agente resta a riposo">
+      <mu-list-item headline="Nessuna esecuzione" headlineStyle="strong" supporting="L'agente resta a riposo">
         <mu-list-icon leading icon="bedtime" tone="neutral" />
       </mu-list-item>
     }
@@ -42,10 +41,10 @@
     <h2 class="limits-title">Limiti</h2>
     <div class="limit">
       <div class="limit-top">
-        <span>Sveglie oggi</span>
+        <span>Esecuzioni oggi</span>
         <strong>{{ l.wakesToday }} di {{ l.wakesMax }}</strong>
       </div>
-      <mu-progress-bar wavy [value]="l.wakesToday" [max]="l.wakesMax || 1" ariaLabel="Sveglie oggi" />
+      <mu-progress-bar wavy [value]="l.wakesToday" [max]="l.wakesMax || 1" ariaLabel="Esecuzioni oggi" />
     </div>
     <div class="limit">
       <div class="limit-top">
@@ -82,7 +81,7 @@
       </mu-shape>
       <div class="quiet-text">
         <span id="active-title">Agente attivo</span>
-        <small>{{ active() ? 'Si sveglia secondo il programma' : 'In pausa: nessuna sveglia finché non lo riattivi' }}</small>
+        <small>{{ active() ? 'Lavora secondo il programma' : 'In pausa: non lavora finché non lo riattivi' }}</small>
       </div>
       <mu-switch
         labelledby="active-title"
@@ -97,9 +96,9 @@
   </mu-card>
 </mu-page>
 
-<button type="button" mu-fab icon="alarm" label="Nuova sveglia" float="bottom" scrollMode="hide" (click)="startNew()"></button>
+<button type="button" mu-fab icon="more_time" label="Programma" float="bottom" scrollMode="hide" (click)="startNew()"></button>
 
-<mu-bottom-sheet [(open)]="sheetOpen" [title]="editing() ? 'Modifica sveglia' : 'Nuova sveglia'">
+<mu-bottom-sheet [(open)]="sheetOpen" [title]="editing() ? 'Sposta l\'esecuzione' : 'Programma un\'esecuzione'">
   <mu-text-field label="Cosa deve fare" [(value)]="draftLabel" [readonly]="!!editing()" />
   <mu-text-field label="Ora" type="time" [(value)]="draftTime" (enter)="saveWake()" />
   @if (sheetError(); as e) {
@@ -107,7 +106,7 @@
   }
   <ng-container actions>
     @if (editing()) {
-      <button mu-button="outlined" size="m" icon="alarm_off" [disabled]="sheetBusy()" (click)="cancelWake()">Annulla sveglia</button>
+      <button mu-button="outlined" size="m" icon="alarm_off" [disabled]="sheetBusy()" (click)="cancelWake()">Non eseguire</button>
     } @else {
       <button mu-button="outlined" size="m" (click)="sheetOpen.set(false)">Annulla</button>
     }

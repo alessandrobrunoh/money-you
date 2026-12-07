@@ -79,7 +79,7 @@ function whenBlock(t: TriggerSpec, names: InstrumentNames): Pick<RuleBlock, 'tit
     case 'schedule':
       return {
         title: t.days?.length ? `${t.days.map((d) => DAY_LABEL[d]).join(', ')} alle ${t.time}` : `Ogni giorno alle ${t.time}`,
-        detail: 'Sveglia pianificata',
+        detail: 'Esecuzione programmata',
       };
     case 'price': {
       const name = names[t.instrumentId] ?? 'Lo strumento';

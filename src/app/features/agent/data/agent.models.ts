@@ -115,11 +115,16 @@ export interface RunSource {
   readonly shape: ShapeName;
   readonly title: string;
   readonly meta: string;
+  /** The article itself; empty when the agent didn't keep a link. */
+  readonly url: string;
 }
 
 export interface AgentRun {
   readonly id: string;
+  /** Local start time: "oggi 13:17", "ieri 07:00", "mar 8 dic, 07:00". */
   readonly time: string;
+  /** Still going: no duration yet, the page refreshes until it ends. */
+  readonly running: boolean;
   readonly trigger: string;
   readonly triggerIcon: string;
   /** "Automazione “…” · durata 38 s". */

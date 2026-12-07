@@ -4,13 +4,34 @@
   <mu-button-group label="Periodo" [options]="ranges" [(value)]="range" />
 
   <mu-stat-grid [columns]="3">
-    <mu-stat-tile tone="primary" label="Sveglie" [value]="num(data().wakes)" />
-    <mu-stat-tile label="Articoli" [value]="num(data().articles)" />
-    <mu-stat-tile tone="tertiary" label="Notifiche" [value]="num(data().notifications)" />
+    <mu-stat-tile tone="tertiary" label="Esecuzioni" [value]="num(data().wakes)" />
+    <mu-stat-tile label="Notizie tenute" [value]="num(data().articles)" />
+    <mu-stat-tile label="Notifiche inviate" [value]="num(data().notifications)" />
   </mu-stat-grid>
 
+  <mu-section-header title="Esecuzioni" [count]="runs().length" />
+  <mu-list>
+    @for (r of runs(); track r.id) {
+      <a
+        mu-list-item
+        [routerLink]="['/agent/runs', r.id]"
+        [headline]="r.title"
+        [supporting]="r.detail | mask"
+        [value]="r.when"
+        valueSize="s"
+        chevron
+      >
+        <mu-list-icon leading [icon]="r.failed ? 'error' : 'stars'" [tone]="r.failed ? 'error' : 'tertiary'" />
+      </a>
+    } @empty {
+      <mu-list-item headline="Nessuna esecuzione nel periodo" supporting="Prova un periodo più lungo">
+        <mu-list-icon leading icon="bedtime" tone="neutral" />
+      </mu-list-item>
+    }
+  </mu-list>
+
   <mu-card [gap]="12">
-    <h2 class="mu-title-m card-title">Quando si è svegliato</h2>
+    <h2 class="mu-title-m card-title">Quando ha lavorato</h2>
     <mu-heatmap [rows]="hours" [columns]="data().columns" [cells]="data().cells" />
     <mu-legend orientation="horizontal" [items]="legend" />
   </mu-card>

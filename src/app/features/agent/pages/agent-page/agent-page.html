@@ -1,12 +1,16 @@
 <mu-top-app-bar variant="large" leading="none" title="Agente">
   <a mu-icon-button icon="tune" label="Impostazioni agente" routerLink="/agent/alarms"></a>
 </mu-top-app-bar>
-<mu-tabs [tabs]="tabs" [(selected)]="tab" ariaLabel="Sezioni agente" (tabChange)="onTab($event)" />
-
 <mu-page fab>
+  <mu-scroll-row class="destinations" aria-label="Sezioni dell'agente">
+    @for (d of destinations; track d.link) {
+      <a mu-chip [icon]="d.icon" [routerLink]="d.link">{{ d.label }}</a>
+    }
+  </mu-scroll-row>
+
   @let s = status();
-  <a mu-card class="status" routerLink="/agent/alarms" tone="primary" [radius]="36" direction="row" align="center">
-    <mu-list-icon [icon]="s.icon" shape="burst" tone="primary" filled [size]="56" [iconSize]="26" />
+  <a mu-card class="status" routerLink="/agent/alarms" tone="tertiary" [radius]="36" direction="row" align="center">
+    <mu-list-icon [icon]="s.icon" shape="burst" tone="tertiary" filled [size]="56" [iconSize]="26" />
     <span class="status-text">
       <span class="status-overline">{{ s.overline }}</span>
       <span class="status-title">{{ s.title }}</span>
@@ -58,7 +62,7 @@
         <mu-list-icon leading [icon]="run.icon" [shape]="run.shape" [tone]="run.tone" />
       </a>
     } @empty {
-      <mu-list-item headline="Nessuna sveglia oggi" supporting="L'agente resta a riposo">
+      <mu-list-item headline="Nessuna esecuzione oggi" supporting="L'agente resta a riposo">
         <mu-list-icon leading icon="bedtime" tone="neutral" />
       </mu-list-item>
     }

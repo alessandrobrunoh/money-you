@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { MaskPipe } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { Card } from '../../../../shared/ui/card/card';
 import { ErrorState } from '../../../../shared/ui/error-state/error-state';
@@ -17,6 +18,7 @@ import { AgentApi, valueOr } from '../../data/agent-api';
 import { toAgentRun } from '../../data/agent-view';
 
 const HOUR_MS = 3_600_000;
+const RUNNING_POLL_MS = 3_000;
 
 /** 7.4 Esecuzione dell'agente — trigger, steps, conclusion, sources, proposals and cost of one run. */
 @Component({
@@ -36,6 +38,7 @@ const HOUR_MS = 3_600_000;
     SectionHeader,
     AgentAStepTimeline,
     AgentSuggestionCard,
+    MaskPipe,
   ],
   templateUrl: './agent-run-page.html',
   styleUrl: './agent-run-page.scss',
@@ -72,6 +75,15 @@ export class AgentRunPage {
 
   protected readonly run = computed(() => toAgentRun(this.dto(), this.wake(), this.automation()));
 
+  constructor() {
+    // A run that is still going has no duration or conclusion yet: refresh until it ends.
+    effect((onCleanup) => {
+      if (!this.run()?.running) return;
+      const timer = setTimeout(() => this.runRes.reload(), RUNNING_POLL_MS);
+      onCleanup(() => clearTimeout(timer));
+    });
+  }
+
   /** Proposals the run produced (D9: approving them goes through `agent.approve`). */
   protected readonly proposals = computed(() => {
     const run = this.dto();
@@ -83,6 +95,6 @@ export class AgentRunPage {
   protected share(): void {
     const run = this.run();
     if (!run) return;
-    void navigator.share?.({ title: `Esecuzione delle ${run.time}`, text: run.conclusion }).catch(() => undefined);
+    void navigator.share?.({ title: `Esecuzione · ${run.time}`, text: run.conclusion }).catch(() => undefined);
   }
 }

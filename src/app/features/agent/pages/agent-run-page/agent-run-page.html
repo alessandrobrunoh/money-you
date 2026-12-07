@@ -1,15 +1,15 @@
 @let r = run();
-<mu-top-app-bar [title]="r ? 'Esecuzione delle ' + r.time : 'Esecuzione'" backLink="/agent">
+<mu-top-app-bar [title]="r ? 'Esecuzione · ' + r.time : 'Esecuzione'" backLink="/agent/activity">
   <button type="button" mu-icon-button icon="share" label="Condividi" [disabled]="!r" (click)="share()"></button>
 </mu-top-app-bar>
 
 <mu-page>
   @if (r) {
-    <mu-card tone="warning" [radius]="36" [padding]="22" [gap]="10">
+    <mu-card tone="tertiary" [radius]="36" [padding]="22" [gap]="10" [attr.aria-busy]="r.running">
       <div class="trigger">
-        <mu-list-icon [icon]="r.triggerIcon" shape="burst" tone="warning" filled [size]="56" [iconSize]="28" />
+        <mu-list-icon [icon]="r.triggerIcon" shape="burst" tone="tertiary" filled [size]="56" [iconSize]="28" />
         <span class="trigger-text">
-          <span class="mu-label-m">Svegliato da</span>
+          <span class="mu-label-m">Avviato da</span>
           <span class="trigger-title">{{ r.trigger }}</span>
         </span>
       </div>
@@ -22,12 +22,12 @@
     }
 
     @if (r.conclusion) {
-      <mu-card tone="primary" [radius]="32" [gap]="8">
+      <mu-card tone="tertiary" [radius]="32" [gap]="8" aria-live="polite">
         <h2 class="conclusion-head">
           <mu-icon name="stars" [size]="20" />
           Conclusione
         </h2>
-        <p class="conclusion-text">{{ r.conclusion }}</p>
+        <p class="conclusion-text">{{ r.conclusion | mask }}</p>
       </mu-card>
     }
 
@@ -42,10 +42,18 @@
       <mu-section-header title="Fonti" [count]="r.sources.length" />
       <mu-list>
         @for (s of r.sources; track $index) {
-          <a mu-list-item routerLink="/agent/news" [supporting]="s.meta" chevron>
-            <mu-avatar leading [initials]="s.initial" [shape]="s.shape" tone="neutral" contentColor="var(--mu-on-surface)" [label]="s.meta" />
-            <span headline class="source-title">{{ s.title }}</span>
-          </a>
+          @if (s.url) {
+            <a mu-list-item [href]="s.url" target="_blank" rel="noopener" [supporting]="s.meta">
+              <mu-avatar leading [initials]="s.initial" [shape]="s.shape" tone="neutral" contentColor="var(--mu-on-surface)" [label]="s.meta" />
+              <span headline class="source-title">{{ s.title }}</span>
+              <mu-icon trailing name="open_in_new" [size]="20" />
+            </a>
+          } @else {
+            <a mu-list-item routerLink="/agent/news" [supporting]="s.meta" chevron>
+              <mu-avatar leading [initials]="s.initial" [shape]="s.shape" tone="neutral" contentColor="var(--mu-on-surface)" [label]="s.meta" />
+              <span headline class="source-title">{{ s.title }}</span>
+            </a>
+          }
         }
       </mu-list>
     }
@@ -56,8 +64,8 @@
       [error]="e"
       notFoundTitle="Esecuzione non trovata"
       notFoundText="Il link non corrisponde a nessuna esecuzione dell'agente."
-      backLink="/agent"
-      backLabel="Torna all'agente"
+      backLink="/agent/activity"
+      backLabel="Tutte le esecuzioni"
       (retry)="runRes.reload()"
     />
   }

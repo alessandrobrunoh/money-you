@@ -1,5 +1,5 @@
 import type { BarListItem, FunnelStep, HeatmapCell } from '../../../shared/charts';
-import { formatEuro, formatNumber, formatWhen } from '../../../shared/format';
+import { formatDay, formatEuro, formatNumber, formatWhen } from '../../../shared/format';
 import type { ShapeName } from '../../../shared/ui/shape/shape-paths';
 import type { MuTextTone, MuTone } from '../../../shared/ui/tone/tone';
 import type {
@@ -65,14 +65,14 @@ export const WAKE_KIND_LABEL: Record<WakeKindDto, string> = {
   scheduled: 'Pianificata',
   market: 'Trigger di mercato',
   autonomous: 'Si è programmato da solo',
-  manual: 'Sveglia manuale',
+  manual: 'Avviata a mano',
 };
 
 /** Why the scheduler skipped a wake (`WakeDto.skipReason`), as shown under the wake. */
 export const SKIP_REASON_LABEL: Record<WakeSkipReasonDto, string> = {
   paused: 'Agente sospeso',
   quiet_hours: 'Ore di silenzio',
-  daily_limit: 'Limite di sveglie raggiunto',
+  daily_limit: 'Limite di esecuzioni raggiunto',
   budget: 'Budget AI esaurito',
   missed: 'Troppo in ritardo',
   automation_disabled: 'Automazione disattivata',
@@ -166,14 +166,17 @@ export function toAgentStatus(hub: HubDto | null): AgentStatus {
     const overline =
       !until || until.getFullYear() >= FOREVER_YEAR
         ? 'Sospeso · finché non lo riattivi'
-        : `Sospeso fino a ${dayOffset(until) === 0 ? clock(until) : `${weekdayShort(until)} ${dayMonth(until)}`}`;
-    return { overline, title: 'Non si sveglia e non legge notizie finché è sospeso', icon: 'pause_circle' };
+        : `Sospeso fino a ${formatWhen(until)}`;
+    return { overline, title: 'Non lavora e non legge notizie finché è sospeso', icon: 'pause_circle' };
   }
-  const prefix = hub.status === 'quiet' ? 'Ore di silenzio' : 'In pausa';
-  if (!hub.nextWake) return { overline: prefix, title: 'Nessuna sveglia in programma', icon: 'bedtime' };
-  const at = new Date(hub.nextWake.scheduledAt);
-  const when = dayOffset(at) === 0 ? `alle ${clock(at)}` : `${weekdayShort(at)} alle ${clock(at)}`;
-  return { overline: `${prefix} · sveglia ${when}`, title: hub.nextWake.label, icon: 'bedtime' };
+  // "In pausa" read as "switched off" (A9): between runs the agent is simply waiting for the next one.
+  const prefix = hub.status === 'quiet' ? 'Ore di silenzio' : 'In attesa';
+  if (!hub.nextWake) return { overline: prefix, title: 'Nessuna esecuzione in programma', icon: 'bedtime' };
+  return {
+    overline: `${prefix} · prossimo giro ${formatWhen(hub.nextWake.scheduledAt)}`,
+    title: splitLabel(hub.nextWake.label)[0],
+    icon: hub.status === 'quiet' ? 'bedtime' : 'schedule',
+  };
 }
 
 export const RUN_STATUS: Record<AgentTodayRun['status'], { label: string; tone: MuTextTone }> = {
@@ -453,12 +456,20 @@ export function toAgentRun(
       ? WAKE_KIND_LABEL[wake.kind]
       : 'Esecuzione';
   const failed = run.status === 'failed';
+  const running = run.status === 'running' || (run.durationMs === null && !run.finishedAt);
+  // `durationMs` is null while the run is still going (WAVE1-BACKEND §2).
+  const duration = running
+    ? 'in corso'
+    : run.durationMs === null
+      ? 'durata non disponibile'
+      : `durata ${runDuration(run.durationMs)}`;
   return {
     id: run.id,
-    time: clock(run.startedAt),
+    time: formatWhen(run.startedAt),
+    running,
     trigger: run.triggerLabel,
     triggerIcon: failed ? 'error' : automation ? automationIcon(automation) : wake ? WAKE_KIND_ICON[wake.kind] : 'bolt',
-    note: `${origin} · durata ${runDuration(run.durationMs)}`,
+    note: `${origin} · ${duration}`,
     steps,
     conclusion: run.conclusion ?? (run.status === 'running' ? 'Sta ancora lavorando…' : ''),
     sources: run.sources.map((s, i) => ({
@@ -466,6 +477,7 @@ export function toAgentRun(
       shape: shapeAt(i, ['cookie', 'square', 'circle']),
       title: s.title,
       meta: s.publisher ?? '',
+      url: s.url ?? '',
     })),
     cost: `Costo: ${formatEuro(run.costEur, { decimals: 2 })} · ${modelLabel(run.model)}`,
     suggestionIds: run.suggestionIds,
@@ -514,7 +526,7 @@ export function toAlarms(wakes: readonly WakeDto[]): Alarm[] {
 // ---------- 7.12 memory ----------
 
 export function memorySource(m: MemoryDto): string {
-  if (m.source === 'user') return `Aggiunta da te · ${dayMonth(new Date(m.createdAt))}`;
+  if (m.source === 'user') return `Aggiunta da te · ${formatDay(m.createdAt)}`;
   return m.source;
 }
 
@@ -550,7 +562,7 @@ export function toPredictions(dto: PredictionsDto | null): OpenPrediction[] {
       return {
         id: p.id,
         text: p.statement,
-        verifyOn: off >= 0 && off < 7 ? `${weekdayShort(date)} ${dayMonth(date)}` : dayMonth(date),
+        verifyOn: formatDay(date, { weekday: off >= 0 && off < 7 }),
         confidence: confidenceOf(p.confidence),
         score: Math.round(p.confidence * 100),
       };
