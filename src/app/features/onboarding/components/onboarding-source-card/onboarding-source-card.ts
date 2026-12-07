@@ -53,15 +53,12 @@ import type { DataSource } from '../../data/onboarding-sources';
     :host {
       display: block;
     }
-    /* like the mockup, a long kind is clipped under the button instead of wrapping */
+    /* wraps: clipped, "Chiave API in sola lettu…" hid how the platform connects (O4) */
     .kind {
       font-size: 12px;
       line-height: 16px;
       letter-spacing: 0.2px;
       color: var(--mu-on-surface-variant);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
     .linked {
       appearance: none;

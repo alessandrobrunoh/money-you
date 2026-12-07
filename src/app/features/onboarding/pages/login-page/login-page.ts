@@ -20,7 +20,6 @@ import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { Page } from '../../../../shared/ui/page/page';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { PasswordStrengthMeter } from '../../components/password-strength/password-strength';
 import { EMAIL_PATTERN, authErrorMessage } from '../../data/auth-errors';
 import { DeviceProfiles } from '../../data/device-profiles';
 
@@ -31,7 +30,7 @@ import { DeviceProfiles } from '../../data/device-profiles';
 const DEMO = isDevMode() ? { email: 'papa@demo.money-you.app', password: 'demo-password' } : { email: '', password: '' };
 
 /**
- * 1.4 Accedi — email + password with the wavy strength meter of the mockup. "Continua" calls `POST /auth/login`:
+ * 1.4 Accedi — email + password (no strength meter: that belongs to registration). "Accedi" calls `POST /auth/login`:
  * with two-step verification on it goes to `/login/2fa` (the MFA token travels in the navigation state), otherwise
  * to `returnUrl`. `?email=` prefills the address (profile switch 1.6, invitation link); `?reset=done` confirms a
  * password reset. "Crea un account" keeps `returnUrl` and `email`, so an invitee can register and come back.
@@ -39,7 +38,7 @@ const DEMO = isDevMode() ? { email: 'papa@demo.money-you.app', password: 'demo-p
  */
 @Component({
   selector: 'mu-login-page',
-  imports: [BottomActions, Button, Callout, Card, ListIcon, Page, PasswordStrengthMeter, RouterLink, TextField, TopAppBar],
+  imports: [BottomActions, Button, Callout, Card, ListIcon, Page, RouterLink, TextField, TopAppBar],
   templateUrl: './login-page.html',
   styleUrl: './login-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -83,7 +82,7 @@ export class LoginPage {
     this.submitted() && !EMAIL_PATTERN.test(this.email().trim()) ? 'Inserisci un indirizzo email valido' : null,
   );
   protected readonly passwordError = computed(() =>
-    this.submitted() && !this.password() ? 'Inserisci la password principale' : null,
+    this.submitted() && !this.password() ? 'Inserisci la password' : null,
   );
 
   constructor() {
