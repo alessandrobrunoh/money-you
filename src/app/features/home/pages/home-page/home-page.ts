@@ -10,7 +10,10 @@ import { Card } from '../../../../shared/ui/card/card';
 import { Fab } from '../../../../shared/ui/fab/fab';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
+import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
+import { ListItem } from '../../../../shared/ui/list/list-item';
+import { PendingApprovals } from '../../../accounts/data/pending-approvals';
 import { Media } from '../../../../shared/ui/media/media';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
@@ -45,7 +48,9 @@ const ACCOUNT_CARDS = 3;
     Fab,
     Icon,
     IconButton,
+    List,
     ListIcon,
+    ListItem,
     Media,
     Page,
     PlanCard,
@@ -73,6 +78,13 @@ export class HomePage {
   protected readonly quickLinks = HOME_QUICK_LINKS;
   /** "Cosa vuoi aggiungere?" behind the FAB. */
   protected readonly addOpen = signal(false);
+
+  /** Plans and multi-signature requests waiting for me on any account: one tap opens each, on the right account. */
+  protected readonly approvals = inject(PendingApprovals);
+  protected readonly approvalsTitle = computed(() => {
+    const n = this.approvals.count();
+    return n === 1 ? '1 cosa da approvare' : `${n} cose da approvare`;
+  });
 
   protected readonly hidden = this.household.hideAmounts;
 

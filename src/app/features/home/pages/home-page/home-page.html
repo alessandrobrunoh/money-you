@@ -32,6 +32,24 @@
     [hidden]="hidden()"
   />
 
+  @if (approvals.count()) {
+    <mu-section-header [title]="approvalsTitle()" subtitle="aspettano la tua firma" />
+    <mu-list>
+      @for (item of approvals.items(); track item.id) {
+        <button
+          mu-list-item
+          type="button"
+          [headline]="item.title"
+          [supporting]="item.detail"
+          chevron
+          (click)="approvals.open(item)"
+        >
+          <mu-list-icon leading [icon]="item.kind === 'plan' ? 'task_alt' : 'draw'" shape="cookie" tone="warning" />
+        </button>
+      }
+    </mu-list>
+  }
+
   @if (home.plan(); as plan) {
     <mu-plan-card [plan]="plan" [hidden]="hidden()" [canEdit]="session.can('plan.edit')" (action)="onPlanAction($event)" />
   }
