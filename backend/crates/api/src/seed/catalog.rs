@@ -1,4 +1,4 @@
-//! Global catalog: platforms (3.1/3.2), instruments (3.5) with their live price source, quotes and price bars.
+//! Global catalog: standard platforms (3.1/3.2), instruments (3.5) with their live price source, quotes and price bars.
 //!
 //! Quotes and bars are demo data: they are written for instruments that have none, and refreshed only while no
 //! price feed has written something newer (see [`should_write_prices`]), so restarting with `SEED_DEMO=true` does
@@ -10,7 +10,7 @@ use chrono::{DateTime, FixedOffset};
 use entity::{instruments, platforms, price_bars, quotes};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, Set,
-    sea_query::OnConflict,
+    sea_query::{Expr, ExprTrait, OnConflict},
 };
 use uuid::Uuid;
 
@@ -94,10 +94,13 @@ async fn upsert_platform(
         integration_methods: Set(methods.iter().map(|m| (*m).to_owned()).collect()),
         initials: Set(initials.into()),
         color: Set(color.into()),
+        household_id: Set(None),
     };
+    // Standard platforms only (no household): the conflict target is the partial unique index on their slug.
     platforms::Entity::insert(model)
         .on_conflict(
             OnConflict::column(platforms::Column::Slug)
+                .target_and_where(Expr::col(platforms::Column::HouseholdId).is_null())
                 .update_columns([
                     platforms::Column::Name,
                     platforms::Column::Kind,
@@ -111,6 +114,7 @@ async fn upsert_platform(
         .await?;
     platforms::Entity::find()
         .filter(platforms::Column::Slug.eq(slug))
+        .filter(platforms::Column::HouseholdId.is_null())
         .one(db)
         .await?
         .map(|p| p.id)

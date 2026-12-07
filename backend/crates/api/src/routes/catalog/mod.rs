@@ -1,19 +1,22 @@
-//! Platforms and instruments with prices (global, read-only for users).
+//! Platforms and instruments with prices.
 //!
-//! - `GET /platforms?kind=&q=`: banks, brokers, exchanges, wallets.
+//! - `GET|POST /platforms`, `PATCH|DELETE /platforms/{id}`: the standard catalog plus each household's own
+//!   platforms (see [`platform`]).
 //! - `GET /instruments?q=&kind=&limit=`: every word of `q` must appear in the name, ticker or ISIN.
 //! - `GET /instruments/{id}`: one instrument with its latest quote.
 //! - `GET /instruments/{id}/prices?from=&to=`: daily closes (default: the last year).
+//!
+//! Instruments are global and read-only for users.
 
 use std::collections::HashMap;
 
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    routing::get,
+    routing::{get, patch},
 };
 use chrono::{DateTime, FixedOffset, Months, NaiveDate, Utc};
-use entity::{instruments, platforms, price_bars, quotes};
+use entity::{instruments, price_bars, quotes};
 use rust_decimal::Decimal;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -29,55 +32,22 @@ use crate::{
     state::AppState,
 };
 
-pub const PLATFORM_KINDS: [&str; 6] = ["bank", "broker", "exchange", "wallet", "pension", "other"];
+mod platform;
+
+pub use platform::{PLATFORM_KINDS, PlatformDto, find_visible as find_visible_platform, visible_to};
+
 pub const INSTRUMENT_KINDS: [&str; 7] = ["etf", "etc", "stock", "crypto", "bond", "fund", "cash"];
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/platforms", get(list_platforms))
+        .route("/platforms", get(platform::list_platforms).post(platform::create_platform))
+        .route("/platforms/{id}", patch(platform::update_platform).delete(platform::delete_platform))
         .route("/instruments", get(search_instruments))
         .route("/instruments/{id}", get(get_instrument))
         .route("/instruments/{id}/prices", get(list_prices))
 }
 
 // ---------- DTOs ----------
-
-/// A bank, broker, exchange, wallet or pension fund holdings can live on.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(as = Platform)]
-pub struct PlatformDto {
-    pub id: Uuid,
-    #[schema(example = "directa")]
-    pub slug: String,
-    #[schema(example = "Directa")]
-    pub name: String,
-    /// `bank`, `broker`, `exchange`, `wallet`, `pension`, `other`.
-    #[schema(example = "broker")]
-    pub kind: String,
-    /// How a connection can be made: `api_key`, `psd2`, `csv`, `screenshot_ai`, `manual`, `wallet`.
-    #[schema(example = json!(["csv", "manual"]))]
-    pub integration_methods: Vec<String>,
-    #[schema(example = "DI")]
-    pub initials: String,
-    /// Theme color token for the platform badge.
-    #[schema(example = "primary")]
-    pub color: String,
-}
-
-impl From<platforms::Model> for PlatformDto {
-    fn from(p: platforms::Model) -> Self {
-        Self {
-            id: p.id,
-            slug: p.slug,
-            name: p.name,
-            kind: p.kind,
-            integration_methods: p.integration_methods,
-            initials: p.initials,
-            color: p.color,
-        }
-    }
-}
 
 /// Latest price of an instrument.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -172,16 +142,6 @@ pub struct PriceSeriesDto {
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-pub struct PlatformQuery {
-    /// `bank`, `broker`, `exchange`, `wallet`, `pension`, `other`.
-    #[param(example = "broker")]
-    pub kind: Option<String>,
-    /// Part of the name, case-insensitive.
-    pub q: Option<String>,
-}
-
-#[derive(Debug, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
 pub struct InstrumentQuery {
     /// Every word must appear in the name, ticker or ISIN (case-insensitive, at most 8 words).
     #[param(example = "vanguard all world")]
@@ -231,40 +191,6 @@ pub async fn quotes_for(db: &impl ConnectionTrait, ids: Vec<Uuid>) -> ApiResult<
 }
 
 // ---------- handlers ----------
-
-/// Catalog platforms by name, optionally filtered by kind and name.
-#[utoipa::path(
-    get,
-    path = "/platforms",
-    operation_id = "listPlatforms",
-    tag = "catalog",
-    security(("bearer" = [])),
-    params(PlatformQuery),
-    responses(
-        (status = 200, description = "Piattaforme", body = Vec<PlatformDto>),
-        (status = 400, description = "Tipo di piattaforma non valido", body = crate::openapi::ErrorResponse),
-        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
-    )
-)]
-async fn list_platforms(
-    State(state): State<AppState>,
-    _user: AuthUser,
-    Query(query): Query<PlatformQuery>,
-) -> ApiResult<Json<Vec<PlatformDto>>> {
-    let mut select = platforms::Entity::find().order_by_asc(platforms::Column::Name);
-    if let Some(kind) = query.kind.as_deref().filter(|k| !k.is_empty()) {
-        if !PLATFORM_KINDS.contains(&kind) {
-            return Err(ApiError::BadRequest(format!("Tipo di piattaforma «{kind}» non valido")));
-        }
-        select = select.filter(platforms::Column::Kind.eq(kind));
-    }
-    if let Some(q) = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
-        let pattern = format!("%{}%", like_escape(&q.to_lowercase()));
-        select = select.filter(Expr::expr(Func::lower(Expr::col(platforms::Column::Name))).like(pattern));
-    }
-    let rows = select.all(&state.db).await?;
-    Ok(Json(rows.into_iter().map(Into::into).collect()))
-}
 
 /// Search the instrument catalog by name, ticker or ISIN, with the latest quotes.
 #[utoipa::path(
@@ -385,8 +311,24 @@ async fn list_prices(
 pub fn openapi() -> utoipa::openapi::OpenApi {
     #[derive(OpenApi)]
     #[openapi(
-        paths(list_platforms, search_instruments, get_instrument, list_prices),
-        components(schemas(PlatformDto, QuoteDto, InstrumentDto, PriceBarDto, PriceSeriesDto))
+        paths(
+            platform::list_platforms,
+            platform::create_platform,
+            platform::update_platform,
+            platform::delete_platform,
+            search_instruments,
+            get_instrument,
+            list_prices,
+        ),
+        components(schemas(
+            PlatformDto,
+            platform::CreatePlatformRequest,
+            platform::UpdatePlatformRequest,
+            QuoteDto,
+            InstrumentDto,
+            PriceBarDto,
+            PriceSeriesDto,
+        ))
     )]
     struct Doc;
     Doc::openapi()

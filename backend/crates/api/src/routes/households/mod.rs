@@ -17,6 +17,7 @@ mod preferences;
 mod shared;
 
 pub use notifications::{notify, notify_account};
+pub(crate) use shared::{invalid, validate_color};
 
 pub fn router() -> Router<AppState> {
     Router::new()

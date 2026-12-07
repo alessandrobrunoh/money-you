@@ -37,7 +37,7 @@ accanto alle route del modulo che possiede i dati.
 
 ## Schema
 
-Dieci migrazioni: le prime otto una per contesto (`001_identity`, `002_household`, `003_catalog`, `004_portfolio`,
+Undici migrazioni: le prime otto una per contesto (`001_identity`, `002_household`, `003_catalog`, `004_portfolio`,
 `005_plans`, `006_budget`, `007_goals`, `008_agent`), le successive aggiungono tabelle e colonne trasversali. Convenzioni:
 
 - chiavi `uuid` (generate dall'app come UUID v7), date e ore `timestamptz`;
@@ -223,7 +223,19 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
   `created` quelle aperte da lui ancora in attesa, `all` entrambe senza doppioni.
 
 ### Catalogo
-`GET /platforms` · `GET /instruments?q=&kind=` · `GET /instruments/{id}` · `GET /instruments/{id}/prices?from=&to=`
+`GET POST /platforms` · `PATCH DELETE /platforms/{id}` · `GET /instruments?q=&kind=` · `GET /instruments/{id}` ·
+`GET /instruments/{id}/prices?from=&to=`
+
+- Gli strumenti sono globali e in sola lettura. Le piattaforme sono quelle standard (`household_id` nullo, caricate
+  dal seed) più quelle che ogni famiglia aggiunge (`custom: true`), visibili e usabili solo da quella famiglia: una
+  piattaforma di un'altra famiglia risponde 404, e 422 se citata in collegamenti, posizioni, PAC, importazioni o piani.
+- `GET /platforms` elenca prima le standard per nome, poi quelle della famiglia per nome.
+- `POST /platforms` (`{ name, kind, color? }`): nome unico nella famiglia senza distinguere le maiuscole, anche rispetto
+  alle standard (409); iniziali dal nome, `slug` unico tra le piattaforme che la famiglia vede e stabile ai rinomini.
+- `PATCH`/`DELETE` solo sulle piattaforme della famiglia (le standard rispondono 409). L'eliminazione è rifiutata (409)
+  finché collegamenti, posizioni (anche chiuse), PAC o piani in corso la usano; importazioni e piani conclusi perdono
+  solo il riferimento.
+- Minorenni ed esterni non gestiscono le piattaforme (403 `household.member`), ma le vedono.
 
 ### Portafoglio (`/accounts/{a}/…`)
 | Path | Metodi |
