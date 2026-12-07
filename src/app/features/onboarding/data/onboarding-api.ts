@@ -7,6 +7,8 @@ import { ConnectionDto, DataSource, PlatformDto } from './onboarding-sources';
 interface CategoryDto {
   id: string;
   key: string;
+  /** `cash | equity | bond | thematic | crypto | trading | commodity | real_estate | other`. */
+  role?: string;
 }
 
 interface PlanSummaryDto {
@@ -15,13 +17,16 @@ interface PlanSummaryDto {
 }
 
 /** Plan item kind and default asset-category key (see `domain/setup.rs`) for each recognised category. */
-const ITEM_FOR: Record<PlanCategory, { kind: string; categoryKey: string | null }> = {
-  budget: { kind: 'spending', categoryKey: null },
-  savings: { kind: 'savings', categoryKey: 'liquidita' },
-  etf: { kind: 'investment', categoryKey: 'etf-core' },
-  thematic: { kind: 'investment', categoryKey: 'tematici' },
-  crypto: { kind: 'investment', categoryKey: 'crypto' },
-  other: { kind: 'trading', categoryKey: 'trading' },
+/**
+ * The category is found by its role first (the user may have renamed or recreated it), then by the default key.
+ */
+const ITEM_FOR: Record<PlanCategory, { kind: string; role: string | null; categoryKey: string | null }> = {
+  budget: { kind: 'spending', role: null, categoryKey: null },
+  savings: { kind: 'savings', role: 'cash', categoryKey: 'liquidita' },
+  etf: { kind: 'investment', role: 'equity', categoryKey: 'etf-core' },
+  thematic: { kind: 'investment', role: 'thematic', categoryKey: 'tematici' },
+  crypto: { kind: 'investment', role: 'crypto', categoryKey: 'crypto' },
+  other: { kind: 'trading', role: 'trading', categoryKey: 'trading' },
 };
 
 /** The draft created by this onboarding, so going back and pressing "Continua" again updates it. */
@@ -65,14 +70,15 @@ export class OnboardingApi {
 
     if (this.session.can('plan.edit', accountId)) {
       const categories = await this.client.get<CategoryDto[]>(`/accounts/${accountId}/categories`);
-      const categoryId = (key: string | null) => categories.find((c) => c.key === key)?.id ?? null;
+      const categoryId = ({ role, categoryKey }: { role: string | null; categoryKey: string | null }) =>
+        (role && categories.find((c) => c.role === role)?.id) || categories.find((c) => c.key === categoryKey)?.id || null;
       const planId = await this.draftPlan(accountId, monthly);
       const items = lines
         .filter((l) => (l.amount ?? 0) > 0 || ((l.percent ?? 0) > 0 && (l.percent ?? 0) <= 100))
         .map((l) => ({
           kind: ITEM_FOR[l.category].kind,
           label: l.name.slice(0, 120),
-          categoryId: categoryId(ITEM_FOR[l.category].categoryKey),
+          categoryId: categoryId(ITEM_FOR[l.category]),
           ...((l.amount ?? 0) > 0 ? { amount: round2(l.amount!) } : { pct: l.percent }),
         }));
       await this.client.put(`/accounts/${accountId}/plans/${planId}/items`, { items });
