@@ -157,6 +157,12 @@ export class ProfileMenu {
         icon: 'manage_accounts',
         url: `/accounts/${account.id}/members`,
       });
+      links.push({
+        headline: 'Collegamenti',
+        supporting: 'Banche, broker ed exchange da cui arrivano i dati',
+        icon: 'link',
+        url: '/connections',
+      });
     }
     links.push({ headline: 'Vista famiglia', supporting: 'Tutti i conti insieme', icon: 'family_restroom', url: '/family' });
     return links;

@@ -15,6 +15,9 @@ import { Page } from '../../../../shared/ui/page/page';
 import { SearchBar } from '../../../../shared/ui/search-bar/search-bar';
 import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { RadioCard } from '../../../../shared/ui/radio/radio-card';
+import { RadioGroup } from '../../../../shared/ui/radio/radio-group';
+import { MuTone } from '../../../../shared/ui/tone/tone';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
 import { PlatformSheet } from '../../components/platform-sheet/platform-sheet';
@@ -23,12 +26,14 @@ import {
   CATALOG_SECTIONS,
   CatalogFilter,
   KIND_LABEL,
+  METHOD_INFO,
   METHOD_LABEL,
   PlatformMark,
+  connectionStatus,
   platformMark,
 } from '../../data/platforms';
 import { PositionsApi } from '../../data/positions-api';
-import { PlatformDto } from '../../data/positions.dto';
+import { ConnectionMethod, PlatformDto } from '../../data/positions.dto';
 
 /** An institution of the "Scegli piattaforma" catalogue (3.2). */
 interface CatalogPlatform {
@@ -39,6 +44,8 @@ interface CatalogPlatform {
   detail: string;
   mark: PlatformMark;
   connected: boolean;
+  /** Same status words and tone as Collegamenti (3.1). */
+  status: { label: string; tone: MuTone; icon: string } | null;
 }
 
 interface VisibleSection {
@@ -68,6 +75,8 @@ interface VisibleSection {
     Button,
     IconButton,
     Menu,
+    RadioGroup,
+    RadioCard,
   ],
   templateUrl: './platform-picker-page.html',
   styleUrl: './platform-picker-page.scss',
@@ -102,7 +111,15 @@ export class PlatformPickerPage {
               .slice(0, 2)
               .map((m) => METHOD_LABEL[m])
               .join(' · ');
-      return { platform: p, id: p.id, name: p.name, detail, mark: platformMark(p), connected: !!connection };
+      return {
+        platform: p,
+        id: p.id,
+        name: p.name,
+        detail,
+        mark: platformMark(p),
+        connected: !!connection,
+        status: connection ? connectionStatus(connection) : null,
+      };
     });
   });
 
@@ -195,16 +212,49 @@ export class PlatformPickerPage {
     }
   }
 
-  /** Records the connection (no credentials in v1) and goes back to 3.1. */
-  protected async connect(p: CatalogPlatform): Promise<void> {
-    if (this.busy()) return;
+  /* ───────── "Come vuoi collegare …?" ───────── */
+  protected readonly connectOpen = signal(false);
+  protected readonly picking = signal<CatalogPlatform | null>(null);
+  protected readonly method = signal<ConnectionMethod>('manual');
+  protected readonly connectError = signal<string | null>(null);
+
+  /** The ways the platform can feed the account, each with what it means. */
+  protected readonly methodOptions = computed(() => {
+    const p = this.picking()?.platform;
+    const methods: ConnectionMethod[] = p?.integrationMethods?.length ? p.integrationMethods : ['manual'];
+    return methods.map((m) => ({ value: m, label: METHOD_LABEL[m], ...METHOD_INFO[m] }));
+  });
+
+  /** A tap on a platform only opens the choice: nothing is connected until "Collega". */
+  protected openConnect(p: CatalogPlatform): void {
+    this.picking.set(p);
+    this.method.set(p.platform.integrationMethods?.[0] ?? 'manual');
+    this.connectError.set(null);
+    this.connectOpen.set(true);
+  }
+
+  /** Records the connection with the chosen method (no credentials in v1), confirms it and goes back to 3.1. */
+  protected async connect(): Promise<void> {
+    const p = this.picking();
+    if (!p || this.busy()) return;
     this.busy.set(p.id);
-    this.error.set(null);
+    this.connectError.set(null);
     try {
-      await this.positions.connect(p.platform);
+      const method = this.method();
+      await this.positions.connect(p.platform, method);
+      this.connectOpen.set(false);
+      const importable = method === 'csv' || method === 'screenshot_ai';
+      this.snackbar.show(`${p.name} collegata · ${METHOD_LABEL[method]}`, {
+        ...(importable
+          ? {
+              action: 'Importa ora',
+              onAction: () => this.router.navigate(['/positions/import'], { queryParams: { platform: p.id } }),
+            }
+          : {}),
+      });
       this.router.navigate(['/connections']);
     } catch (err) {
-      this.error.set(errorMessage(err));
+      this.connectError.set(errorMessage(err));
     } finally {
       this.busy.set(null);
     }

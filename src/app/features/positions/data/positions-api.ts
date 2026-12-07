@@ -7,6 +7,7 @@ import { HouseholdStore } from '../../../core/data/household-store';
 import { PortfolioStore } from '../../../core/data/portfolio-store';
 import {
   ConnectionDto,
+  ConnectionMethod,
   CreateHoldingBody,
   CreatePlatformBody,
   CreateTransactionBody,
@@ -105,10 +106,15 @@ export class PositionsApi {
 
   /* ───────── connections ───────── */
 
-  /** Connects a catalogue platform with its first integration method, or reactivates a disconnected one. */
-  async connect(platform: PlatformDto): Promise<ConnectionDto> {
-    const old = this.connections().find((c) => c.platformId === platform.id && c.status === 'disconnected');
-    const method = old?.method ?? platform.integrationMethods?.[0] ?? 'manual';
+  /**
+   * Connects a catalogue platform with the chosen integration method (its first one by default), or reactivates a
+   * disconnected connection that used the same method.
+   */
+  async connect(platform: PlatformDto, chosen?: ConnectionMethod): Promise<ConnectionDto> {
+    const method = chosen ?? platform.integrationMethods?.[0] ?? 'manual';
+    const old = this.connections().find(
+      (c) => c.platformId === platform.id && c.status === 'disconnected' && c.method === method,
+    );
     const consentExpiresAt = method === 'psd2' ? consentExpiry() : undefined;
     const result = old
       ? await this.client.patch<ConnectionDto>(this.path(`/connections/${old.id}`), {

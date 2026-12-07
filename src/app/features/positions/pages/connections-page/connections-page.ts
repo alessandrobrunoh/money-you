@@ -16,7 +16,7 @@ import { Page } from '../../../../shared/ui/page/page';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
 import { daysSince, relativeTime } from '../../data/dates';
-import { PlatformMark, connectionDetail, platformMark } from '../../data/platforms';
+import { PlatformMark, STALE_IMPORT_DAYS, connectionDetail, platformMark } from '../../data/platforms';
 import { PSD2_CONSENT_DAYS, PositionsApi } from '../../data/positions-api';
 import { ConnectionDto } from '../../data/positions.dto';
 
@@ -25,8 +25,6 @@ interface ApiPermission {
   granted: boolean;
 }
 
-/** Manual imports older than this are flagged as stale. */
-const STALE_IMPORT_DAYS = 30;
 /** The PSD2 consent bar turns orange in the last month. */
 const CONSENT_WARNING_DAYS = 30;
 
@@ -73,7 +71,8 @@ function toCard(c: ConnectionDto): ConnectionCard {
     consentLeft,
     consentElapsed: PSD2_CONSENT_DAYS - consentLeft,
     daysSinceImport,
-    stale: daysSinceImport === null || daysSinceImport > STALE_IMPORT_DAYS,
+    // nothing imported yet is a fresh start, not a warning: only an old import is stale
+    stale: daysSinceImport !== null && daysSinceImport > STALE_IMPORT_DAYS,
   };
 }
 

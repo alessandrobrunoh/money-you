@@ -40,7 +40,7 @@
         </mu-card>
       }
       @case ('psd2') {
-        <!-- PSD2 consent and its expiry -->
+        <!-- open banking (PSD2) consent and its expiry -->
         <mu-card [radius]="32">
           <mu-media [title]="c.name" [subtitle]="c.detail" titleSize="m">
             <mu-platform-avatar leading [mark]="c.mark" [size]="52" [label]="c.name" />
@@ -60,12 +60,11 @@
                 [class.mu-text-success]="c.consentLeft > warningDays"
               >
                 @if (c.consentLeft > 0) {
-                  Consenso scade tra {{ c.consentLeft }} giorni
+                  Rinnova il consenso entro {{ c.consentLeft }} giorni
                 } @else {
-                  Consenso scaduto
+                  Consenso scaduto: rinnovalo per riprendere gli aggiornamenti
                 }
               </span>
-              <span class="mu-label-s mu-text-variant">{{ c.consentElapsed }} / {{ consentDays }} gg</span>
             </div>
             <mu-progress-bar
               wavy
@@ -73,8 +72,8 @@
               [max]="consentDays"
               [color]="c.consentLeft <= warningDays ? 'var(--mu-warning)' : 'var(--mu-success)'"
               [trackColor]="c.consentLeft <= warningDays ? 'var(--mu-warning-container)' : 'var(--mu-success-container)'"
-              ariaLabel="Durata del consenso PSD2"
-              [valueText]="c.consentElapsed + ' giorni su ' + consentDays"
+              ariaLabel="Consenso open banking"
+              [valueText]="c.consentLeft + ' giorni rimasti'"
             />
           </div>
           @if (canWrite()) {
@@ -91,10 +90,14 @@
               <a trailing mu-button icon="upload_file" routerLink="/positions/import" [queryParams]="{ platform: c.platformId }">Importa</a>
             }
           </mu-media>
-          <mu-callout [tone]="c.stale ? 'warning' : 'success'" variant="plain" [icon]="c.stale ? 'schedule' : 'check'">
+          <mu-callout
+            [tone]="c.stale ? 'warning' : c.daysSinceImport === null ? 'neutral' : 'success'"
+            variant="plain"
+            [icon]="c.stale ? 'schedule' : c.daysSinceImport === null ? 'info' : 'check'"
+          >
             <span [class.on-warning]="c.stale">
               @if (c.daysSinceImport === null) {
-                Nessun import ancora · dati non aggiornati
+                Ancora nessun import: carica l'export per portare qui le posizioni
               } @else if (c.stale) {
                 Ultimo import {{ c.daysSinceImport }} giorni fa · dati non aggiornati
               } @else {
