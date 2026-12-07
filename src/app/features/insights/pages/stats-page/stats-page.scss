@@ -37,6 +37,16 @@ mu-stat-grid.top {
   align-items: start;
 }
 
+.glossary {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+
+  dd {
+    margin: 0 0 8px;
+  }
+}
+
 .row {
   display: flex;
   align-items: flex-start;

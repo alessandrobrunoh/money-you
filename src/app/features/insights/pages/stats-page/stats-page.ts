@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
-import { BarChart, BarList, HeatTiles, ProgressRing } from '../../../../shared/charts';
-import { PortfolioStore } from '../../../../core/data/portfolio-store';
-import { formatNumber, formatPercent } from '../../../../shared/format';
+import { BarChart, BarList, HeatTileColors, HeatTiles, ProgressRing, returnHeatScale } from '../../../../shared/charts';
+import { PortfolioStore, formatAdherence } from '../../../../core/data/portfolio-store';
+import { formatPercent, formatPoints } from '../../../../shared/format';
 import { ButtonGroup } from '../../../../shared/ui/button-group/button-group';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
@@ -14,7 +14,7 @@ import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { StatsReturnHero } from '../../components/stats-return-hero/stats-return-hero';
 import { StatsApi } from '../../data/stats-api';
-import { STATS_PERIOD_OPTIONS, StatsPeriod } from '../../data/stats.models';
+import { STATS_GLOSSARY, STATS_PERIOD_OPTIONS, StatsPeriod } from '../../data/stats.models';
 
 const pairs = <T>(items: readonly T[]): T[][] =>
   Array.from({ length: Math.ceil(items.length / 2) }, (_, i) => items.slice(i * 2, i * 2 + 2));
@@ -56,13 +56,27 @@ export class StatsPage {
 
   protected readonly deposits = this.stats.deposits;
   protected readonly adherence = this.portfolio.adherence;
-  /** Same rounding as Home's "94 aderenza". */
-  protected readonly adherenceValue = computed(() => formatNumber(this.adherence(), { decimals: 0 }));
+  /** The server's value with its decimal, as on Home ("94,2"). */
+  protected readonly adherenceValue = computed(() =>
+    this.portfolio.summary()?.activePlan ? formatAdherence(this.adherence()) : '—',
+  );
+
+  protected readonly glossary = STATS_GLOSSARY;
+  protected readonly showGlossary = signal(false);
+  /** Months without data are drawn as empty tiles, not as a 0% month. */
+  protected readonly heatScale = (v: number): HeatTileColors =>
+    Number.isNaN(v)
+      ? { background: 'var(--mu-surface-container)', color: 'var(--mu-on-surface-variant)' }
+      : returnHeatScale(v);
+  /** Phones share; elsewhere the text is copied, and the button says so. */
+  protected readonly shareLabel = typeof navigator !== 'undefined' && 'share' in navigator ? 'Condividi statistiche' : 'Copia statistiche';
   protected readonly adherenceText = computed(() => {
     const off = this.portfolio.outOfTarget();
     if (!this.portfolio.summary()?.activePlan) return 'Nessun piano attivo: crea un piano per misurare quanto lo segui.';
     if (!off.length) return 'Tutte le categorie sono entro la tolleranza del piano.';
-    const list = off.map((c) => `${c.label} ${formatPercent(c.actualPct)} (target ${formatPercent(c.targetPct)})`).join(', ');
+    const list = off
+      .map((c) => `${c.label} ${formatPercent(c.actualPct)} (target ${formatPercent(c.targetPct)}, ${formatPoints(c.deviationPts ?? 0)})`)
+      .join(', ');
     return `Il punteggio scende quando una categoria esce dal target: ora ${list}.`;
   });
   protected readonly riskRows = computed(() => pairs(this.stats.riskKpis()));

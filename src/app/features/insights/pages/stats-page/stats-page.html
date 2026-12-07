@@ -1,9 +1,30 @@
 <mu-top-app-bar title="Statistiche">
-  <button mu-icon-button icon="ios_share" label="Condividi statistiche" (click)="share()"></button>
+  <button
+    mu-icon-button
+    type="button"
+    icon="info"
+    [label]="showGlossary() ? 'Nascondi spiegazioni' : 'Cosa significano i termini'"
+    [attr.aria-expanded]="showGlossary()"
+    aria-controls="stats-glossary"
+    (click)="showGlossary.set(!showGlossary())"
+  ></button>
+  <button mu-icon-button icon="ios_share" [label]="shareLabel" (click)="share()"></button>
 </mu-top-app-bar>
 <span class="mu-visually-hidden" aria-live="polite">{{ shareStatus() }}</span>
 
 <mu-page [gap]="14">
+  @if (showGlossary()) {
+    <mu-card id="stats-glossary" tone="high" [gap]="10">
+      <h2 class="mu-title-m">Cosa significano</h2>
+      <dl class="glossary">
+        @for (g of glossary; track g.term) {
+          <dt class="mu-title-s">{{ g.term }}</dt>
+          <dd class="mu-body-s mu-text-variant">{{ g.text }}</dd>
+        }
+      </dl>
+    </mu-card>
+  }
+
   <mu-button-group label="Periodo" size="m" [check]="false" [options]="periodOptions" [(value)]="period" />
 
   <mu-stats-return-hero [data]="current()" />
@@ -27,8 +48,9 @@
   </mu-card>
 
   <!-- Aderenza al piano -->
-  <mu-card tone="secondary" [radius]="32" [gap]="16" direction="row" align="center">
-    <mu-progress-ring [value]="adherence()" [size]="96" [thickness]="7.68" trackColor="var(--mu-tint-track)" ariaLabel="Aderenza al piano">
+  <mu-card id="aderenza" tone="secondary" [radius]="32" [gap]="16" direction="row" align="center">
+    <mu-progress-ring [value]="adherence()" [size]="96" [thickness]="7.68" trackColor="var(--mu-tint-track)" ariaLabel="Aderenza al piano"
+                      [valueText]="adherenceValue() + ' su 100'">
       <span class="ring-value">{{ adherenceValue() }}</span>
       <span class="mu-body-s mu-text-variant">/ 100</span>
     </mu-progress-ring>
@@ -54,7 +76,7 @@
       <h2 class="mu-title-m">Rendimenti mensili</h2>
       <mu-select label="Anno" [options]="yearOptions()" [(value)]="year" />
     </div>
-    <mu-heat-tiles [tiles]="monthlyReturns()" [ariaLabel]="'Rendimenti mensili ' + year()" />
+    <mu-heat-tiles [tiles]="monthlyReturns()" [scale]="heatScale" [ariaLabel]="'Rendimenti mensili ' + year()" />
   </mu-card>
 
   <!-- Dal lordo al netto -->
@@ -74,6 +96,7 @@
   <!-- Chi ha fatto il rendimento -->
   <mu-card [gap]="10">
     <h2 class="mu-title-m">Chi ha fatto il rendimento</h2>
+    <span class="mu-body-s mu-text-variant">guadagno non ancora incassato e cedole degli ultimi 12 mesi, per categoria</span>
     <mu-bar-list [thickness]="10" hideTrack labelWidth="1fr" barWidth="140px" [items]="contributions()" ariaLabel="Contributo al rendimento per categoria" />
   </mu-card>
 </mu-page>

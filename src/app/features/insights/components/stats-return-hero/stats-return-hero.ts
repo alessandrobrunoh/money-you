@@ -1,26 +1,29 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { LegendItem, Legend, LineChart, LineSeries } from '../../../../shared/charts';
-import { EuroPipe, PercentPipe, formatEuro } from '../../../../shared/format';
+import { PercentPipe, formatEuro } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { Card } from '../../../../shared/ui/card/card';
 import { StatsPeriodData } from '../../data/stats.models';
 
 /**
- * 2.3 "Return Hero": period return, % chip, paid-in subtitle and the
- * "Valore vs Versato" line chart with its legend.
+ * 2.3 "Return Hero": market gain of the period (the server's `history.gain`), its % of the starting value, what was
+ * paid in meanwhile and the "Valore vs Versato" line chart with its legend.
  */
 @Component({
   selector: 'mu-stats-return-hero',
-  imports: [Card, Amount, Badge, LineChart, Legend, EuroPipe, PercentPipe],
+  imports: [Card, Amount, Badge, LineChart, Legend, PercentPipe],
   template: `
     <mu-card tone="primary" [radius]="36" [padding]="22" [gap]="10">
       <span class="title">{{ data().title }}</span>
       <div class="value">
         <mu-amount [value]="data().gain" size="l" signed />
-        <mu-badge tone="success" filled [radius]="10">{{ data().pct | pct: { signed: true } }}</mu-badge>
+        <mu-badge [tone]="data().pct < 0 ? 'error' : 'success'" filled [radius]="10">
+          {{ data().pct | pct: { signed: true } }}
+        </mu-badge>
       </div>
-      <span class="sub">su {{ data().paidIn | euro }} versati</span>
+      <span class="sub">{{ data().sub }}</span>
+      <span class="sub">{{ data().paidLine }}</span>
       <mu-line-chart
         class="chart"
         [height]="110"
