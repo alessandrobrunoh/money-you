@@ -44,6 +44,26 @@ The shell already draws the bottom navigation bar; never draw the phone status b
 Your page component's `:host` should be `display: flex; flex-direction: column;` so that
 `mu-bottom-actions` (which has `margin-top: auto`) sits at the bottom on short screens.
 
+### Text selection (`.mu-selectable`)
+
+The app behaves like a native one: `body` sets `user-select: none`, `-webkit-touch-callout: none` and a transparent
+tap highlight (`src/styles.scss`), so double taps, long presses and click-drags on cards, buttons, chips, lists,
+sliders, charts and the nav bar never highlight text. Links and images can't be dragged, and controls have
+`touch-action: manipulation` (no double-tap zoom on the PIN pad).
+
+Inputs, textareas and `[contenteditable]` stay selectable. Anything else a person would reasonably copy (a chat
+message, an email address, an IBAN, an ISIN) opts back in with the `.mu-selectable` class; it also applies to the
+element's children:
+
+```html
+<p class="bubble mu-selectable">{{ message.text }}</p>
+<mu-list-item class="mu-selectable" [headline]="user.email" />
+<span class="mu-selectable">{{ position.isin }}</span>
+```
+
+Codes that must be copied whole (recovery codes, the TOTP secret) use `user-select: all` instead, so one tap selects
+the full value. Don't put `.mu-selectable` on interactive rows or cards: their state layers set `user-select: none`.
+
 ---
 
 ## Tones

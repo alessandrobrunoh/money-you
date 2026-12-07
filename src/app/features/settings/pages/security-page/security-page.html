@@ -60,6 +60,7 @@
   <mu-section-header title="Email" />
   <mu-list>
     <mu-list-item
+      class="mu-selectable"
       [headline]="user()?.email ?? ''"
       [supporting]="emailVerified() ? 'Confermata' : 'Da confermare: controlla la posta'"
       [supportingTone]="emailVerified() ? 'success' : 'warning'"

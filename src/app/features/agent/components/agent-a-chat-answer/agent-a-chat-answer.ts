@@ -18,7 +18,7 @@ import type { ChatAnswer } from '../../data/agent.models';
   imports: [RouterLink, EuroPipe, Badge, Button, Icon, List, ListItem],
   template: `
     @if (allocation(); as a) {
-        <p class="text">{{ a.intro }}</p>
+        <p class="text mu-selectable">{{ a.intro }}</p>
         <mu-list surface="lowest" [radius]="16" class="rows">
           @for (row of a.rows; track row.name) {
             <mu-list-item headlineStyle="strong" [headline]="row.name" [supporting]="row.platform" [value]="row.amount | euro" valueSize="s">
@@ -45,9 +45,9 @@ import type { ChatAnswer } from '../../data/agent.models';
           }
           <mu-badge tone="error">{{ i.share }}</mu-badge>
         </div>
-        <p class="text">{{ i.text }}</p>
+        <p class="text mu-selectable">{{ i.text }}</p>
     } @else if (plain(); as t) {
-        <p class="text">{{ t.text }}</p>
+        <p class="text mu-selectable">{{ t.text }}</p>
     }
   `,
   styles: `
