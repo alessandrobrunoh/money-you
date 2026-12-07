@@ -34,6 +34,8 @@ pub struct Model {
     #[sea_orm(has_many)]
     pub persons: HasMany<super::persons::Entity>,
     #[sea_orm(has_many)]
+    pub platforms: HasMany<super::platforms::Entity>,
+    #[sea_orm(has_many)]
     pub predictions: HasMany<super::predictions::Entity>,
     #[sea_orm(has_many)]
     pub reports: HasMany<super::reports::Entity>,

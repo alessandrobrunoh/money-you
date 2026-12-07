@@ -33,6 +33,7 @@ use crate::{
         valuation::{self, Allocation, money},
     },
     error::ApiResult,
+    routes::catalog::visible_to,
     state::AppState,
 };
 
@@ -704,7 +705,7 @@ pub(super) async fn put_items(
     if total > plan.monthly_amount {
         return Err(invalid("items", "items_exceed_amount", items_exceed(total, plan.monthly_amount)));
     }
-    check_catalog(&state.db, &req.items).await?;
+    check_catalog(&state.db, ctx.household_id(), &req.items).await?;
 
     let txn = state.db.begin().await?;
     let removed: Vec<Uuid> = existing.difference(&kept).copied().collect();
@@ -905,8 +906,8 @@ fn check_tolerance(v: Decimal) -> ApiResult<()> {
     Ok(())
 }
 
-/// Referenced instruments and platforms must exist (they are global catalog rows).
-async fn check_catalog(db: &impl ConnectionTrait, items: &[ItemInput]) -> ApiResult<()> {
+/// Referenced instruments must exist, and platforms be standard or the household's own.
+async fn check_catalog(db: &impl ConnectionTrait, household_id: Uuid, items: &[ItemInput]) -> ApiResult<()> {
     let inst: HashSet<Uuid> = items.iter().filter_map(|i| i.instrument_id).collect();
     if !inst.is_empty() {
         let found = instruments::Entity::find()
@@ -920,8 +921,12 @@ async fn check_catalog(db: &impl ConnectionTrait, items: &[ItemInput]) -> ApiRes
     }
     let plat: HashSet<Uuid> = items.iter().filter_map(|i| i.platform_id).collect();
     if !plat.is_empty() {
-        let found =
-            platforms::Entity::find().filter(platforms::Column::Id.is_in(plat.iter().copied())).all(db).await?.len();
+        let found = platforms::Entity::find()
+            .filter(platforms::Column::Id.is_in(plat.iter().copied()))
+            .filter(visible_to(household_id))
+            .all(db)
+            .await?
+            .len();
         if found != plat.len() {
             return Err(invalid("platformId", "unknown_platform", "Piattaforma non trovata"));
         }

@@ -9,7 +9,8 @@ use serde::Serialize;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(column_type = "Text", unique)]
+    /// Unique among standard platforms, and within each household for custom ones.
+    #[sea_orm(column_type = "Text")]
     pub slug: String,
     #[sea_orm(column_type = "Text")]
     pub name: String,
@@ -20,10 +21,20 @@ pub struct Model {
     pub initials: String,
     #[sea_orm(column_type = "Text")]
     pub color: String,
+    /// `None` for a standard platform; otherwise the household that added it and alone can see it.
+    pub household_id: Option<Uuid>,
     #[sea_orm(has_many)]
     pub connections: HasMany<super::connections::Entity>,
     #[sea_orm(has_many)]
     pub holdings: HasMany<super::holdings::Entity>,
+    #[sea_orm(
+        belongs_to,
+        from = "household_id",
+        to = "id",
+        on_update = "NoAction",
+        on_delete = "Cascade"
+    )]
+    pub households: BelongsTo<Option<super::households::Entity>>,
     #[sea_orm(has_many)]
     pub import_batches: HasMany<super::import_batches::Entity>,
     #[sea_orm(has_many)]

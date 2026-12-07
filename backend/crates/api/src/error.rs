@@ -92,6 +92,7 @@ fn not_found_message(resource: &str) -> String {
         "notification" => "Notifica non trovata",
         "person" => "Persona non trovata",
         "plan" => "Piano non trovato",
+        "platform" => "Piattaforma non trovata",
         "prediction" => "Previsione non trovata",
         "recurring cost" => "Costo ricorrente non trovato",
         "recurring investment" => "Investimento ricorrente non trovato",
