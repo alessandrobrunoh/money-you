@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { ProgressBar } from '../../../../shared/charts';
-import { formatEuro, formatNumber } from '../../../../shared/format';
+import { formatEuro } from '../../../../shared/format';
 import { Card } from '../../../../shared/ui/card/card';
 import { MenuItem } from '../../../../shared/ui/menu/menu';
 import { SplitButton } from '../../../../shared/ui/split-button/split-button';
@@ -82,10 +82,10 @@ export class PlanCard {
   protected readonly pct = computed(() => Math.round(this.plan().pct));
   protected readonly missingText = computed(() => {
     const left = Math.max(0, this.plan().amount - this.plan().paid);
-    return left === 0 ? 'Piano completato' : maskAmount(`Mancano ${formatNumber(left)} €`, this.hidden());
+    return left === 0 ? 'Piano completato' : maskAmount(`Mancano ${formatEuro(left)}`, this.hidden());
   });
   protected readonly paidText = computed(() =>
-    maskAmount(`${formatNumber(this.plan().paid)} di ${formatEuro(this.plan().amount, { symbol: 'suffix' })}`, this.hidden()),
+    maskAmount(`${formatEuro(this.plan().paid)} di ${formatEuro(this.plan().amount)}`, this.hidden()),
   );
 
   protected onItem(item: MenuItem<PlanAction>): void {

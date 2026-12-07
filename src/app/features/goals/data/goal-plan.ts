@@ -1,4 +1,4 @@
-import { formatNumber } from '../../../shared/format';
+import { formatEuro } from '../../../shared/format';
 
 export const MONTHS_SHORT = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
 export const MONTHS_LONG = [
@@ -92,7 +92,7 @@ export function planGoal(
   const planRest =
     planFree === null
       ? ''
-      : `; il resto dei versamenti al piano scende da ${formatNumber(planFree)} a ${formatNumber(Math.max(0, planFree - monthly))} €`;
+      : `; il resto dei versamenti al piano scende da ${formatEuro(planFree)} a ${formatEuro(Math.max(0, planFree - monthly))}`;
 
   if (monthly <= 0 || amount <= 0) {
     return {
@@ -102,7 +102,7 @@ export function planGoal(
       progress: 0,
       onTime: false,
       title: 'Scegli quanto accantonare',
-      text: `Senza un accantonamento mensile l'obiettivo non si muove. Ti servono almeno ${formatNumber(minMonthly)} €/mese per arrivarci entro ${shortMonth(deadline)}.`,
+      text: `Senza un accantonamento mensile l'obiettivo non si muove. Ti servono almeno ${formatEuro(minMonthly, { per: 'mese' })} per arrivarci entro ${shortMonth(deadline)}.`,
     };
   }
 
@@ -133,7 +133,7 @@ export function planGoal(
     onTime,
     title: `Ci arrivi ${/^[aeiou]/.test(longMonth(arrival)) ? 'ad' : 'a'} ${longMonth(arrival)}`,
     text: onTime
-      ? `${when} Ti servono almeno ${formatNumber(minMonthly)} €/mese${planRest}.`
-      : `${when} Ti servono almeno ${formatNumber(minMonthly)} €/mese: alza l'accantonamento o sposta la scadenza.`,
+      ? `${when} Ti servono almeno ${formatEuro(minMonthly, { per: 'mese' })}${planRest}.`
+      : `${when} Ti servono almeno ${formatEuro(minMonthly, { per: 'mese' })}: alza l'accantonamento o sposta la scadenza.`,
   };
 }

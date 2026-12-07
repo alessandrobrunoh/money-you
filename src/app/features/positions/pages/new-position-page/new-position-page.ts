@@ -335,7 +335,7 @@ export class NewPositionPage {
   );
   protected readonly dateError = computed(() => {
     const day = this.tradeDate();
-    if (!day) return 'Usa il formato gg/mm/aa';
+    if (!day) return 'Usa il formato gg/mm/aaaa';
     return day > isoDay(new Date()) ?'La data non può essere futura' : null;
   });
 

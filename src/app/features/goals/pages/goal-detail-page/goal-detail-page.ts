@@ -105,8 +105,8 @@ export class GoalDetailPage {
   protected readonly projectionSub = computed(() => {
     const g = this.goal();
     if (!g) return '';
-    const target = `obiettivo ${formatEuro(g.target, { symbol: 'suffix' })}`;
-    return g.monthly > 0 ? `${formatEuro(g.monthly, { symbol: 'suffix' })}/mese · ${target}` : target;
+    const target = `obiettivo ${formatEuro(g.target)}`;
+    return g.monthly > 0 ? `${formatEuro(g.monthly, { per: 'mese' })} · ${target}` : target;
   });
 
   protected readonly series = computed<LineSeries[]>(() =>

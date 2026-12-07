@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { BarChart, BarList, HeatTiles, ProgressRing } from '../../../../shared/charts';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
-import { formatPercent } from '../../../../shared/format';
+import { formatNumber, formatPercent } from '../../../../shared/format';
 import { ButtonGroup } from '../../../../shared/ui/button-group/button-group';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
@@ -56,6 +56,8 @@ export class StatsPage {
 
   protected readonly deposits = this.stats.deposits;
   protected readonly adherence = this.portfolio.adherence;
+  /** Same rounding as Home's "94 aderenza". */
+  protected readonly adherenceValue = computed(() => formatNumber(this.adherence(), { decimals: 0 }));
   protected readonly adherenceText = computed(() => {
     const off = this.portfolio.outOfTarget();
     if (!this.portfolio.summary()?.activePlan) return 'Nessun piano attivo: crea un piano per misurare quanto lo segui.';

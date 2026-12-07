@@ -46,8 +46,8 @@ const STATUS_TONE: Record<GoalStatusDto, GoalTone> = {
 const STEPS = 8;
 const MAX_MONTHS = 1200;
 
-/** "180 €" */
-const eur = (v: number) => formatEuro(v, { symbol: 'suffix' });
+/** "€ 180" */
+const eur = (v: number) => formatEuro(v);
 /** "6%", "2,25%" */
 const pct = (v: number) => formatPercent(v, { decimals: Number.isInteger(v) ? 0 : 2 });
 const months = (n: number) => (n === 1 ? '1 mese' : `${n} mesi`);

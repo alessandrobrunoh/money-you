@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, model, signal, untracked } from '@angular/core';
 import { errorMessage } from '../../../../core/api/api-error';
-import { formatEuro } from '../../../../shared/format';
+import { formatInputAmount } from '../../../../shared/format';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Chip } from '../../../../shared/ui/chip/chip';
@@ -78,7 +78,7 @@ export class RecurringCostSheet {
   private reset(): void {
     const c = this.cost();
     this.label.set(c?.label ?? '');
-    this.amount.set(c ? formatEuro(c.amount, { symbol: 'none', decimals: 'auto' }) : '');
+    this.amount.set(c ? formatInputAmount(c.amount) : '');
     this.group.set(c && c.costGroup !== 'loans' ? c.costGroup : 'home');
     this.frequency.set(c?.frequency ?? 'monthly');
     this.dueMonths.set(new Set(c?.dueMonths ?? []));

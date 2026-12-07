@@ -26,7 +26,20 @@ import { StatTile } from '../ui/stat-tile/stat-tile';
 import { TabItem, Tabs } from '../ui/tabs/tabs';
 import { TopAppBar } from '../ui/top-app-bar/top-app-bar';
 import { MuTone } from '../ui/tone/tone';
-import { EuroPipe, formatEuro, formatNumber, formatPercent, formatPoints, PercentPipe, PointsPipe } from '../format';
+import {
+  EuroPipe,
+  formatDay,
+  formatEuro,
+  formatFieldDate,
+  formatInputAmount,
+  formatNumber,
+  formatPercent,
+  formatPoints,
+  formatPrice,
+  parseFieldDate,
+  PercentPipe,
+  PointsPipe,
+} from '../format';
 
 interface FormatCase {
   expr: string;
@@ -406,7 +419,7 @@ const nb = (s: string) => s.replace(/ /g, ' ');
     <div class="stack amounts">
       <mu-amount [value]="12480.35" decimals="split" />
       <mu-amount [value]="12522.7" size="xl" decimals="inline" />
-      <mu-amount [value]="10850" size="xl" decimals="inline" symbol="suffix" />
+      <mu-amount [value]="10850" size="xl" decimals="inline" reveal />
       <mu-amount [value]="1280" size="m" signed />
       <mu-amount [value]="-27" size="s" tone="error" />
       <mu-amount [value]="29840" size="xs" />
@@ -647,7 +660,15 @@ export class LayoutShowcase {
     { expr: 'formatEuro(312, {signed})', actual: formatEuro(312, { signed: true }), expected: '+€ 312' },
     { expr: 'formatEuro(-1508)', actual: formatEuro(-1508), expected: '−€ 1.508' },
     { expr: 'formatEuro(0, {signed})', actual: formatEuro(0, { signed: true }), expected: '€ 0' },
-    { expr: "formatEuro(10850, {decimals: 2, symbol: 'suffix'})", actual: formatEuro(10850, { decimals: 2, symbol: 'suffix' }), expected: '10.850,00 €' },
+    { expr: "formatEuro(180, {per: 'mese'})", actual: formatEuro(180, { per: 'mese' }), expected: '€ 180/mese' },
+    { expr: "formatPrice(73.28, 'quota')", actual: formatPrice(73.28, 'quota'), expected: '€ 73,28/quota' },
+    { expr: 'formatPrice(88000)', actual: formatPrice(88000), expected: '€ 88.000' },
+    { expr: 'formatInputAmount(2500.5)', actual: formatInputAmount(2500.5), expected: '2.500,50' },
+    { expr: 'formatNumber(12480, {compact})', actual: formatNumber(12480, { compact: true }), expected: '12,5k' },
+    { expr: "formatDay('2026-01-03', {year: 'always'})", actual: formatDay('2026-01-03', { year: 'always' }), expected: '3 gen 2026' },
+    { expr: "formatDay('2026-12-08', {weekday, year: 'never'})", actual: formatDay('2026-12-08', { weekday: true, year: 'never' }), expected: 'mar 8 dic' },
+    { expr: "formatFieldDate('2026-12-07')", actual: formatFieldDate('2026-12-07'), expected: '07/12/2026' },
+    { expr: "parseFieldDate('7/12/26')", actual: parseFieldDate('7/12/26') ?? '', expected: '2026-12-07' },
     { expr: 'formatEuro(12480, {compact})', actual: formatEuro(12480, { compact: true }), expected: '€ 12,5k' },
     { expr: 'formatEuro(1250000, {compact})', actual: formatEuro(1250000, { compact: true }), expected: '€ 1,3M' },
     { expr: "formatEuro(4.5, {decimals: 'auto'})", actual: formatEuro(4.5, { decimals: 'auto' }), expected: '€ 4,50' },

@@ -13,11 +13,8 @@ import { STATS_PERIOD_TITLE, StatsKpi, StatsPeriod, StatsPeriodData } from './st
 
 const EMPTY_HISTORY: HistoryPointDto[] = [];
 
-/** "+1,8", "−0,6", "+2" (integers without decimals, as in the mockup). */
-const heatText = (v: number) => {
-  const r = Math.round(v * 10) / 10;
-  return formatNumber(r, { decimals: Number.isInteger(r) ? 0 : 1, signed: true });
-};
+/** "+1,8", "−0,6", "+2,0": always one decimal, so the tiles line up. */
+const heatText = (v: number) => formatNumber(v, { decimals: 1, signed: true });
 
 function axisLabels(points: readonly HistoryPointDto[], period: StatsPeriod): string[] {
   if (!points.length) return [];
@@ -187,9 +184,9 @@ export class StatsApi {
         : `${under.length} ${under.length === 1 ? 'mese' : 'mesi'} sotto il piano · ${names.join(', ')}`;
     return {
       bars,
-      header: `media ${formatEuro(avg)} · piano ${formatEuro(plan, { symbol: 'suffix' })}`,
+      header: `media ${formatEuro(avg)} · piano ${formatEuro(plan)}`,
       note,
-      ariaLabel: `Versamenti mensili: ${under.length ? `${names.join(', ')} sotto il piano` : 'tutti in linea'} di ${formatEuro(plan, { symbol: 'suffix' })}`,
+      ariaLabel: `Versamenti mensili: ${under.length ? `${names.join(', ')} sotto il piano` : 'tutti in linea'} di ${formatEuro(plan)}`,
     };
   });
 

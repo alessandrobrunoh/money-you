@@ -27,7 +27,8 @@
     <mu-text-field
       label="Importo"
       inputmode="decimal"
-      placeholder="0 €"
+      prefix="€"
+      placeholder="0"
       [error]="amountError()"
       [(value)]="amountText"
     />
@@ -72,7 +73,7 @@
   <mu-card [gap]="8">
     <div class="monthly-head">
       <span class="mu-title-m" id="monthly-label">Accantonamento mensile</span>
-      <span class="monthly-value">{{ monthly() }} €</span>
+      <span class="monthly-value">{{ euro(monthly()) }}</span>
     </div>
     <mu-slider
       labelledby="monthly-label"

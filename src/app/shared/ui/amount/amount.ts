@@ -24,7 +24,8 @@ const SIZES: Record<AmountSize, { px: number; tracking: number }> = {
  * <mu-amount [value]="12480.35" decimals="split" />            <!-- € 12.480 ,35 -->
  * <mu-amount [value]="12522.7" size="xl" decimals="inline" />  <!-- € 12.522,70 -->
  * <mu-amount [value]="1280" size="m" signed tone="default" />  <!-- +€ 1.280 -->
- * <mu-amount [value]="10850" size="xl" decimals="inline" symbol="suffix" /> <!-- 10.850,00 € -->
+ *
+ * While "Nascondi importi" is on it renders `€ ••••` (see `shared/format/privacy.ts`).
  */
 @Component({
   selector: 'mu-amount',
@@ -32,9 +33,6 @@ const SIZES: Record<AmountSize, { px: number; tracking: number }> = {
     <span class="main">{{ parts().prefix }}{{ parts().integer }}</span>
     @if (parts().fraction) {
       <span class="fraction" [class.split]="decimals() === 'split'">{{ parts().fraction }}</span>
-    }
-    @if (parts().suffix) {
-      <span class="main">{{ parts().suffix }}</span>
     }
   `,
   styles: `
@@ -74,7 +72,9 @@ export class Amount {
   /** Show `+` for positive values. */
   readonly signed = input(false, { transform: booleanAttribute });
   /** € position. Default `prefix`. */
-  readonly symbol = input<'prefix' | 'suffix' | 'none'>('prefix');
+  readonly symbol = input<'prefix' | 'none'>('prefix');
+  /** Keep the figure visible while "Nascondi importi" is on (public market prices). */
+  readonly reveal = input(false, { transform: booleanAttribute });
   /** Text colour. Default inherits. */
   readonly tone = input<MuTextTone>('inherit');
 
@@ -85,6 +85,7 @@ export class Amount {
       decimals: this.decimals() === 'none' ? 0 : 2,
       signed: this.signed(),
       symbol: this.symbol(),
+      reveal: this.reveal(),
     }),
   );
   protected readonly color = computed(() => (this.tone() === 'inherit' ? null : MU_TEXT_TONES[this.tone()]));

@@ -5,6 +5,8 @@ import { filter, map } from 'rxjs';
 import { NavigationBar, NavigationBarItem } from './shared/ui/navigation-bar/navigation-bar';
 import { SnackbarHost } from './shared/ui/snackbar/snackbar';
 import { NavTab } from './core/navigation/screens';
+import { HouseholdStore } from './core/data/household-store';
+import { bindAmountMask } from './shared/format/privacy';
 
 interface ShellState {
   nav: boolean;
@@ -21,6 +23,11 @@ interface ShellState {
 })
 export class App {
   private readonly router = inject(Router);
+
+  constructor() {
+    // "Nascondi importi" masks every amount printed through the shared format layer, on every screen.
+    bindAmountMask(inject(HouseholdStore).hideAmounts);
+  }
 
   protected readonly tabs: NavigationBarItem[] = [
     { id: 'home', label: 'Home', icon: 'home', link: '/home' },

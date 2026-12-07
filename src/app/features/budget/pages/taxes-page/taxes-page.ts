@@ -170,7 +170,7 @@ export class TaxesPage {
   protected readonly exportState = signal<'idle' | 'busy' | 'done'>('idle');
 
   protected oneDecimal(v: number): string {
-    return formatEuro(v, { decimals: 1 });
+    return formatEuro(v, { decimals: 'auto' });
   }
 
   /**

@@ -29,7 +29,7 @@
   <!-- Aderenza al piano -->
   <mu-card tone="secondary" [radius]="32" [gap]="16" direction="row" align="center">
     <mu-progress-ring [value]="adherence()" [size]="96" [thickness]="7.68" trackColor="#fff" ariaLabel="Aderenza al piano">
-      <span class="ring-value">{{ adherence() }}</span>
+      <span class="ring-value">{{ adherenceValue() }}</span>
       <span class="mu-body-s mu-text-variant">/ 100</span>
     </mu-progress-ring>
     <div class="adherence-text">

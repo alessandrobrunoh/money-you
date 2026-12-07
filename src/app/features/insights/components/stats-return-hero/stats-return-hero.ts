@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { LegendItem, Legend, LineChart, LineSeries } from '../../../../shared/charts';
-import { EuroPipe, PercentPipe } from '../../../../shared/format';
+import { EuroPipe, PercentPipe, formatEuro } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { Card } from '../../../../shared/ui/card/card';
@@ -70,8 +70,8 @@ export class StatsReturnHero {
 
   protected readonly ariaLabel = computed(() => {
     const d = this.data();
-    const fmt = (v: number | undefined) => Math.round(v ?? 0).toLocaleString('it-IT');
-    return `${d.title}: valore da ${fmt(d.value[0])} a ${fmt(d.value[d.value.length - 1])} euro, versato da ${fmt(d.paid[0])} a ${fmt(d.paid[d.paid.length - 1])} euro`;
+    const fmt = (v: number | undefined) => formatEuro(v ?? 0);
+    return `${d.title}: valore da ${fmt(d.value[0])} a ${fmt(d.value[d.value.length - 1])}, versato da ${fmt(d.paid[0])} a ${fmt(d.paid[d.paid.length - 1])}`;
   });
 
   protected readonly legend: LegendItem[] = [

@@ -1,43 +1,56 @@
 /**
- * Italian number formatting used across Money You (pure functions, no Angular).
+ * Italian number formatting used across Money You (pure functions; the only Angular piece is the
+ * "Nascondi importi" signal in `privacy.ts`).
  *
- * Conventions from the mockups:
- * - thousands separator `.`, decimal separator `,` – grouping always on (`€ 1.000`, not `€ 1000`)
- * - euro symbol before the number with a space: `€ 12.480`
- * - signs: `+` and the real minus sign U+2212 `−` (never a hyphen): `+€ 312`, `−€ 1.508`, `−2,4 pt`
+ * One style everywhere (never write `` `${x} €` `` by hand, always go through these functions or the pipes):
+ * - euro symbol **before** the number, with a no-break space: `€ 12.480`, `€ 12.480,35`
+ * - thousands separator `.`, decimal comma `,`, grouping always on (`€ 1.000`, not `€ 1000`)
+ * - signs: `+` and the real minus sign U+2212 `−` (never a hyphen), before the symbol: `+€ 312`, `−€ 1.508`
+ * - decimals: 0 in summaries and totals, 2 for prices, quotes and single movements (`formatPrice`)
+ * - compact (`€ 12,5k`, `€ 1,2M`) only where space demands it: chart axes, waterfall labels, chips
+ * - percentages with 1 decimal (`37,1%`), percentage points with ` pt` (`−2,4 pt`)
+ * - every euro amount honours "Nascondi importi" (`€ ••••`), unless `reveal: true` (input values)
  *
  * @example
  * formatEuro(12480)                       // "€ 12.480"
  * formatEuro(12480.35, { decimals: 2 })   // "€ 12.480,35"
  * formatEuro(312, { signed: true })       // "+€ 312"
  * formatEuro(-1508)                       // "−€ 1.508"
- * formatEuro(10850, { decimals: 2, symbol: 'suffix' }) // "10.850,00 €"
  * formatEuro(12480, { compact: true })    // "€ 12,5k"
+ * formatEuro(180, { per: 'mese' })        // "€ 180/mese"
+ * formatPrice(73.28, 'quota')             // "€ 73,28/quota"
+ * formatInputAmount(2500.5)               // "2.500,50" (never masked, for text fields)
+ * formatNumber(12480, { compact: true })  // "12,5k"
  * formatPercent(37.1)                     // "37,1%"
  * formatPercent(2.9, { signed: true })    // "+2,9%"
  * formatPoints(-2.4)                      // "−2,4 pt"
  */
+import { MASK, amountsHidden } from './privacy';
 
 /** Unicode minus sign (U+2212). */
 export const MINUS = '−';
 /** Non-breaking space used between symbol and number so amounts never wrap. */
-export const NBSP = ' ';
+export const NBSP = ' ';
 
 export interface NumberFormatOptions {
   /** Fixed number of decimals. `'auto'` = 0 for integers, 2 otherwise. Default 0. */
   decimals?: number | 'auto';
   /** Prefix positive values with `+` (zero stays unsigned). Default false. */
   signed?: boolean;
-}
-
-export interface EuroFormatOptions extends NumberFormatOptions {
-  /** Where the € goes: `'prefix'` (`€ 12.480`, default), `'suffix'` (`12.480 €`) or `'none'`. */
-  symbol?: 'prefix' | 'suffix' | 'none';
-  /** Compact thousands/millions: `€ 12,5k`, `€ 1,2M`. Default false. */
+  /** Compact thousands/millions: `12,5k`, `1,2M` (1 decimal unless `decimals` is set). Default false. */
   compact?: boolean;
 }
 
-export interface PercentFormatOptions extends NumberFormatOptions {
+export interface EuroFormatOptions extends NumberFormatOptions {
+  /** `'prefix'` (`€ 12.480`, default, the app style) or `'none'` (`12.480`, e.g. next to a `€` already on screen). */
+  symbol?: 'prefix' | 'none';
+  /** Unit after the amount, without the slash: `'mese'` → `€ 180/mese`, `'quota'` → `€ 73,28/quota`. */
+  per?: string;
+  /** Ignore "Nascondi importi" (values typed in or shown inside an input field). Default false. */
+  reveal?: boolean;
+}
+
+export interface PercentFormatOptions extends Omit<NumberFormatOptions, 'compact'> {
   /** `value` is a fraction (0.371 → 37,1%) instead of percentage points (37.1 → 37,1%). Default false. */
   fraction?: boolean;
 }
@@ -63,34 +76,52 @@ export function formatAbs(value: number, decimals = 0): string {
   return frac ? `${grouped},${frac}` : grouped;
 }
 
-/** Plain number: `formatNumber(-1234.5, { decimals: 1 })` → `"−1.234,5"`. */
-export function formatNumber(value: number, opts: NumberFormatOptions = {}): string {
-  const d = resolveDecimals(value, opts.decimals);
-  const isZero = Number(Math.abs(value).toFixed(d)) === 0;
-  return (isZero ? '' : signOf(value, opts.signed)) + formatAbs(value, d);
-}
-
-function compactParts(value: number, decimals: number | 'auto' | undefined): string {
+/** Absolute value in compact form: `12480` → `"12,5k"`, `1_250_000` → `"1,3M"`, `950` → `"950"`. */
+function compactAbs(value: number, decimals: number | 'auto' | undefined): string {
   const abs = Math.abs(value);
-  if (abs >= 1_000_000) return formatAbs(abs / 1_000_000, decimals === undefined ? 1 : resolveDecimals(abs, decimals)).replace(/,0$/, '') + 'M';
-  if (abs >= 1_000) return formatAbs(abs / 1_000, decimals === undefined ? 1 : resolveDecimals(abs, decimals)).replace(/,0$/, '') + 'k';
+  const d = (v: number) => (decimals === undefined ? 1 : resolveDecimals(v, decimals));
+  if (abs >= 1_000_000) return formatAbs(abs / 1_000_000, d(abs / 1_000_000)).replace(/,0+$/, '') + 'M';
+  if (abs >= 1_000) return formatAbs(abs / 1_000, d(abs / 1_000)).replace(/,0+$/, '') + 'k';
   return formatAbs(abs, resolveDecimals(abs, decimals));
 }
 
-/** Euro amount, see file header for examples. */
-export function formatEuro(value: number, opts: EuroFormatOptions = {}): string {
+/** True when `value` rounds to zero at `decimals`, so it gets no sign. */
+function roundsToZero(value: number, decimals: number): boolean {
+  return Number(Math.abs(value).toFixed(decimals)) === 0;
+}
+
+/** Plain number: `formatNumber(-1234.5, { decimals: 1 })` → `"−1.234,5"`; `{ compact: true }` → `"−1,2k"`. */
+export function formatNumber(value: number, opts: NumberFormatOptions = {}): string {
   const d = resolveDecimals(value, opts.decimals);
-  const body = opts.compact ? compactParts(value, opts.decimals) : formatAbs(value, d);
-  const isZero = !opts.compact && Number(Math.abs(value).toFixed(d)) === 0;
+  const body = opts.compact ? compactAbs(value, opts.decimals) : formatAbs(value, d);
+  const isZero = opts.compact ? value === 0 : roundsToZero(value, d);
+  return (isZero ? '' : signOf(value, opts.signed)) + body;
+}
+
+/** Euro amount, see the file header for examples. Masked (`€ ••••`) while amounts are hidden. */
+export function formatEuro(value: number, opts: EuroFormatOptions = {}): string {
+  const per = opts.per ? `/${opts.per}` : '';
+  const symbol = (opts.symbol ?? 'prefix') === 'prefix' ? `€${NBSP}` : '';
+  if (!opts.reveal && amountsHidden()) return `${symbol}${MASK}${per}`;
+  const d = resolveDecimals(value, opts.decimals);
+  const body = opts.compact ? compactAbs(value, opts.decimals) : formatAbs(value, d);
+  const isZero = opts.compact ? value === 0 : roundsToZero(value, d);
   const sign = isZero ? '' : signOf(value, opts.signed);
-  switch (opts.symbol ?? 'prefix') {
-    case 'suffix':
-      return `${sign}${body}${NBSP}€`;
-    case 'none':
-      return `${sign}${body}`;
-    default:
-      return `${sign}€${NBSP}${body}`;
-  }
+  return `${sign}${symbol}${body}${per}`;
+}
+
+/**
+ * Price or quote per unit: 2 decimals, 0 from € 10.000 up (`€ 73,28`, `€ 88.000`), optionally per unit.
+ * `formatPrice(9120.5, 'BTC')` → `"€ 9.120,50/BTC"`.
+ * Not masked by default: a unit price says nothing about how much someone owns (pass `reveal: false` to mask it).
+ */
+export function formatPrice(value: number, per?: string, opts: Omit<EuroFormatOptions, 'decimals' | 'per'> = {}): string {
+  return formatEuro(value, { reveal: true, ...opts, decimals: Math.abs(value) >= 10_000 ? 0 : 2, per });
+}
+
+/** Value for an amount input field: no symbol, `'auto'` decimals, never masked. `2500.5` → `"2.500,50"`. */
+export function formatInputAmount(value: number): string {
+  return formatEuro(value, { symbol: 'none', decimals: 'auto', reveal: true });
 }
 
 /** Percentage. Default 1 decimal: `formatPercent(37.1)` → `"37,1%"`. */
@@ -108,31 +139,24 @@ export function formatPoints(value: number, opts: NumberFormatOptions = {}): str
 export interface AmountParts {
   /** Sign and symbol before the number, e.g. `"−€ "` or `"+"`; empty when none. */
   prefix: string;
-  /** Integer part with grouping, e.g. `"12.480"`. */
+  /** Integer part with grouping, e.g. `"12.480"` (or `"••••"` while amounts are hidden). */
   integer: string;
-  /** Decimal part including the comma, e.g. `",35"`; empty when `decimals` is 0. */
+  /** Decimal part including the comma, e.g. `",35"`; empty when `decimals` is 0 or amounts are hidden. */
   fraction: string;
-  /** Symbol after the number, e.g. `" €"` for suffix style; empty otherwise. */
-  suffix: string;
 }
 
-/** Split an amount into display parts: `splitAmount(12480.35)` → `{ prefix: "€ ", integer: "12.480", fraction: ",35", suffix: "" }`. */
+/** Split an amount into display parts: `splitAmount(12480.35)` → `{ prefix: "€ ", integer: "12.480", fraction: ",35" }`. */
 export function splitAmount(
   value: number,
-  opts: { decimals?: number; signed?: boolean; symbol?: 'prefix' | 'suffix' | 'none' } = {},
+  opts: { decimals?: number; signed?: boolean; symbol?: 'prefix' | 'none'; reveal?: boolean } = {},
 ): AmountParts {
+  const symbol = (opts.symbol ?? 'prefix') === 'prefix' ? `€${NBSP}` : '';
+  if (!opts.reveal && amountsHidden()) return { prefix: symbol, integer: MASK, fraction: '' };
   const d = opts.decimals ?? 2;
   const full = formatAbs(value, d);
   const comma = full.indexOf(',');
   const integer = comma === -1 ? full : full.slice(0, comma);
   const fraction = comma === -1 ? '' : full.slice(comma);
-  const isZero = Number(Math.abs(value).toFixed(d)) === 0;
-  const sign = isZero ? '' : signOf(value, opts.signed);
-  const symbol = opts.symbol ?? 'prefix';
-  return {
-    prefix: sign + (symbol === 'prefix' ? `€${NBSP}` : ''),
-    integer,
-    fraction,
-    suffix: symbol === 'suffix' ? `${NBSP}€` : '',
-  };
+  const sign = roundsToZero(value, d) ? '' : signOf(value, opts.signed);
+  return { prefix: sign + symbol, integer, fraction };
 }

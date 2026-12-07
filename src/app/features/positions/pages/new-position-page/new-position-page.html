@@ -77,7 +77,7 @@
   @if (manual()) {
     <mu-text-field label="Nome" [placeholder]="namePlaceholder()" [(value)]="name" />
     <div class="fields">
-      <mu-text-field [label]="amountLabel()" inputmode="decimal" suffix="€" [error]="amountError()" [(value)]="amountText" />
+      <mu-text-field [label]="amountLabel()" inputmode="decimal" prefix="€" [error]="amountError()" [(value)]="amountText" />
       <mu-text-field label="Data" inputmode="numeric" trailingIcon="calendar_month" [error]="dateError()" [(value)]="date" />
       <mu-text-field label="Dettaglio (facoltativo)" [supportingText]="locationHint()" [(value)]="location" />
       @if (manualKind() === 'deposit') {
@@ -89,9 +89,9 @@
 
     <div class="fields">
       <mu-text-field label="Quantità" inputmode="decimal" suffix="pz" [error]="qtyError()" [(value)]="quantity" />
-      <mu-text-field label="Prezzo" inputmode="decimal" suffix="€" [error]="priceError()" [(value)]="price" />
+      <mu-text-field label="Prezzo" inputmode="decimal" prefix="€" [error]="priceError()" [(value)]="price" />
       <mu-text-field label="Data" inputmode="numeric" trailingIcon="calendar_month" [error]="dateError()" [(value)]="date" />
-      <mu-text-field label="Commissioni" inputmode="decimal" suffix="€" [error]="feeError()" [(value)]="commission" />
+      <mu-text-field label="Commissioni" inputmode="decimal" prefix="€" [error]="feeError()" [(value)]="commission" />
     </div>
 
     @if (sellError(); as message) {

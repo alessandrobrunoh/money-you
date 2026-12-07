@@ -1,5 +1,5 @@
 import { ApiError, errorMessage } from '../../../core/api/api-error';
-import { formatNumber } from '../../../shared/format';
+import { formatNumber, formatPrice } from '../../../shared/format';
 import type { RuleBlock, RuleStep } from './agent.models';
 
 /**
@@ -87,7 +87,7 @@ function whenBlock(t: TriggerSpec, names: InstrumentNames): Pick<RuleBlock, 'tit
         return { title: `${name} si muove oltre il ${num(t.value)}%`, detail: `in ${t.windowHours ?? 24} ore` };
       }
       return {
-        title: `${name} va ${t.condition === 'above' ? 'sopra' : 'sotto'} ${num(t.value)} €`,
+        title: `${name} va ${t.condition === 'above' ? 'sopra' : 'sotto'} ${formatPrice(t.value)}`,
         detail: 'Controlla il prezzo',
       };
     }

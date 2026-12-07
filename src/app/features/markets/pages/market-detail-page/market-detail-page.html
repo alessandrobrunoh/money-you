@@ -9,7 +9,7 @@
 
   <mu-page [gap]="14">
     <div class="price-block">
-      <mu-amount [value]="a.price" size="xl" decimals="inline" symbol="suffix" tone="default" />
+      <mu-amount [value]="a.price" size="xl" decimals="inline" reveal tone="default" />
       <div class="change-row">
         @if (day(); as d) {
           <mu-badge [tone]="d.down ? 'error' : 'success'" [icon]="d.down ? 'trending_down' : 'trending_up'" [iconSize]="18" [radius]="10">
@@ -104,8 +104,8 @@
     <mu-text-field
       label="Prezzo"
       inputmode="decimal"
-      suffix="€"
-      [supportingText]="'Prezzo attuale ' + a.price.toLocaleString('it-IT') + ' €'"
+      prefix="€"
+      [supportingText]="'Prezzo attuale ' + (a.price | price)"
       [error]="newPriceError()"
       [(value)]="newPrice"
       (enter)="createAlert()"

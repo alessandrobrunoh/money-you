@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { formatEuro } from '../format/format';
 import { Button } from '../ui/button/button';
 import { IconButton } from '../ui/icon-button/icon-button';
 import { SplitButton } from '../ui/split-button/split-button';
@@ -261,9 +262,9 @@ import { Icon } from '../ui/icon/icon';
       <div class="card">
         <div class="row center">
           <span class="mu-title-m grow">Accantonamento mensile</span>
-          <span class="big">{{ monthly() }} €</span>
+          <span class="big">{{ euro(monthly()) }}</span>
         </div>
-        <mu-slider label="Accantonamento mensile" [max]="500" [step]="10" [format]="euro" [labels]="['0 €', '250 €', '500 €']" [(value)]="monthly" />
+        <mu-slider label="Accantonamento mensile" [max]="500" [step]="10" [format]="euro" [labels]="['€ 0', '€ 250', '€ 500']" [(value)]="monthly" />
       </div>
       <mu-slider label="Cuscinetto in mesi" compact [max]="12" stops="steps" [format]="months" [(value)]="buffer" />
     </div>
@@ -494,7 +495,7 @@ export class ControlsShowcase {
 
   protected readonly monthly = signal(180);
   protected readonly buffer = signal(6);
-  protected readonly euro = (v: number) => `${v} €`;
+  protected readonly euro = (v: number) => formatEuro(v, { reveal: true });
   protected readonly months = (v: number) => `${v} mesi`;
 
   protected readonly code = signal('48291');

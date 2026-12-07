@@ -16,13 +16,13 @@ import {
  * dragging, the handle narrows and a value bubble shows `format(value)`.
  * Keyboard: arrows ±step, PageUp/PageDown ±10%, Home/End.
  *
- * `labels` renders a row of captions under the track (e.g. `['0 €', '250 €', '500 €']`).
+ * `labels` renders a row of captions under the track (e.g. `['€ 0', '€ 250', '€ 500']`).
  * `stops`: `'none'` (default, as in the mockups), `'end'` (dot at the end of the inactive
  * track) or `'steps'` (a dot for every step, when there are ≤ 20).
  *
  * @example
  * <mu-slider label="Accantonamento mensile" [min]="0" [max]="500" [step]="10"
- *   [format]="euro" [labels]="['0 €', '250 €', '500 €']" [(value)]="monthly" />
+ *   [format]="euro" [labels]="['€ 0', '€ 250', '€ 500']" [(value)]="monthly" />
  * <mu-slider label="Cuscinetto" compact [max]="12" [(value)]="months" />
  */
 @Component({

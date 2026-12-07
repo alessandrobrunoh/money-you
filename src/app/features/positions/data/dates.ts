@@ -1,6 +1,7 @@
-/** Date helpers of the positions area (no shared relative-time helper exists yet). */
+import { formatDay, formatFieldDate } from '../../../shared/format/dates';
 
-const MONTHS = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+/** Date helpers of the positions area; display formats come from `shared/format/dates`. */
+
 const DAY_MS = 86_400_000;
 
 /** Parses `YYYY-MM-DD` as a local date (avoids the UTC shift of `new Date('2026-12-03')`). */
@@ -15,10 +16,9 @@ export function isoDay(date: Date): string {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
 }
 
-/** "3 dic" */
+/** "3 dic", "3 dic 2025" (the year only when it is not the current one). */
 export function shortDate(value: string | Date): string {
-  const d = typeof value === 'string' ? (value.length <= 10 ? parseDay(value) : new Date(value)) : value;
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  return formatDay(value);
 }
 
 /** Whole days between an instant and now. */
@@ -37,10 +37,9 @@ export function relativeTime(iso: string, now = Date.now()): string {
   return days === 1 ? 'ieri' : `${days} giorni fa`;
 }
 
-/** Today as typed in the 3.6 date field: "03/12/26". */
+/** Today as typed in the 3.6 date field: "03/12/2026" (four-digit year). */
 export function fieldDate(date = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(date.getDate())}/${p(date.getMonth() + 1)}/${String(date.getFullYear()).slice(2)}`;
+  return formatFieldDate(date);
 }
 
 /** "03/12/26" or "03/12/2026" → "2026-12-03"; `null` when invalid. */

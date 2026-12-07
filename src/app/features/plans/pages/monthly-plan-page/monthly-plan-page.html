@@ -25,7 +25,7 @@
     <dl class="stats">
       <div>
         <dt>Messi da parte</dt>
-        <dd>{{ doneAmount() | euro: { symbol: 'none' } }} / {{ planned() | euro: { symbol: 'suffix' } }}</dd>
+        <dd>{{ doneAmount() | euro }} / {{ planned() | euro }}</dd>
       </div>
       <div>
         <dt>Voci fatte</dt>
@@ -66,7 +66,7 @@
           [headline]="item.name"
           [supporting]="item.detail"
           [supportingTone]="state === 'paused' ? 'warning' : 'variant'"
-          [value]="item.amount | euro: { symbol: 'suffix' }"
+          [value]="item.amount | euro"
           valueSize="s"
           [tone]="state === 'done' ? 'default' : 'lowest'"
           (click)="toggle(item)"

@@ -5,7 +5,7 @@ import { api } from '../../../../core/api/api-client';
 import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
 import { ProgressBar } from '../../../../shared/charts';
-import { formatEuro, formatNumber } from '../../../../shared/format';
+import { formatEuro, formatInputAmount } from '../../../../shared/format';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
@@ -112,7 +112,7 @@ export class NewGoalPage {
   protected readonly name = linkedSignal(() => this.editing()?.name ?? '');
   protected readonly amountText = linkedSignal(() => {
     const g = this.editing();
-    return g ? `${formatNumber(g.target, { decimals: 'auto' })} €` : '3.000 €';
+    return g ? formatInputAmount(g.target) : '3.000';
   });
 
   private readonly today = monthOf();
@@ -150,8 +150,8 @@ export class NewGoalPage {
 
   protected readonly monthly = linkedSignal(() => this.editing()?.monthly ?? 180);
   protected readonly sliderMax = computed(() => Math.max(SLIDER_MAX, Math.ceil((this.editing()?.monthly ?? 0) / 100) * 100));
-  protected readonly sliderLabels = computed(() => ['0 €', `${this.sliderMax() / 2} €`, `${this.sliderMax()} €`]);
-  protected readonly euro = (v: number) => `${v} €`;
+  protected readonly sliderLabels = computed(() => [0, this.sliderMax() / 2, this.sliderMax()].map((v) => this.euro(v)));
+  protected readonly euro = (v: number) => formatEuro(v, { reveal: true });
 
   protected readonly amount = computed(() => parseAmount(this.amountText()));
   protected readonly amountError = computed(() => {
@@ -187,7 +187,7 @@ export class NewGoalPage {
     if (!this.sources().length) return 'Scegli almeno una voce del piano da cui arrivano i soldi.';
     const cap = this.capacity();
     return this.monthly() > cap
-      ? `Le voci scelte valgono ${formatEuro(cap, { symbol: 'suffix' })}/mese: aggiungi una fonte o abbassa l'accantonamento.`
+      ? `Le voci scelte valgono ${formatEuro(cap, { per: 'mese' })}: aggiungi una fonte o abbassa l'accantonamento.`
       : null;
   });
 

@@ -18,7 +18,7 @@ Paths below are relative to `src/app/shared/`.
 - [mu-stat-tile / mu-stat-grid](#mu-stat-tile--mu-stat-grid) · [mu-amount](#mu-amount)
 - [mu-key-value](#mu-key-value) · [mu-divider](#mu-divider) · [mu-scroll-row](#mu-scroll-row)
 - [mu-bottom-sheet](#mu-bottom-sheet) · [Snackbar](#snackbar)
-- [format (functions + pipes)](#format)
+- [format (money, numbers, dates, "Nascondi importi")](#format)
 - [Mockup → component cheat sheet](#mockup--component-cheat-sheet)
 
 ---
@@ -567,8 +567,11 @@ Default slot: extra content under the text (sparkline, progress…).
 | `size` | `'xl' \| 'l' \| 'm' \| 's' \| 'xs' \| 'xxs'` | `'l'` | 44 / 40 / 36 / 32 / 28 / 24 px, bold |
 | `decimals` | `'split' \| 'inline' \| 'none'` | `'none'` | `split` = cents at 55% size, medium, 67% opacity (2.1 "€ 12.480,35") |
 | `signed` | boolean | `false` | `+€ 1.280` |
-| `symbol` | `'prefix' \| 'suffix' \| 'none'` | `'prefix'` | suffix = 2.6 "10.850,00 €" |
+| `symbol` | `'prefix' \| 'none'` | `'prefix'` | |
+| `reveal` | boolean | `false` | stays visible while "Nascondi importi" is on (market prices) |
 | `tone` | `MuTextTone` | `'inherit'` | |
+
+While amounts are hidden it renders `€ ••••`.
 
 ```html
 <mu-amount [value]="12480.35" decimals="split" />
@@ -680,27 +683,77 @@ Errors the person must act on stay inline (a `mu-callout` or the field error), n
 
 ## format
 
-`import { formatEuro, formatPercent, formatPoints, formatNumber, splitAmount, MINUS } from '…/shared/format';`
-`import { EuroPipe, PercentPipe, PointsPipe, NumberPipe, FORMAT_PIPES } from '…/shared/format';`
+`import { formatEuro, formatPrice, formatInputAmount, formatPercent, formatPoints, formatNumber } from '…/shared/format';`
+`import { formatDay, formatMonth, formatTime, formatDateTime, formatWhen, formatAgo, formatFieldDate } from '…/shared/format';`
+`import { FORMAT_PIPES } from '…/shared/format';` (or the single pipes: `EuroPipe`, `PricePipe`, `MaskPipe`, `PercentPipe`,
+`PointsPipe`, `NumberPipe`, `DayPipe`, `MonthPipe`, `TimePipe`, `DateTimePipe`, `WhenPipe`, `AgoPipe`)
 
-Rules: `.` thousands (always, also 4 digits), `,` decimals, minus is U+2212 `−`, `+` only when
-`signed`, zero is never signed. Between `€` and the number there is a **non-breaking space**
-(U+00A0) so amounts never wrap.
+**One style everywhere. Never write `` `${x} €` `` or `toLocaleString()` by hand.**
+
+- Euro: symbol **before** the number with a non-breaking space (U+00A0, amounts never wrap): `€ 1.234,56`.
+  Sign before the symbol: `+€ 312`, `−€ 1.508`. Per-unit amounts: `€ 180/mese`, `€ 73,28/quota`.
+- `.` thousands (always, also 4 digits), `,` decimals, minus is U+2212 `−`, `+` only when `signed`, zero is never signed.
+- Decimals: 0 in summaries and totals; 2 for prices, quotes and single movements (`formatPrice`, `{ decimals: 2 }`);
+  `'auto'` (0 or 2) for user-typed values. Percentages always 1 decimal unless the context needs 0 or 2 everywhere.
+- Compact (`€ 12,5k`, `12,5k`) only where space demands it: chart axes, waterfall labels, chips.
+- Amount input fields show the `€` as the text field's `prefix`, never as a suffix: `<mu-text-field prefix="€" …>`.
+
+### "Nascondi importi" (privacy mask)
+
+Every euro amount printed through `formatEuro`, `splitAmount`, the `euro` pipe or `mu-amount` shows `€ ••••` while the
+user's "Nascondi importi" preference is on, on every screen. `App` binds the preference once
+(`bindAmountMask(household.hideAmounts)`); the flag is a signal, so `computed()`s and templates update by themselves.
+You don't pass a `hidden` flag around. Exceptions:
+
+- values that fill an input field: `formatInputAmount(v)` (or `{ reveal: true }`): they must stay editable;
+- unit prices and market quotes (`formatPrice`, `price` pipe, `<mu-amount reveal>`): they reveal no wealth;
+- percentages, quantities and dates are never masked;
+- text written by the server ("Versa 57 € in VWCE"): `{{ text | mask }}` or `maskAmount(text)`.
+
+`amountsHidden()` reads the flag if a screen needs to change more than the numbers.
+
+### Numbers
 
 | function | example → result |
 |---|---|
-| `formatEuro(v, { decimals?, signed?, symbol?, compact? })` | `12480` → `€ 12.480`; `{decimals: 2}` → `€ 12.480,35`; `312, {signed}` → `+€ 312`; `-1508` → `−€ 1.508`; `{symbol:'suffix', decimals:2}` → `10.850,00 €`; `{compact}` → `€ 12,5k`, `€ 1,3M`; `{decimals:'auto'}` → 0 or 2 decimals |
+| `formatEuro(v, { decimals?, signed?, symbol?, compact?, per?, reveal? })` | `12480` → `€ 12.480`; `{decimals: 2}` → `€ 12.480,35`; `312, {signed}` → `+€ 312`; `-1508` → `−€ 1.508`; `{per: 'mese'}` → `€ 180/mese`; `{compact}` → `€ 12,5k`, `€ 1,3M`; `{decimals:'auto'}` → 0 or 2 decimals; `{symbol: 'none'}` → `12.480` |
+| `formatPrice(v, per?)` | `73.28` → `€ 73,28`; `9120.5, 'BTC'` → `€ 9.120,50/BTC`; `88000` → `€ 88.000` (0 decimals from € 10.000) |
+| `formatInputAmount(v)` | `2500.5` → `2.500,50`, `3000` → `3.000` (never masked) |
 | `formatPercent(v, { decimals = 1, signed?, fraction? })` | `37.1` → `37,1%`; `{signed}` `2.9` → `+2,9%`; `{fraction}` `0.371` → `37,1%` |
 | `formatPoints(v, { decimals = 1, signed = true })` | `-2.4` → `−2,4 pt`; `0.8` → `+0,8 pt` |
-| `formatNumber(v, { decimals = 0, signed? })` | `0.0495, {decimals: 4}` → `0,0495`; `-12` → `−12` |
-| `splitAmount(v, { decimals = 2, signed?, symbol? })` | `{ prefix: '€ ', integer: '12.480', fraction: ',35', suffix: '' }` |
+| `formatNumber(v, { decimals = 0, signed?, compact? })` | `0.0495, {decimals: 4}` → `0,0495`; `-12` → `−12`; `12480, {compact}` → `12,5k` |
+| `splitAmount(v, { decimals = 2, signed?, symbol?, reveal? })` | `{ prefix: '€ ', integer: '12.480', fraction: ',35' }` |
+| `maskAmount(text)`, `amountsHidden()`, `MASK` | privacy helpers |
 | `signOf(v, signed)`, `formatAbs(v, decimals)`, `MINUS`, `NBSP` | helpers |
 
-Pipes (same options object as the functions): `euro`, `pct`, `pts`, `num`.
+Pipes (same options object as the functions): `euro`, `price`, `mask`, `pct`, `pts`, `num`.
 
 ```html
-{{ 12480 | euro }}  {{ 312 | euro: { signed: true } }}  {{ 37.1 | pct }}  {{ -2.4 | pts }}
-{{ 0.0495 | num: { decimals: 4 } }}
+{{ 12480 | euro }}  {{ 312 | euro: { signed: true } }}  {{ 180 | euro: { per: 'mese' } }}  {{ 73.28 | price: 'quota' }}
+{{ 37.1 | pct }}  {{ -2.4 | pts }}  {{ 0.0495 | num: { decimals: 4 } }}  {{ serverText | mask }}
+```
+
+### Dates
+
+Always local time. The year appears only when it is not the current year. A weekday always comes with the day
+number ("mar" alone could be March). Field dates use four-digit years. `YYYY-MM-DD` strings are calendar days,
+parsed as local dates (no UTC shift).
+
+| function | example → result |
+|---|---|
+| `formatDay(v, { month?, year?, weekday? })` | `'2026-12-03'` → `3 dic`; `'2025-12-03'` → `3 dic 2025`; `{weekday}` → `mar 8 dic`; `{month: 'long'}` → `3 dicembre`; `year: 'auto' \| 'always' \| 'never'` |
+| `formatMonth(v, { month?, year? })` | `nov`, `nov 2025`, `novembre` |
+| `formatTime(v)` | `07:00` |
+| `formatDateTime(v, { weekday = true, year? })` | `mar 8 dic, 07:00` |
+| `formatWhen(v)` | `oggi 16:00` · `domani 07:00` · `ieri 19:00` · else `mar 8 dic, 07:00` |
+| `formatAgo(v)` | `ora` · `12 min fa` · `3 ore fa` · `ieri` · `4 giorni fa` · then `3 dic` |
+| `formatFieldDate(v)` / `parseFieldDate(text)` | `07/12/2026`; `'7/12/26'` → `'2026-12-07'` (null if invalid) |
+| `toDate(v)`, `isoDay(v)`, `dayOffset(v, from?)` | helpers |
+
+Pipes: `day`, `month`, `time`, `dateTime`, `when`, `ago`.
+
+```html
+{{ tx.date | day }}  {{ run.startedAt | dateTime }}  {{ wake.at | when }}  {{ event.createdAt | ago }}
 ```
 
 The showcase (`/ui`) runs a self-check table of these cases.

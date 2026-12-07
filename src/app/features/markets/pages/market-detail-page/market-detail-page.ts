@@ -3,7 +3,7 @@ import { RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { LegendItem, Legend, LineChart, LineSeries, ReferenceLine } from '../../../../shared/charts';
-import { formatEuro, formatNumber, formatPercent } from '../../../../shared/format';
+import { formatEuro, formatNumber, formatPercent, formatPrice, PricePipe } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
@@ -31,8 +31,8 @@ const ALERT_LOOK: Record<AlertKind, { icon: string; shape: 'circle' | 'square' |
   weight: { icon: 'pie_chart', shape: 'flower', tone: 'error' },
 };
 
-/** Price in euro with the precision people expect for that magnitude ("9.120 €", "76,20 €"). */
-const price = (v: number) => formatEuro(v, { decimals: v >= 1000 ? 0 : 2, symbol: 'suffix' });
+/** Market price ("€ 9.120,50", "€ 88.000"): public data, so it stays visible while amounts are hidden. */
+const price = (v: number) => formatPrice(v);
 
 /** 2.6 Mercato <asset> — price, range chart, position and price alerts. Route `/markets/:symbol` (lower-case ticker). */
 @Component({
@@ -57,6 +57,7 @@ const price = (v: number) => formatEuro(v, { decimals: v >= 1000 ? 0 : 2, symbol
     BottomActions,
     BottomSheet,
     TextField,
+    PricePipe,
   ],
   providers: [MarketDetailApi],
   templateUrl: './market-detail-page.html',
@@ -92,7 +93,7 @@ export class MarketDetailPage {
     const delta = a.price - a.price / (1 + pct / 100);
     return {
       down: pct < 0,
-      text: `${formatEuro(delta, { decimals: 2, symbol: 'suffix', signed: true })} · ${formatPercent(pct, { decimals: 2, signed: true })} oggi`,
+      text: `${formatEuro(delta, { decimals: 2, signed: true, reveal: true })} ·${formatPercent(pct, { decimals: 2, signed: true })} oggi`,
     };
   });
 
@@ -128,10 +129,10 @@ export class MarketDetailPage {
     const pl = p.avgPrice ? (a.price / p.avgPrice - 1) * 100 : null;
     const qtyDecimals = Number.isInteger(p.quantity) ? 0 : p.quantity < 1 ? 4 : 2;
     return {
-      avg: p.avgPrice ? formatNumber(p.avgPrice, { decimals: p.avgPrice >= 1000 ? 0 : 2 }) : null,
+      avg: p.avgPrice ? price(p.avgPrice) : null,
       weight: `${formatPercent(total > 0 ? (p.value / total) * 100 : 0)} del portafoglio`,
       quantity: formatNumber(p.quantity, { decimals: qtyDecimals }),
-      value: formatEuro(p.value, { decimals: 2, symbol: 'suffix' }),
+      value: formatEuro(p.value, { decimals: 2 }),
       pl: pl === null ? '—' : formatPercent(pl, { signed: true }),
       plDown: (pl ?? 0) < 0,
     };
@@ -149,7 +150,7 @@ export class MarketDetailPage {
       headline:
         a.kind === 'weight'
           ? `Peso oltre ${formatNumber(a.threshold)}%`
-          : `${a.kind === 'below' ? 'Sotto' : 'Sopra'} ${formatEuro(a.threshold, { decimals: 'auto', symbol: 'suffix' })}`,
+          : `${a.kind === 'below' ? 'Sotto' : 'Sopra'} ${formatEuro(a.threshold, { decimals: 'auto', reveal: true })}`,
     })),
   );
   protected readonly alertError = signal('');

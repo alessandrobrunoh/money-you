@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { BarList, BarListItem, Gauge, ProgressBar } from '../../../../shared/charts';
-import { formatEuro, formatNumber, MINUS, NBSP } from '../../../../shared/format';
+import { formatEuro, formatNumber, formatPercent, MINUS, NBSP } from '../../../../shared/format';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
@@ -46,7 +46,7 @@ export class RiskPage {
     this.risk.exposure().map((e) => ({
       label: e.label,
       value: e.pct,
-      valueLabel: `${formatNumber(e.pct, { decimals: e.pct % 1 === 0 ? 0 : 1 })}%`,
+      valueLabel: formatPercent(e.pct),
       color: e.color,
     })),
   );

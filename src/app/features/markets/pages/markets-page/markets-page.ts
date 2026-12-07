@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
-import { formatEuro, formatPercent } from '../../../../shared/format';
+import { formatEuro, formatPercent, formatPrice } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
 import { Card } from '../../../../shared/ui/card/card';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
@@ -65,7 +65,7 @@ export class MarketsPage {
         icon: instrumentIcon(a.kind, a.ticker),
         shape: assetShape(i),
         tone: a.kind === 'crypto' ? ('warning' as const) : ('primary' as const),
-        price: formatEuro(a.price, { decimals: a.price >= 1000 ? 0 : 2, symbol: 'suffix' }),
+        price: formatPrice(a.price),
         change: formatPercent(change, { decimals: 2, signed: true }),
         changeTone: change < 0 ? ('error' as const) : ('success' as const),
       };

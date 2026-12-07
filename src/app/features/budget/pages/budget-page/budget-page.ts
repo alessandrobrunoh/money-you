@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { errorMessage } from '../../../../core/api/api-error';
 import { ProgressBar, ProgressRing } from '../../../../shared/charts';
-import { EuroPipe, PercentPipe, formatEuro } from '../../../../shared/format';
+import { EuroPipe, PercentPipe, formatEuro, formatInputAmount } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
@@ -236,8 +236,8 @@ export class BudgetPage {
   protected readonly monthError = signal('');
 
   protected openMonthSheet(): void {
-    this.incomeText.set(formatEuro(this.income(), { symbol: 'none', decimals: 'auto' }));
-    this.budgetText.set(formatEuro(this.variableBudget(), { symbol: 'none', decimals: 'auto' }));
+    this.incomeText.set(formatInputAmount(this.income()));
+    this.budgetText.set(formatInputAmount(this.variableBudget()));
     this.monthError.set('');
     this.monthSheetOpen.set(true);
   }
@@ -271,7 +271,7 @@ export class BudgetPage {
 
   protected openCapsSheet(): void {
     const texts: Record<string, string> = {};
-    for (const r of this.rows()) texts[r.id] = formatEuro(r.cap, { symbol: 'none', decimals: 'auto' });
+    for (const r of this.rows()) texts[r.id] = formatInputAmount(r.cap);
     this.capTexts.set(texts);
     this.capsError.set('');
     this.capsSheetOpen.set(true);

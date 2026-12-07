@@ -1,4 +1,4 @@
-import { formatDate } from '@angular/common';
+import { formatDateTime, formatDay } from '../../../shared/format/dates';
 import { DeviceSession, SecurityEvent } from '../../../core/auth/session';
 import { ShapeName } from '../../../shared/ui/shape/shape-paths';
 import { MuTone } from '../../../shared/ui/tone/tone';
@@ -58,7 +58,7 @@ export function relativeTime(iso: string, now = Date.now()): string {
   if (hours < 24) return `${hours} h fa`;
   const days = Math.floor(hours / 24);
   if (days < 7) return days === 1 ? 'ieri' : `${days} giorni fa`;
-  return formatDate(iso, 'd MMM', 'it-IT');
+  return formatDay(iso);
 }
 
 // ---------- 1.8 security log ----------
@@ -97,7 +97,7 @@ export function securityEventRow(e: SecurityEvent): SecurityEventRow {
   let headline = meta.label;
   if (e.kind === 'login' && e.detail?.['mfa'] === 'recovery_code') headline = 'Accesso con codice di recupero';
   else if (e.kind === 'login' && e.detail?.['mfa'] === 'totp') headline = 'Accesso con verifica in due passaggi';
-  const when = formatDate(e.createdAt, 'd MMM, HH:mm', 'it-IT');
+  const when = formatDateTime(e.createdAt, { weekday: false });
   return { id: e.id, headline, supporting: `${when} · ${deviceFromUserAgent(e.userAgent)}`, icon: meta.icon, tone: meta.tone };
 }
 

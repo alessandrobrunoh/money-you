@@ -1,5 +1,5 @@
 import type { BarListItem, FunnelStep, HeatmapCell } from '../../../shared/charts';
-import { formatEuro, formatNumber } from '../../../shared/format';
+import { formatEuro, formatNumber, formatWhen } from '../../../shared/format';
 import type { ShapeName } from '../../../shared/ui/shape/shape-paths';
 import type { MuTextTone, MuTone } from '../../../shared/ui/tone/tone';
 import type {
@@ -240,7 +240,7 @@ export function toTodayRuns(
       id: w.id,
       title,
       detail,
-      time: dayOffset(at) === 0 ? clock(at) : `${weekdayShortCap(at)} ${clock(at)}`,
+      time: dayOffset(at) === 0 ? clock(at) : formatWhen(at),
       status: failed ? 'failed' : skipped ? 'skipped' : later ? 'later' : 'done',
       icon,
       shape: shapeAt(i),

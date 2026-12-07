@@ -1,5 +1,5 @@
 import { HoldingDto } from '../../../core/data/portfolio.models';
-import { formatEuro, formatNumber, formatPercent } from '../../../shared/format';
+import { formatEuro, formatNumber, formatPercent, formatPrice } from '../../../shared/format';
 import { instrumentGlyph } from './instruments';
 
 /** Quantity with as many decimals as it needs: "61,2", "0,0058", "2,8". */
@@ -111,10 +111,9 @@ export function holdingGlyph(h: HoldingDto): string {
   return instrumentGlyph(h.instrument?.ticker, h.name);
 }
 
-/** "9.120 €/BTC", "73,28 €/quota". */
+/** "€ 9.120,50/BTC", "€ 73,28/quota". */
 export function unitPriceText(price: number, h: Pick<HoldingDto, 'instrument'>): string {
   const unit = holdingUnit(h);
   const per = unit === 'quote' ? 'quota' : unit === 'az.' ? 'azione' : unit;
-  const text = formatEuro(price, { decimals: Math.abs(price) >= 100 ? 0 : 2, symbol: 'suffix' });
-  return per ? `${text}/${per}` : text;
+  return formatPrice(price, per || undefined);
 }

@@ -142,7 +142,7 @@ export class MonthlyPlanPage {
       return {
         id: s.id,
         title: s.title,
-        total: formatEuro(total, { symbol: 'suffix' }),
+        total: formatEuro(total),
         items: items.map<MonthlyItem>((i) => ({ id: i.id, name: i.label, detail: detail(i), amount: Math.abs(i.amount) })),
       };
     }).filter((s) => s.items.length > 0);
