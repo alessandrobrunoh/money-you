@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { NavigationBar, NavigationBarItem } from './shared/ui/navigation-bar/navigation-bar';
+import { SnackbarHost } from './shared/ui/snackbar/snackbar';
 import { NavTab } from './core/navigation/screens';
 
 interface ShellState {
@@ -10,10 +11,10 @@ interface ShellState {
   tab?: NavTab;
 }
 
-/** App shell: a phone-width frame with the routed screen and the bottom navigation bar. */
+/** App shell: a phone-width frame with the routed screen, the bottom navigation bar and the snackbar. */
 @Component({
   selector: 'mu-root',
-  imports: [RouterOutlet, NavigationBar],
+  imports: [RouterOutlet, NavigationBar, SnackbarHost],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

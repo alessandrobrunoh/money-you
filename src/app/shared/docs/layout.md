@@ -17,7 +17,7 @@ Paths below are relative to `src/app/shared/`.
 - [mu-avatar](#mu-avatar) · [mu-shape](#mu-shape) · [mu-badge](#mu-badge)
 - [mu-stat-tile / mu-stat-grid](#mu-stat-tile--mu-stat-grid) · [mu-amount](#mu-amount)
 - [mu-key-value](#mu-key-value) · [mu-divider](#mu-divider) · [mu-scroll-row](#mu-scroll-row)
-- [mu-bottom-sheet](#mu-bottom-sheet)
+- [mu-bottom-sheet](#mu-bottom-sheet) · [Snackbar](#snackbar)
 - [format (functions + pipes)](#format)
 - [Mockup → component cheat sheet](#mockup--component-cheat-sheet)
 
@@ -653,6 +653,28 @@ Closes on scrim click / Escape / drag / `open = false`.
 
 8.1 shows the sheet open over the home screen: render the page content normally and open the
 sheet on init (`signal(true)`), closing it navigates back or just hides it.
+
+---
+
+## Snackbar
+
+`import { Snackbar } from '…/shared/ui/snackbar/snackbar';`
+
+Short confirmation after an action that has no other visible result, or that leaves the screen ("Conto chiuso",
+"Richiesta inviata"). The shell renders `<mu-snackbar-host>` once (above the nav bar when it is shown); pages inject
+the `Snackbar` service. One message at a time, 4 s (6 s with an action); it survives navigation.
+
+| method | notes |
+|---|---|
+| `show(text, { action?, onAction?, duration? })` | replaces the current message |
+| `dismiss(id?)` | hides it now |
+
+```ts
+private readonly snackbar = inject(Snackbar);
+this.snackbar.show('Conto chiuso');
+```
+
+Errors the person must act on stay inline (a `mu-callout` or the field error), not in a snackbar.
 
 ---
 
