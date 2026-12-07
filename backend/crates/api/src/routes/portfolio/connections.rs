@@ -185,7 +185,7 @@ pub(super) async fn create(
     req.validate()?;
     let ctx = ctx(&state, &user, account_id, Access::Write).await?;
     one_of("method", &req.method, &METHODS)?;
-    find_platform(&state.db, "platformId", req.platform_id).await?;
+    find_platform(&state.db, ctx.household_id(), "platformId", req.platform_id).await?;
     let duplicate = connections::Entity::find()
         .filter(connections::Column::AccountId.eq(account_id))
         .filter(connections::Column::PlatformId.eq(req.platform_id))

@@ -476,7 +476,7 @@ pub(super) async fn create(
         return Err(invalid("rows", format!("Da 1 a {MAX_ROWS} righe per importazione")));
     }
     if let Some(p) = req.platform_id {
-        find_platform(&state.db, "platformId", p).await?;
+        find_platform(&state.db, ctx.household_id(), "platformId", p).await?;
     }
     for (i, row) in req.rows.iter().enumerate() {
         check_row(&state.db, account_id, i, row).await?;
@@ -599,7 +599,7 @@ pub(super) async fn create_csv(
         return Err(invalid("content", "Il file è vuoto"));
     }
     if let Some(p) = req.platform_id {
-        find_platform(&state.db, "platformId", p).await?;
+        find_platform(&state.db, ctx.household_id(), "platformId", p).await?;
     }
     let (detection, lines) = csv_parse::parse(&req.content).map_err(|m| invalid("content", m))?;
     if lines.is_empty() || lines.len() > MAX_ROWS {

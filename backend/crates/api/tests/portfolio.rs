@@ -82,6 +82,7 @@ async fn platform(app: &TestApp) -> platforms::Model {
         integration_methods: Set(vec!["api_key".into(), "csv".into()]),
         initials: Set("PL".into()),
         color: Set("primary".into()),
+        household_id: Set(None),
     }
     .insert(&app.db)
     .await

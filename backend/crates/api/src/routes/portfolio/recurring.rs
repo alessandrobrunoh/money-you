@@ -172,7 +172,7 @@ pub(super) async fn create(
     }
     find_instrument(&state.db, "instrumentId", req.instrument_id).await?;
     if let Some(p) = req.platform_id {
-        find_platform(&state.db, "platformId", p).await?;
+        find_platform(&state.db, ctx.household_id(), "platformId", p).await?;
     }
     let txn = state.db.begin().await?;
     let row = recurring_investments::ActiveModel {
@@ -225,7 +225,7 @@ pub(super) async fn update(
         return Err(invalid("amount", MUST_BE_POSITIVE));
     }
     if let Some(Some(p)) = req.platform_id {
-        find_platform(&state.db, "platformId", p).await?;
+        find_platform(&state.db, ctx.household_id(), "platformId", p).await?;
     }
     let existing = find(&state.db, account_id, id).await?;
     let before = existing.clone();

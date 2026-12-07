@@ -87,13 +87,18 @@ async fn catalog_routes_are_documented() {
         &doc,
         &[
             ("/platforms", "get"),
+            ("/platforms", "post"),
+            ("/platforms/{id}", "patch"),
+            ("/platforms/{id}", "delete"),
             ("/instruments", "get"),
             ("/instruments/{id}", "get"),
             ("/instruments/{id}/prices", "get"),
         ],
     );
     let schemas = &doc["components"]["schemas"];
-    for name in ["Platform", "Instrument", "InstrumentQuote", "PriceBar", "PriceSeries"] {
+    for name in
+        ["Platform", "CreatePlatform", "UpdatePlatform", "Instrument", "InstrumentQuote", "PriceBar", "PriceSeries"]
+    {
         assert!(schemas[name].is_object(), "schema {name}");
     }
 }

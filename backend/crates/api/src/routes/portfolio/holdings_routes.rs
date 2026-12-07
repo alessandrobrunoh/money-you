@@ -500,7 +500,7 @@ pub(super) async fn create(
         },
     };
     if let Some(p) = req.platform_id {
-        find_platform(db, "platformId", p).await?;
+        find_platform(db, ctx.household_id(), "platformId", p).await?;
     }
     if let Some(c) = req.connection_id {
         connections::Entity::find_by_id(c)
@@ -617,7 +617,7 @@ pub(super) async fn update(
         category_of(&state.db, account_id, c).await?;
     }
     if let Some(Some(p)) = req.platform_id {
-        find_platform(&state.db, "platformId", p).await?;
+        find_platform(&state.db, ctx.household_id(), "platformId", p).await?;
     }
 
     let txn = state.db.begin().await?;

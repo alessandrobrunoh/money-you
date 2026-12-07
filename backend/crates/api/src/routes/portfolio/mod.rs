@@ -15,6 +15,7 @@ use crate::{
     auth::AuthUser,
     authz::{self, AccountCtx, Permission},
     error::{ApiError, ApiResult},
+    routes::catalog::find_visible_platform,
     state::AppState,
 };
 
@@ -117,12 +118,15 @@ async fn find_instrument(db: &impl ConnectionTrait, field: &str, id: Uuid) -> Ap
         .ok_or_else(|| invalid(field, "Strumento non trovato nel catalogo"))
 }
 
-/// A catalog platform referenced by a request body, or 422.
-async fn find_platform(db: &impl ConnectionTrait, field: &str, id: Uuid) -> ApiResult<platforms::Model> {
-    platforms::Entity::find_by_id(id)
-        .one(db)
-        .await?
-        .ok_or_else(|| invalid(field, "Piattaforma non trovata nel catalogo"))
+/// A platform referenced by a request body, standard or the household's own, or 422 (also for another
+/// household's platform, so its existence does not leak).
+async fn find_platform(
+    db: &impl ConnectionTrait,
+    household_id: Uuid,
+    field: &str,
+    id: Uuid,
+) -> ApiResult<platforms::Model> {
+    find_visible_platform(db, household_id, id).await?.ok_or_else(|| invalid(field, "Piattaforma non trovata"))
 }
 
 /// `Some(Some(v))` = set, `Some(None)` = clear (JSON `null`), `None` = leave unchanged.
