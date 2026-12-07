@@ -22,12 +22,15 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Media } from '../../../../shared/ui/media/media';
 import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
+import { RadioCard } from '../../../../shared/ui/radio/radio-card';
+import { RadioGroup } from '../../../../shared/ui/radio/radio-group';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
 import { PlatformSheet } from '../../components/platform-sheet/platform-sheet';
 import { fieldDate, isoDay, parseFieldDate } from '../../data/dates';
+import { HOLDING_KINDS, MANUAL_HOLDING_KINDS, ManualHoldingKind } from '../../data/holdings';
 import { TYPE_LABELS, instrumentInitials, instrumentNote, instrumentType } from '../../data/instruments';
 import { parseItNumber, toFieldText } from '../../data/parse-number';
 import {
@@ -46,7 +49,7 @@ import { InstrumentDto, PlatformDto, PlatformKindDto } from '../../data/position
 
 type Operation = 'buy' | 'sell' | 'pac' | 'gift';
 /** Positions without a catalogue instrument ("aggiungila a mano"). */
-type ManualKind = 'cash' | 'deposit' | 'manual';
+type ManualKind = ManualHoldingKind;
 
 interface Venue {
   id: string;
@@ -99,6 +102,8 @@ const NEW_PLATFORM = '__new_platform__';
     Button,
     CategorySheet,
     PlatformSheet,
+    RadioGroup,
+    RadioCard,
   ],
   templateUrl: './new-position-page.html',
   styleUrl: './new-position-page.scss',
@@ -398,11 +403,8 @@ export class NewPositionPage {
 
   /* ───────── manual position fields ───────── */
   protected readonly manualKind = signal<ManualKind>('cash');
-  protected readonly manualOptions: ButtonGroupOption<ManualKind>[] = [
-    { value: 'cash', label: 'Conto' },
-    { value: 'deposit', label: 'Deposito' },
-    { value: 'manual', label: 'Altro bene' },
-  ];
+  /** "Conto corrente" / "Conto deposito" / "Altro bene", each with what it is and an example. */
+  protected readonly manualOptions = MANUAL_HOLDING_KINDS.map((value) => ({ value, ...HOLDING_KINDS[value] }));
   protected readonly name = signal('');
   protected readonly location = signal('');
   protected readonly amountText = signal('');
@@ -426,11 +428,17 @@ export class NewPositionPage {
   });
   protected readonly manualCaption = computed(
     () =>
-      ({
-        cash: 'Conto corrente · EUR · saldo aggiornato a mano',
-        deposit: 'Conto deposito · EUR · interessi a mano',
-        manual: 'Immobile, auto, oggetto da collezione · EUR',
-      })[this.manualKind()],
+      `${HOLDING_KINDS[this.manualKind()].label} · EUR · ${
+        { cash: 'saldo aggiornato a mano', deposit: 'saldo e tasso a mano', manual: 'valore aggiornato a mano' }[this.manualKind()]
+      }`,
+  );
+  /** What "Dettaglio" (the holding's `location`) is for, by kind. */
+  protected readonly locationHint = computed(
+    () => ({ cash: 'Es. Conto principale', deposit: 'Es. Vincolato 12 mesi', manual: 'Es. Milano, cassetta di sicurezza' })[this.manualKind()],
+  );
+  /** Examples for the name field, by kind. */
+  protected readonly namePlaceholder = computed(
+    () => ({ cash: 'Es. Conto Fineco', deposit: 'Es. Conto deposito Illimity', manual: 'Es. Casa al mare' })[this.manualKind()],
   );
 
   /* ───────── totals ───────── */

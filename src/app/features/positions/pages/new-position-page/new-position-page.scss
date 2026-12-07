@@ -19,6 +19,13 @@
   color: var(--mu-primary);
 }
 
+.example {
+  font-size: 12px;
+  line-height: 1.35;
+  font-style: italic;
+  color: var(--mu-on-surface-variant);
+}
+
 .fields {
   display: grid;
   grid-template-columns: 1fr 1fr;

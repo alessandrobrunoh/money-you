@@ -32,6 +32,18 @@
     <mu-callout tone="error" icon="error">Strumento non trovato nel catalogo.</mu-callout>
   }
 
+  @if (manual()) {
+    <mu-section-header title="Che cosa aggiungi?" />
+    <mu-radio-group label="Che cosa aggiungi?" appearance="connected" [(value)]="manualKind">
+      @for (k of manualOptions; track k.value) {
+        <mu-radio-card [option]="k.value" [headline]="k.label" [description]="k.description">
+          <mu-list-icon leading [icon]="k.icon" shape="cookie" [size]="40" />
+          <span class="example">{{ k.example }}</span>
+        </mu-radio-card>
+      }
+    </mu-radio-group>
+  }
+
   <mu-list>
     <button
       mu-list-item
@@ -63,13 +75,11 @@
   <mu-menu #categoryMenu [items]="categoryItems()" [selected]="categoryId()" label="Categoria" (itemSelect)="pickCategory($event.value)" />
 
   @if (manual()) {
-    <mu-button-group label="Tipo di posizione" [options]="manualOptions" [(value)]="manualKind" />
-
-    <mu-text-field label="Nome" [(value)]="name" />
+    <mu-text-field label="Nome" [placeholder]="namePlaceholder()" [(value)]="name" />
     <div class="fields">
       <mu-text-field [label]="amountLabel()" inputmode="decimal" suffix="€" [error]="amountError()" [(value)]="amountText" />
       <mu-text-field label="Data" inputmode="numeric" trailingIcon="calendar_month" [error]="dateError()" [(value)]="date" />
-      <mu-text-field label="Dettaglio" [(value)]="location" />
+      <mu-text-field label="Dettaglio (facoltativo)" [supportingText]="locationHint()" [(value)]="location" />
       @if (manualKind() === 'deposit') {
         <mu-text-field label="Tasso lordo" inputmode="decimal" suffix="%" [error]="rateError()" [(value)]="rateText" />
       }
