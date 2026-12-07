@@ -259,10 +259,27 @@
 } @else {
   <mu-top-app-bar title="Posizione" backLink="/positions" />
   <mu-page>
-    <mu-card tone="high">
-      <span class="mu-title-m">Posizione non trovata</span>
-      <span class="mu-body-m mu-text-variant">Potrebbe essere stata eliminata o spostata.</span>
-      <a mu-button="tonal" routerLink="/positions">Torna alle posizioni</a>
-    </mu-card>
+    @if (owner(); as a) {
+      <!-- the link points to a position of another of my accounts (opened after switching) -->
+      <mu-card tone="secondary" [gap]="12">
+        <span class="mu-title-m">Questa posizione è del conto {{ a.name }}</span>
+        <span class="mu-body-m">Ora stai guardando un altro conto. Passa a {{ a.name }} per aprirla.</span>
+        <div class="owner-actions">
+          <button mu-button size="m" type="button" icon="swap_horiz" (click)="switchToOwner()">Passa a {{ a.name }}</button>
+          <a mu-button="text" size="m" routerLink="/positions">Torna alle posizioni</a>
+        </div>
+      </mu-card>
+    } @else if (lookingForOwner()) {
+      <p class="mu-body-m mu-text-variant" role="status">Cerco la posizione negli altri conti…</p>
+    } @else if (loadError()) {
+      <mu-error-state
+        [error]="loadError()"
+        notFoundTitle="Posizione non trovata"
+        notFoundText="Potrebbe essere stata eliminata, oppure è di un conto a cui non hai accesso."
+        backLink="/positions"
+        backLabel="Torna alle posizioni"
+        (retry)="retryLoad()"
+      />
+    }
   </mu-page>
 }

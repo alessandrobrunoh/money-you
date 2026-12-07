@@ -50,6 +50,12 @@
   opacity: 0.6;
 }
 
+.owner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .tx-rows {
   display: flex;
   flex-direction: column;

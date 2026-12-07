@@ -11,8 +11,10 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { api } from '../../../../core/api/api-client';
-import { errorMessage } from '../../../../core/api/api-error';
+import { ApiClient, api } from '../../../../core/api/api-client';
+import { ApiError, errorMessage } from '../../../../core/api/api-error';
+import { SessionService } from '../../../../core/auth/session';
+import { HouseholdStore } from '../../../../core/data/household-store';
 import { CategoriesStore } from '../../../../core/data/categories-store';
 import { categoryColor } from '../../../../core/data/category-colors';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
@@ -26,6 +28,7 @@ import { Button } from '../../../../shared/ui/button/button';
 import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
+import { ErrorState } from '../../../../shared/ui/error-state/error-state';
 import { CategorySheet } from '../../../../shared/ui/category-sheet/category-sheet';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
@@ -137,6 +140,7 @@ const RANGE_LABELS: Record<ChartRange, string> = {
     Menu,
     Page,
     Card,
+    ErrorState,
     Amount,
     Badge,
     Callout,
@@ -167,6 +171,9 @@ export class PositionDetailPage {
   private readonly categoriesStore = inject(CategoriesStore);
   private readonly router = inject(Router);
   private readonly snackbar = inject(Snackbar);
+  private readonly household = inject(HouseholdStore);
+  private readonly session = inject(SessionService);
+  private readonly client = inject(ApiClient);
 
   /** Route param `:id` (holding UUID). */
   readonly id = input<string>();
@@ -191,6 +198,43 @@ export class PositionDetailPage {
 
   protected readonly position = computed(() => (this.detailRes.hasValue() ? this.detailRes.value() : null));
   protected readonly loading = computed(() => this.detailRes.isLoading() && !this.position());
+  protected readonly loadError = computed(() => this.detailRes.error() ?? null);
+
+  /**
+   * A 404 usually means the position belongs to another of my accounts (a link opened after switching): find which,
+   * so the page can offer to switch instead of a dead end. `null` when it is in none of them.
+   */
+  private readonly ownerRes = resource({
+    params: () => {
+      const err = this.loadError();
+      const id = this.id();
+      const active = this.positions.accountId();
+      if (!err || !id || ApiError.from(err).status !== 404) return undefined;
+      const others = this.household.accountRows().filter((a) => a.id !== active && a.status !== 'closed');
+      return { id, others: others.map((a) => ({ id: a.id, name: a.name })) };
+    },
+    loader: async ({ params }) => {
+      for (const a of params.others) {
+        const found = await this.client.get<unknown>(`/accounts/${a.id}/holdings/${params.id}`).then(
+          () => true,
+          () => false,
+        );
+        if (found) return a;
+      }
+      return null;
+    },
+  });
+  protected readonly owner = computed(() => (this.ownerRes.hasValue() ? this.ownerRes.value() : null));
+  protected readonly lookingForOwner = computed(() => this.ownerRes.isLoading());
+
+  protected switchToOwner(): void {
+    const a = this.owner();
+    if (a) void this.session.switchAccount(a.id);
+  }
+
+  protected retryLoad(): void {
+    this.detailRes.reload();
+  }
   private readonly transactions = computed<TransactionDto[]>(() =>
     this.txRes.hasValue() ? this.txRes.value() : (this.position()?.recentTransactions ?? []),
   );
