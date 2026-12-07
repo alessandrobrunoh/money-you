@@ -1,17 +1,21 @@
-//! [`AnthropicEngine`]: the agent's reasoning on Claude, through the Messages API over plain HTTP (`reqwest`).
+//! [`OpenAiEngine`]: the agent's reasoning on any OpenAI-compatible Chat Completions API (OpenAI, OpenRouter,
+//! Groq, Mistral, a local Ollama or LM Studio), over plain HTTP (`reqwest`).
 //!
+//! - `AI_API_URL` is the base URL (`https://api.openai.com/v1`); the engine posts to `{AI_API_URL}/chat/completions`.
+//!   `AI_API_KEY` goes in `Authorization: Bearer …`, and no header is sent when it is empty (local servers).
 //! - The handlers build the context as for the mock; this engine serializes it as JSON in the user turn, after
 //!   the privacy filter of [`privacy`](super::privacy) (`cloud_anonymized` or `cloud_full`).
-//! - The system prompt (Italian rules + the task) is stable and cached (`cache_control`); the volatile data go
-//!   after it.
-//! - The model answers with a JSON object constrained by `output_config.format`; the answer is validated and laid
-//!   over the deterministic parts (numbers, sources, payloads always come from the server). A chat answer that is
-//!   not valid JSON falls back to its text.
-//! - 30 s timeout, one retry on 429/5xx; failures surface as `Err` and the handlers turn them into a friendly
-//!   reply or a failed run, never a 500.
-//! - The cost comes from the response `usage` at the model's list price (see [`price_for`]).
-//!
-//! The base URL is `ANTHROPIC_BASE_URL` when set (tests point it at a local fake server), else the official one.
+//! - The system message (Italian rules + the task) is stable and comes first, so providers that cache prompt
+//!   prefixes can reuse it; the volatile data go after it.
+//! - The answer is a forced function call (`tools` + `tool_choice`, read from `tool_calls`) whose parameters are
+//!   the task's JSON schema. Servers that ignore tools may answer in `content` instead: JSON there is accepted, and
+//!   a server that rejects `tools` with a 400 is asked again without them, with the schema in the prompt. The
+//!   answer is validated and laid over the deterministic parts (numbers, sources, payloads always come from the
+//!   server). A chat answer that is not valid JSON falls back to its text.
+//! - 30 s timeout, one retry on 429/5xx and on connection errors; failures surface as `Err` and the handlers turn
+//!   them into a friendly reply or a failed run, never a 500.
+//! - The cost comes from the response `usage` (`prompt_tokens`, `completion_tokens`) at the configured prices
+//!   (`AI_PRICE_INPUT_PER_MTOK`, `AI_PRICE_OUTPUT_PER_MTOK`, USD per million tokens, default 0).
 
 use std::{sync::OnceLock, time::Duration};
 
@@ -30,88 +34,47 @@ use super::{
     privacy::{Mapping, context_json},
     rules::{self, ActionSpec},
 };
-use crate::domain::format::count;
+use crate::{config::Config, domain::format::count};
 
-pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
-pub const BASE_URL_ENV: &str = "ANTHROPIC_BASE_URL";
-const API_VERSION: &str = "2026-10-21";
-/// Server-side refusal fallback (`fallbacks: "default"`), on the models that support it.
-const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_RETRY_WAIT: Duration = Duration::from_millis(800);
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(5);
+/// The function the model calls with its answer.
+const ANSWER_TOOL: &str = "answer";
 
 // ---------- prices ----------
 
-/// List prices in USD per million tokens, from Anthropic's published pricing as of [`PRICES_AS_OF`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Price {
+/// Prices in USD per million tokens (`AI_PRICE_INPUT_PER_MTOK`, `AI_PRICE_OUTPUT_PER_MTOK`). Both 0 by default:
+/// calls then cost nothing in the ledger and the monthly budget never stops them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Prices {
     pub input: Decimal,
     pub output: Decimal,
-    pub cache_read: Decimal,
 }
 
-pub const PRICES_AS_OF: &str = "2026-11-03";
-pub const OPUS_5_5: Price = Price { input: dec!(4), output: dec!(20), cache_read: dec!(0.20) };
-pub const OPUS_5: Price = Price { input: dec!(5), output: dec!(25), cache_read: dec!(0.50) };
-pub const SONNET_5_5: Price = Price { input: dec!(2), output: dec!(10), cache_read: dec!(0.10) };
-pub const SONNET_5: Price = Price { input: dec!(2), output: dec!(10), cache_read: dec!(0.20) };
-pub const HAIKU_5_5: Price = Price { input: dec!(0.10), output: dec!(0.50), cache_read: dec!(0.01) };
-pub const FABLE_5_2: Price = Price { input: dec!(8), output: dec!(40), cache_read: dec!(0.20) };
-/// Writing the 5-minute prompt cache costs 1.25× the input price.
-pub const CACHE_WRITE_MULTIPLIER: Decimal = dec!(1.25);
-/// Approximate USD→EUR rate used to bill the household budget in euro (update together with the prices).
+/// Approximate USD→EUR rate used to bill the household budget in euro.
 pub const USD_TO_EUR: Decimal = dec!(0.86);
 
-/// Price of a model id; unknown ids are billed at the most expensive known price, so the budget stays safe.
-pub fn price_for(model: &str) -> Price {
-    match model {
-        "claude-opus-5-5" => OPUS_5_5,
-        "claude-opus-5" => OPUS_5,
-        "claude-sonnet-5-5" => SONNET_5_5,
-        "claude-sonnet-5" => SONNET_5,
-        "claude-haiku-5-5" => HAIKU_5_5,
-        _ => FABLE_5_2,
-    }
-}
-
+/// `usage` of a Chat Completions response.
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 pub struct Usage {
     #[serde(default)]
-    pub input_tokens: u64,
+    pub prompt_tokens: u64,
     #[serde(default)]
-    pub output_tokens: u64,
-    #[serde(default)]
-    pub cache_creation_input_tokens: Option<u64>,
-    #[serde(default)]
-    pub cache_read_input_tokens: Option<u64>,
+    pub completion_tokens: u64,
 }
 
-/// EUR cost of one response, rounded up to the ledger's 4 decimals.
-pub fn cost_eur(model: &str, usage: &Usage) -> Decimal {
-    let p = price_for(model);
-    let tokens = |n: u64| Decimal::from(n);
-    let usd = tokens(usage.input_tokens) * p.input
-        + tokens(usage.cache_creation_input_tokens.unwrap_or(0)) * p.input * CACHE_WRITE_MULTIPLIER
-        + tokens(usage.cache_read_input_tokens.unwrap_or(0)) * p.cache_read
-        + tokens(usage.output_tokens) * p.output;
+/// EUR cost of one response, rounded up to the ledger's 4 decimals (a priced call is never free).
+pub fn cost_eur(prices: Prices, usage: &Usage) -> Decimal {
+    let usd =
+        Decimal::from(usage.prompt_tokens) * prices.input + Decimal::from(usage.completion_tokens) * prices.output;
     (usd / dec!(1_000_000) * USD_TO_EUR).round_dp_with_strategy(4, RoundingStrategy::AwayFromZero)
 }
 
-/// Pre-call estimate: ~3,5 characters per token for Italian and JSON, plus an output allowance (thinking included).
-fn estimate_eur(model: &str, input_chars: usize, output_tokens: u64) -> Decimal {
-    let input_tokens = (input_chars as u64).div_ceil(3) + 200;
-    cost_eur(model, &Usage { input_tokens, output_tokens, ..Default::default() })
-}
-
-fn supports_effort(model: &str) -> bool {
-    ["claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable-5", "claude-mythos-5", "claude-opus-4-8"]
-        .iter()
-        .any(|p| model.starts_with(p))
-}
-
-fn supports_fallbacks(model: &str) -> bool {
-    matches!(model, "claude-opus-5-5" | "claude-opus-5" | "claude-sonnet-5-5" | "claude-fable-5-2" | "claude-fable-5-1")
+/// Pre-call estimate: ~3 characters per token for Italian and JSON, plus an output allowance.
+fn estimate_eur(prices: Prices, input_chars: usize, output_tokens: u64) -> Decimal {
+    let prompt_tokens = (input_chars as u64).div_ceil(3) + 200;
+    cost_eur(prices, &Usage { prompt_tokens, completion_tokens: output_tokens })
 }
 
 // ---------- prompts ----------
@@ -151,8 +114,8 @@ il loro peso; memory sono preferenze e fatti ricordati; news sono notizie con im
 direzione (positive, negative, neutral).
 
 Stile: italiano semplice e diretto, frasi brevi, niente gergo inutile, niente emoji, niente markdown. Numeri \
-all'italiana (1.234,56 €; 12,5%). Rispondi solo con l'oggetto JSON richiesto dallo schema, senza testo prima o \
-dopo.";
+all'italiana (1.234,56 €; 12,5%). Rispondi chiamando la funzione answer con l'oggetto richiesto dal suo schema; \
+se non puoi chiamare funzioni, rispondi solo con quell'oggetto JSON, senza testo prima o dopo.";
 
 const TASK_CHAT: &str = "\
 COMPITO: chat. Rispondi alla domanda nel blocco <domanda>, tenendo conto della conversazione precedente.
@@ -422,7 +385,7 @@ impl Task {
         }
     }
 
-    /// Room for adaptive thinking plus the JSON answer.
+    /// Room for reasoning (on models that do it) plus the JSON answer.
     fn max_tokens(self) -> u32 {
         match self {
             Self::Chat => 4_096,
@@ -440,13 +403,6 @@ impl Task {
         }
     }
 
-    fn effort(self) -> &'static str {
-        match self {
-            Self::Run => "medium",
-            Self::Chat | Self::Parse => "low",
-        }
-    }
-
     fn schema(self) -> Value {
         match self {
             Self::Chat => chat_schema(),
@@ -456,17 +412,27 @@ impl Task {
     }
 }
 
-pub struct AnthropicEngine {
-    api_key: String,
+pub struct OpenAiEngine {
+    /// `{AI_API_URL}/chat/completions`.
+    endpoint: String,
+    /// `None` for servers without authentication (no `Authorization` header).
+    api_key: Option<String>,
     model: String,
+    prices: Prices,
     mode: PrivacyMode,
-    base_url: String,
 }
 
+/// No idle connections are kept: calls are rare and slow, so a fresh connection costs nothing that matters, and
+/// a pooled connection belongs to the Tokio runtime that opened it (it breaks once that runtime is gone, as
+/// happens between tests, each with its own runtime).
 fn http() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build().unwrap_or_else(|_| reqwest::Client::new())
+        reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .pool_max_idle_per_host(0)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
     })
 }
 
@@ -479,48 +445,80 @@ fn retry_wait(headers: &reqwest::header::HeaderMap) -> Duration {
         .map_or(DEFAULT_RETRY_WAIT, |s| Duration::from_secs_f64(s).min(MAX_RETRY_WAIT))
 }
 
-impl AnthropicEngine {
-    pub fn new(api_key: String, model: String, mode: PrivacyMode) -> Self {
-        let base_url = std::env::var(BASE_URL_ENV)
-            .ok()
-            .filter(|u| !u.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned());
-        Self { api_key, model, mode, base_url: base_url.trim_end_matches('/').to_owned() }
+/// `{base}/chat/completions`, tolerating a trailing slash and a base that already names the endpoint.
+pub fn endpoint(base: &str) -> String {
+    let base = base.trim().trim_end_matches('/');
+    if base.ends_with("/chat/completions") { base.to_owned() } else { format!("{base}/chat/completions") }
+}
+
+/// Adapt a request a server rejected with 400 to what it supports, once per kind of change: `max_tokens` →
+/// `max_completion_tokens` (newer OpenAI models), and no `tools` (servers or models without function calling; the
+/// schema then goes in the system message). `false` when nothing is left to adapt.
+fn adapt_to(body: &mut Value, detail: &str) -> bool {
+    let detail = detail.to_lowercase();
+    let Some(obj) = body.as_object_mut() else { return false };
+    if detail.contains("max_tokens") && obj.contains_key("max_tokens") {
+        let limit = obj.remove("max_tokens").unwrap_or(Value::Null);
+        obj.insert("max_completion_tokens".into(), limit);
+        return true;
+    }
+    if (detail.contains("tool") || detail.contains("function")) && obj.contains_key("tools") {
+        let schema = obj.remove("tools").map(|t| t[0]["function"]["parameters"].clone()).unwrap_or(Value::Null);
+        obj.remove("tool_choice");
+        if let Some(system) = obj.get_mut("messages").and_then(|m| m.get_mut(0)).and_then(|m| m.get_mut("content")) {
+            *system = json!(format!(
+                "{}\n\nRispondi solo con un oggetto JSON che rispetta questo schema:\n{schema}",
+                system.as_str().unwrap_or_default()
+            ));
+        }
+        return true;
+    }
+    false
+}
+
+impl OpenAiEngine {
+    /// The engine configured by `AI_API_URL`, `AI_API_KEY`, `AI_MODEL` and the prices; `None` when the URL or the
+    /// model is missing (the configuration check refuses to boot that way).
+    pub fn new(config: &Config, mode: PrivacyMode) -> Option<Self> {
+        Some(Self {
+            endpoint: endpoint(config.ai_api_url.as_deref()?),
+            api_key: config.ai_api_key.clone(),
+            model: config.ai_model.clone()?,
+            prices: Prices { input: config.ai_price_input_per_mtok, output: config.ai_price_output_per_mtok },
+            mode,
+        })
     }
 
     fn body(&self, task: Task, messages: Vec<Value>) -> Value {
-        let mut body = json!({
+        let mut all =
+            vec![json!({ "role": "system", "content": format!("{SYSTEM_RULES}\n\n{}", task.instructions()) })];
+        all.extend(messages);
+        json!({
             "model": self.model,
             "max_tokens": task.max_tokens(),
-            "system": [
-                { "type": "text", "text": SYSTEM_RULES },
-                { "type": "text", "text": task.instructions(), "cache_control": { "type": "ephemeral" } },
-            ],
-            "messages": messages,
-            "output_config": { "format": { "type": "json_schema", "schema": task.schema() } },
-        });
-        if supports_effort(&self.model) {
-            body["output_config"]["effort"] = json!(task.effort());
-        }
-        if supports_fallbacks(&self.model) {
-            body["fallbacks"] = json!("default");
-        }
-        body
+            "messages": all,
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": ANSWER_TOOL,
+                    "description": "La risposta, con i campi richiesti dal compito.",
+                    "parameters": task.schema(),
+                },
+            }],
+            "tool_choice": { "type": "function", "function": { "name": ANSWER_TOOL } },
+        })
     }
 
-    /// One Messages API call with a single retry on 429/5xx (and on connection errors).
+    /// One Chat Completions call with a single retry on 429/5xx (and on connection errors). A 400 that names an
+    /// unsupported parameter is retried once per adaptation (see [`adapt_to`]).
     async fn call(&self, body: &Value) -> anyhow::Result<Answer> {
-        let url = format!("{}/v1/messages", self.base_url);
-        let mut attempt = 0;
+        let mut body = body.clone();
+        let mut retried = false;
+        let mut adaptations = 0;
         loop {
-            attempt += 1;
-            let mut req = http()
-                .post(&url)
-                .header("x-api-key", &self.api_key)
-                .header("anthropic-version", API_VERSION)
-                .json(body);
-            if supports_fallbacks(&self.model) {
-                req = req.header("anthropic-beta", FALLBACK_BETA);
+            let mut req = http().post(&self.endpoint).json(&body);
+            if let Some(key) = &self.api_key {
+                req = req.bearer_auth(key);
             }
             match req.send().await {
                 Ok(res) if res.status().is_success() => {
@@ -531,16 +529,24 @@ impl AnthropicEngine {
                     let status = res.status();
                     let wait = retry_wait(res.headers());
                     let retryable = status.as_u16() == 429 || status.is_server_error();
-                    let detail: String = res.text().await.unwrap_or_default().chars().take(300).collect();
-                    if retryable && attempt == 1 {
-                        tracing::warn!(%status, "anthropic request failed, retrying once");
+                    let detail: String = res.text().await.unwrap_or_default().chars().take(2_000).collect();
+                    if retryable && !retried {
+                        retried = true;
+                        tracing::warn!(%status, "AI provider request failed, retrying once");
                         tokio::time::sleep(wait).await;
                         continue;
                     }
-                    anyhow::bail!("anthropic returned {status}: {detail}");
+                    if status.as_u16() == 400 && adaptations < 2 && adapt_to(&mut body, &detail) {
+                        adaptations += 1;
+                        tracing::warn!(%status, "AI provider rejected a parameter, retrying without it");
+                        continue;
+                    }
+                    let detail: String = detail.chars().take(300).collect();
+                    anyhow::bail!("AI provider returned {status}: {detail}");
                 }
-                Err(e) if attempt == 1 && e.is_connect() => {
-                    tracing::warn!(error = %e, "anthropic connection failed, retrying once");
+                Err(e) if !retried && e.is_connect() => {
+                    retried = true;
+                    tracing::warn!(error = %e, "AI provider connection failed, retrying once");
                     tokio::time::sleep(DEFAULT_RETRY_WAIT).await;
                 }
                 Err(e) => return Err(e.into()),
@@ -550,7 +556,7 @@ impl AnthropicEngine {
 
     fn estimate(&self, task: Task, payload_chars: usize) -> Decimal {
         let chars = SYSTEM_RULES.len() + task.instructions().len() + task.schema().to_string().len() + payload_chars;
-        estimate_eur(&self.model, chars, task.expected_output_tokens())
+        estimate_eur(self.prices, chars, task.expected_output_tokens())
     }
 
     async fn chat(&self, req: &ChatRequest) -> anyhow::Result<ChatReply> {
@@ -571,7 +577,7 @@ impl AnthropicEngine {
             "content": format!("<dati>\n{data}\n</dati>\n\n<domanda>\n{question}\n</domanda>"),
         }));
         let answer = self.call(&self.body(Task::Chat, messages)).await?;
-        let cost = cost_eur(&self.model, &answer.usage);
+        let cost = cost_eur(self.prices, &answer.usage);
         let reply = match parse_json::<ModelChat>(&answer.text) {
             Some(m) => {
                 let content = mapping.rehydrate(m.reply.trim());
@@ -605,7 +611,7 @@ impl AnthropicEngine {
             parse_json(&answer.text).ok_or_else(|| anyhow::anyhow!("the model's run answer is not valid JSON"))?;
         let elapsed = started.elapsed().as_millis().min(i32::MAX as u128) as i32;
         let mut outcome = merge_run(mock_run(req), model, req, &mapping, elapsed);
-        outcome.cost_eur = cost_eur(&self.model, &answer.usage);
+        outcome.cost_eur = cost_eur(self.prices, &answer.usage);
         outcome.calls = 1;
         Ok(outcome)
     }
@@ -628,7 +634,7 @@ impl AnthropicEngine {
             "content": format!("<dati>\n{data}\n</dati>\n\n<frase>\n{text}\n</frase>"),
         })];
         let answer = self.call(&self.body(Task::Parse, messages)).await?;
-        let cost = cost_eur(&self.model, &answer.usage);
+        let cost = cost_eur(self.prices, &answer.usage);
         let draft = parse_json::<ModelParse>(&answer.text)
             .and_then(|m| draft_from_model(m, req))
             // The model's draft did not validate: try the keyword rules before giving up.
@@ -637,7 +643,7 @@ impl AnthropicEngine {
     }
 }
 
-impl AgentEngine for AnthropicEngine {
+impl AgentEngine for OpenAiEngine {
     fn model_label(&self) -> String {
         format!("{} · {}", self.model, self.mode.label())
     }
@@ -674,22 +680,33 @@ impl AgentEngine for AnthropicEngine {
     }
 }
 
-/// Text of the response (all text blocks), refusing refusals.
+/// The answer of the first choice: the arguments of its `answer` call (or of its only call), else its `content`
+/// (a string or a list of text parts) for servers that ignore tools. Refusals and filtered answers fail.
 fn answer_from(v: &Value) -> anyhow::Result<Answer> {
-    if v["stop_reason"] == "refusal" {
-        anyhow::bail!("the model declined the request ({})", v["stop_details"]["category"]);
+    let choice = &v["choices"][0];
+    if choice.is_null() {
+        anyhow::bail!("the AI provider answered without choices");
     }
-    let text: String = v["content"]
-        .as_array()
-        .map(|blocks| {
-            blocks
-                .iter()
-                .filter(|b| b["type"] == "text")
-                .filter_map(|b| b["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .unwrap_or_default();
+    let message = &choice["message"];
+    if let Some(refusal) = message["refusal"].as_str().filter(|r| !r.trim().is_empty()) {
+        anyhow::bail!("the model declined the request: {refusal}");
+    }
+    if choice["finish_reason"] == "content_filter" {
+        anyhow::bail!("the AI provider filtered the answer");
+    }
+    let calls = message["tool_calls"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let call = calls.iter().find(|c| c["function"]["name"] == ANSWER_TOOL).or_else(|| calls.first());
+    let arguments = call.map(|c| &c["function"]["arguments"]).and_then(|a| match a {
+        Value::String(s) => Some(s.clone()),
+        // Some servers send the arguments as an object.
+        Value::Object(_) => Some(a.to_string()),
+        _ => None,
+    });
+    let text = arguments.unwrap_or_else(|| match &message["content"] {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join(""),
+        _ => String::new(),
+    });
     let usage: Usage = serde_json::from_value(v["usage"].clone()).unwrap_or_default();
     Ok(Answer { text, usage })
 }
@@ -946,57 +963,100 @@ fn draft_from_model(m: ModelParse, req: &ParseRequest) -> Option<AutomationDraft
 mod tests {
     use super::*;
 
-    #[test]
-    fn cost_uses_list_prices_cache_multipliers_and_the_exchange_rate() {
-        let usage = Usage {
-            input_tokens: 10_000,
-            output_tokens: 2_000,
-            cache_creation_input_tokens: Some(5_000),
-            cache_read_input_tokens: Some(3_000),
-        };
-        // Sonnet 5.5: 10k×2 + 5k×2×1,25 + 3k×0,10 + 2k×10 = 52.800 $/M → 0,0528 $ → ×0,86 = 0,045408 €.
-        assert_eq!(cost_eur("claude-sonnet-5-5", &usage), dec!(0.0455));
-        // Rounded up: a tiny call is never free.
-        assert_eq!(cost_eur("claude-haiku-5-5", &Usage { input_tokens: 10, ..Default::default() }), dec!(0.0001));
-        // Unknown model: billed at the most expensive known price.
-        assert_eq!(price_for("claude-unknown"), FABLE_5_2);
-        assert!(cost_eur("claude-unknown", &usage) > cost_eur("claude-opus-5-5", &usage));
+    fn engine() -> OpenAiEngine {
+        let mut config = Config::for_tests("postgres://unused");
+        config.ai_provider = "openai".into();
+        config.ai_api_url = Some("https://api.example.com/v1/".into());
+        config.ai_model = Some("some-model".into());
+        OpenAiEngine::new(&config, PrivacyMode::CloudAnonymized).unwrap()
     }
 
     #[test]
-    fn answers_are_parsed_from_text_blocks_and_refusals_fail() {
-        let v = json!({
-            "content": [
-                { "type": "thinking", "thinking": "" },
-                { "type": "text", "text": "{\"reply\":" },
-                { "type": "text", "text": "\"ok\",\"rich\":null,\"suggestion\":null}" },
-            ],
-            "stop_reason": "end_turn",
-            "usage": { "input_tokens": 5, "output_tokens": 7 },
+    fn cost_uses_the_configured_prices_and_the_exchange_rate() {
+        let usage = Usage { prompt_tokens: 10_000, completion_tokens: 2_000 };
+        let prices = Prices { input: dec!(2), output: dec!(10) };
+        // 10k×2 + 2k×10 = 40.000 $/M → 0,04 $ → ×0,86 = 0,0344 €.
+        assert_eq!(cost_eur(prices, &usage), dec!(0.0344));
+        // Rounded up: a tiny priced call is never free.
+        assert_eq!(cost_eur(prices, &Usage { prompt_tokens: 10, completion_tokens: 0 }), dec!(0.0001));
+        // No prices configured: nothing is billed.
+        assert_eq!(cost_eur(Prices::default(), &usage), Decimal::ZERO);
+        let usage: Usage =
+            serde_json::from_value(json!({ "prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12 })).unwrap();
+        assert_eq!(usage, Usage { prompt_tokens: 5, completion_tokens: 7 });
+    }
+
+    #[test]
+    fn the_endpoint_is_the_base_url_plus_chat_completions() {
+        assert_eq!(endpoint("https://api.openai.com/v1"), "https://api.openai.com/v1/chat/completions");
+        assert_eq!(endpoint("http://localhost:11434/v1/"), "http://localhost:11434/v1/chat/completions");
+        assert_eq!(endpoint("https://x.test/v1/chat/completions"), "https://x.test/v1/chat/completions");
+        assert_eq!(engine().endpoint, "https://api.example.com/v1/chat/completions");
+    }
+
+    #[test]
+    fn answers_come_from_the_tool_call_or_the_content() {
+        let args = "{\"reply\":\"ok\",\"rich\":null,\"suggestion\":null}";
+        let tool = json!({
+            "choices": [{
+                "message": { "role": "assistant", "content": null, "tool_calls": [{
+                    "id": "call_1", "type": "function", "function": { "name": "answer", "arguments": args },
+                }] },
+                "finish_reason": "tool_calls",
+            }],
+            "usage": { "prompt_tokens": 5, "completion_tokens": 7 },
         });
-        let a = answer_from(&v).unwrap();
-        assert_eq!(a.usage.output_tokens, 7);
-        let chat: ModelChat = parse_json(&a.text).unwrap();
-        assert_eq!(chat.reply, "ok");
-        assert!(parse_json::<ModelChat>("```json\n{\"reply\":\"x\"}\n```").is_some());
-        assert!(answer_from(&json!({ "stop_reason": "refusal", "content": [] })).is_err());
+        let a = answer_from(&tool).unwrap();
+        assert_eq!(a.usage.completion_tokens, 7);
+        assert_eq!(parse_json::<ModelChat>(&a.text).unwrap().reply, "ok");
+        // Arguments sent as an object.
+        let object = json!({ "choices": [{ "message": { "tool_calls": [{
+            "function": { "name": "answer", "arguments": { "reply": "obj" } },
+        }] } }] });
+        assert_eq!(parse_json::<ModelChat>(&answer_from(&object).unwrap().text).unwrap().reply, "obj");
+        // No tool call: the content, as a string or as text parts, fenced or not.
+        let content = json!({ "choices": [{ "message": { "content": "```json\n{\"reply\":\"x\"}\n```" } }] });
+        assert_eq!(parse_json::<ModelChat>(&answer_from(&content).unwrap().text).unwrap().reply, "x");
+        let parts = json!({ "choices": [{ "message": { "content": [
+            { "type": "text", "text": "Cia" }, { "type": "text", "text": "o" },
+        ] } }] });
+        assert_eq!(answer_from(&parts).unwrap().text, "Ciao");
+        assert_eq!(answer_from(&parts).unwrap().usage, Usage::default());
+        // Refusals, filtered answers and empty responses fail.
+        assert!(answer_from(&json!({ "choices": [{ "message": { "refusal": "No." } }] })).is_err());
+        assert!(answer_from(&json!({ "choices": [{ "message": {}, "finish_reason": "content_filter" }] })).is_err());
+        assert!(answer_from(&json!({ "choices": [] })).is_err());
     }
 
     #[test]
-    fn request_body_caches_the_system_prompt_and_constrains_the_output() {
-        let e = AnthropicEngine {
-            api_key: "k".into(),
-            model: "claude-sonnet-5-5".into(),
-            mode: PrivacyMode::CloudAnonymized,
-            base_url: DEFAULT_BASE_URL.into(),
-        };
-        let b = e.body(Task::Chat, vec![json!({ "role": "user", "content": "ciao" })]);
-        assert_eq!(b["system"][1]["cache_control"]["type"], "ephemeral");
-        assert_eq!(b["output_config"]["format"]["type"], "json_schema");
-        assert_eq!(b["output_config"]["effort"], "low");
-        assert_eq!(b["fallbacks"], "default");
-        assert_eq!(b["output_config"]["format"]["schema"]["required"], json!(["reply", "rich", "suggestion"]));
-        // The cached prefix carries the hard rules.
-        assert!(SYSTEM_RULES.contains("Non esegui e non prometti mai"));
+    fn request_body_puts_the_rules_first_and_forces_the_answer_function() {
+        let b = engine().body(Task::Chat, vec![json!({ "role": "user", "content": "ciao" })]);
+        assert_eq!(b["model"], "some-model");
+        assert_eq!(b["messages"][0]["role"], "system");
+        assert!(b["messages"][0]["content"].as_str().unwrap().contains("Non esegui e non prometti mai"));
+        assert!(b["messages"][0]["content"].as_str().unwrap().contains("COMPITO: chat"));
+        assert_eq!(b["messages"][1]["content"], "ciao");
+        assert_eq!(b["tools"][0]["function"]["name"], "answer");
+        assert_eq!(b["tools"][0]["function"]["parameters"]["required"], json!(["reply", "rich", "suggestion"]));
+        assert_eq!(b["tool_choice"]["function"]["name"], "answer");
+        assert_eq!(b["max_tokens"], 4_096);
+    }
+
+    #[test]
+    fn rejected_parameters_are_adapted_once_each() {
+        let mut b = engine().body(Task::Parse, vec![json!({ "role": "user", "content": "x" })]);
+        let limit = "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.";
+        assert!(adapt_to(&mut b, limit));
+        assert_eq!(b["max_completion_tokens"], 2_048);
+        assert!(b.get("max_tokens").is_none());
+        assert!(!adapt_to(&mut b, limit), "already adapted");
+        assert!(adapt_to(&mut b, "registry.ollama.ai/library/x does not support tools"));
+        assert!(b.get("tools").is_none() && b.get("tool_choice").is_none());
+        assert!(
+            b["messages"][0]["content"].as_str().unwrap().contains("\"triggerType\""),
+            "the schema is in the prompt"
+        );
+        assert!(!adapt_to(&mut b, "tools are not supported"));
+        assert!(!adapt_to(&mut engine().body(Task::Chat, vec![]), "invalid api key"));
     }
 }

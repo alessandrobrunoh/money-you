@@ -10,7 +10,7 @@ e le decisioni D1–D10. Avvio e comandi: [`backend/README.md`](../backend/READM
 - Auth: **Argon2id** per le password, **JWT HS256** per gli access token, refresh token opachi (SHA-256 in DB),
   **TOTP** (RFC 6238, implementato con `hmac` + `sha1`).
 - `rust_decimal` per gli importi, `validator` per gli input, `thiserror`/`anyhow` per gli errori.
-- `reqwest` per le chiamate esterne (Claude, feed dei prezzi), `lettre` per l'SMTP, `csv` per gli import.
+- `reqwest` per le chiamate esterne (provider AI, feed dei prezzi), `lettre` per l'SMTP, `csv` per gli import.
 
 ## Struttura
 
@@ -217,7 +217,8 @@ strumento viene registrato e non ferma gli altri.
 | `PUBLIC_APP_URL` | `http://localhost:4200` | base dei link nelle email |
 | `JOBS_ENABLED` | `true` | scheduler nel processo |
 | `PRICE_PROVIDER` | `none` | feed dei prezzi (tabella sopra) |
-| `AI_PROVIDER`, `ANTHROPIC_API_KEY`, `AI_MODEL` | `mock`, —, `claude-sonnet-5-5` | motore dell'agente |
+| `AI_PROVIDER`, `AI_API_URL`, `AI_API_KEY`, `AI_MODEL` | `mock`, —, —, — | motore dell'agente (`mock` o `openai`); con `openai` URL e modello sono obbligatori, altrimenti l'avvio fallisce |
+| `AI_PRICE_INPUT_PER_MTOK`, `AI_PRICE_OUTPUT_PER_MTOK` | `0`, `0` | USD per milione di token; a 0 il budget AI non ferma nulla |
 | `SMTP_URL`, `MAIL_FROM` | —, `Money You <no-reply@money-you.app>` | invio email; senza `SMTP_URL` solo log |
 
 ## Endpoint
@@ -406,12 +407,20 @@ suggerimento registra la decisione e dice cosa fare, non esegue nulla. Ognuno ve
 famiglia e quelle legate a un conto dove ha `agent.use`; le conversazioni restano private a chi le ha aperte.
 
 - **Motore** (trait `AgentEngine`, scelto a ogni chiamata da `engine::select`): `MockEngine` deterministico (risposte
-  in italiano costruite dai dati reali) oppure `AnthropicEngine`, che chiama Claude con la Messages API quando
-  `AI_PROVIDER=anthropic` e c'è `ANTHROPIC_API_KEY`. Con `ai_mode = on_device` si usa sempre il mock. Il prompt di
-  sistema è stabile e in cache, la risposta è un JSON vincolato e validato, e numeri, fonti e payload vengono sempre
-  dal server; timeout 30 s, un nuovo tentativo su 429/5xx, e un errore diventa una risposta di cortesia o
-  un'esecuzione fallita, mai un 500. Il costo si calcola dall'`usage` della risposta e conta nel budget mensile
-  (409 quando la chiamata lo supererebbe).
+  in italiano costruite dai dati reali) oppure `OpenAiEngine` (`openai.rs`), che chiama
+  `{AI_API_URL}/chat/completions` di qualsiasi API compatibile con OpenAI (OpenAI, OpenRouter, Groq, Mistral,
+  Ollama, LM Studio) quando `AI_PROVIDER=openai`. `AI_API_KEY` va in `Authorization: Bearer`; vuota, nessun header.
+  Con `ai_mode = on_device` si usa sempre il mock. Il messaggio di sistema (regole + compito) è stabile e viene
+  prima, così i provider che mettono in cache i prefissi lo riusano. La risposta arriva come chiamata forzata alla
+  funzione `answer` (`tools` + `tool_choice`, letta da `tool_calls`) con lo schema JSON del compito come parametri;
+  un server che ignora i tools può rispondere con il JSON in `content`, e uno che li rifiuta con 400 viene
+  richiamato senza, con lo schema nel prompt (allo stesso modo `max_tokens` diventa `max_completion_tokens` se il
+  modello lo chiede). La risposta è validata e numeri, fonti e payload vengono sempre dal server; timeout 30 s, un
+  nuovo tentativo su 429/5xx e sugli errori di connessione, e un errore diventa una risposta di cortesia o
+  un'esecuzione fallita, mai un 500. Il costo è `usage.prompt_tokens`/`completion_tokens` ai prezzi configurati
+  (`AI_PRICE_INPUT_PER_MTOK`, `AI_PRICE_OUTPUT_PER_MTOK`, USD per milione, convertiti in euro) e conta nel budget
+  mensile (409 quando la chiamata lo supererebbe). Senza prezzi le chiamate costano 0 e il budget non le ferma: lo
+  dice un avviso all'avvio. `agent_runs.model` e `RunDetail.model` contengono `mock` o il valore di `AI_MODEL`.
 - **Privacy** (`privacy.rs`, preferenza `ai_mode` dell'utente, default `cloud_anonymized`): con `cloud_full` il
   contesto parte così com'è; con `cloud_anonymized` le persone diventano il loro ruolo ("titolare",
   "cointestatario"), i nomi dei conti spariscono, ogni importo assoluto diventa una percentuale del totale del conto,
@@ -476,10 +485,10 @@ riscrive le quotazioni dimostrative solo se mancano o non sono più recenti di q
 
 `cargo test -p api` esegue 160 test unitari (regole di dominio, permessi, token, TOTP, parser CSV, privacy, schedule)
 e 108 test di integrazione che chiamano il router vero su PostgreSQL (auth e sicurezza, email, job, prezzi, agente con
-Claude, collegamenti tra moduli). Ogni test registra utenti nuovi, cioè una famiglia nuova, quindi i test non si
+un provider AI, collegamenti tra moduli). Ogni test registra utenti nuovi, cioè una famiglia nuova, quindi i test non si
 disturbano e il database non va azzerato. Ogni modulo ha almeno un test di accesso negato (estraneo → 404,
-viewer → 403). Le chiamate esterne non escono dalla macchina: i test dell'agente puntano `ANTHROPIC_BASE_URL` a un
-server finto locale e le email restano nel log.
+viewer → 403). Le chiamate esterne non escono dalla macchina: i test dell'agente (`tests/agent_openai.rs`) puntano
+`AI_API_URL` di ogni test a un percorso suo su un server finto locale, e le email restano nel log.
 
 ## Limiti noti e prossimi passi
 

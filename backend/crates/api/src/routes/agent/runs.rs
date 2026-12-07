@@ -119,7 +119,7 @@ pub struct RunDetail {
     /// Milliseconds the run took: `finishedAt − startedAt`, but never less than the sum of its steps' `durationMs`.
     /// `null` while running.
     pub duration_ms: Option<i64>,
-    /// The model that ran it (`mock` or the Claude model id); for runs recorded before the model was stored, the
+    /// The model that ran it (`mock` or the provider's model id); for runs recorded before the model was stored, the
     /// engine the caller's agent uses now.
     pub model: String,
     pub steps: Vec<StepDto>,

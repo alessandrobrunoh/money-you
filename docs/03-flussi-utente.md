@@ -72,7 +72,7 @@ flowchart LR
 ```mermaid
 sequenceDiagram
   participant J as Job agent-wakes (ogni 60 s)
-  participant A as Agente (Claude o motore deterministico)
+  participant A as Agente (provider AI o motore deterministico)
   participant U as Utente
   J->>J: sveglia dovuta? pausa, ore di silenzio, limite giornaliero, budget AI
   J->>A: esegue la sveglia pianificata 07:00
@@ -93,7 +93,8 @@ sequenceDiagram
   sveglie dovute e controlla pausa, ore di silenzio, limite di sveglie al giorno e budget AI (una sveglia saltata
   registra il motivo nell'audit). Un'esecuzione può scrivere un report, una previsione, proposte e una notifica; le
   automazioni pianificate si riprogrammano nel fuso orario della famiglia.
-- Il motore è Claude quando `AI_PROVIDER=anthropic` e c'è una chiave; altrimenti, e sempre in modalità AI "sul
+- Il motore è il provider AI configurato quando `AI_PROVIDER=openai` (con `AI_API_URL` e `AI_MODEL`); altrimenti, e
+  sempre in modalità AI "sul
   dispositivo", un motore deterministico sul server. In modalità "cloud anonimizzato" nomi e importi vengono tolti
   (gli importi diventano percentuali).
 - Home mostra la card del report solo se l'agente ne ha scritto uno; la campanella porta a 7.3 e il pallino conta le

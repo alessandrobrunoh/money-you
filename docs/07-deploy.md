@@ -160,16 +160,43 @@ Lette da [`backend/crates/api/src/config.rs`](../backend/crates/api/src/config.r
 | `SEED_DEMO` | | `false` (`.env.example` e stack locale: `true`) | Carica catalogo e famiglia demo se il database è vuoto; riscrive le quotazioni demo a ogni avvio |
 | `JOBS_ENABLED` | | `true` | Avvia lo scheduler dei job in background in questo processo |
 | `PRICE_PROVIDER` | | `none` | Fonte delle quotazioni: `none`, `demo` (andamento deterministico), `coingecko` (rete esterna) |
-| `AI_PROVIDER` | | `mock` | Motore dell'agente: `mock` (deterministico, locale) o `anthropic` |
-| `ANTHROPIC_API_KEY` | con `AI_PROVIDER=anthropic` | — | Chiave API del provider `anthropic` |
-| `AI_MODEL` | | `claude-sonnet-5-5` | Modello usato dal provider `anthropic` |
+| `AI_PROVIDER` | | `mock` | Motore dell'agente: `mock` (deterministico, locale) o `openai` (qualsiasi API compatibile con le Chat Completions di OpenAI). Altri valori bloccano l'avvio |
+| `AI_API_URL` | con `AI_PROVIDER=openai` | — | URL base dell'API, a cui si aggiunge `/chat/completions`: `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, `http://localhost:11434/v1` (Ollama), … |
+| `AI_API_KEY` | | — | Chiave inviata come `Authorization: Bearer`. Vuota per i server locali (Ollama, LM Studio): nessun header |
+| `AI_MODEL` | con `AI_PROVIDER=openai` | — | Id del modello del provider, es. `gpt-4o-mini`, `openai/gpt-4o-mini`, `llama3.1` |
+| `AI_PRICE_INPUT_PER_MTOK`, `AI_PRICE_OUTPUT_PER_MTOK` | | `0` | Prezzi del provider in USD per milione di token, per il costo di ogni chiamata e il budget AI mensile. Con entrambi a 0 le chiamate costano 0 e il budget non le ferma mai (all'avvio compare un avviso) |
 | `SMTP_URL` | | — | Server SMTP, es. `smtps://utente:password@smtp.example.com`. Se manca le email sono solo registrate nei log e in `outbox_emails` |
 | `MAIL_FROM` | | `Money You <no-reply@money-you.app>` | Mittente delle email |
 | `RUST_LOG` | | `info,api=debug,sea_orm=warn,sqlx=warn` (immagine: `info,sea_orm=warn,sqlx=warn`) | Livelli di log (sintassi `tracing` `EnvFilter`) |
 
-Segreti: `JWT_SECRET` è l'unico obbligatorio. Sono segreti anche `ANTHROPIC_API_KEY`, `SMTP_URL` (contiene le
+Segreti: `JWT_SECRET` è l'unico obbligatorio. Sono segreti anche `AI_API_KEY`, `SMTP_URL` (contiene le
 credenziali) e la password dentro `DATABASE_URL`. Opzionali, ma con effetti all'esterno: `PRICE_PROVIDER`,
-`AI_PROVIDER`/`ANTHROPIC_API_KEY`, `SMTP_URL`.
+`AI_PROVIDER`/`AI_API_URL`, `SMTP_URL`.
+
+Esempi per l'agente, nel `.env`:
+
+```sh
+# OpenAI
+AI_PROVIDER=openai
+AI_API_URL=https://api.openai.com/v1
+AI_API_KEY=sk-...
+AI_MODEL=gpt-4o-mini
+AI_PRICE_INPUT_PER_MTOK=0.15
+AI_PRICE_OUTPUT_PER_MTOK=0.60
+
+# OpenRouter
+AI_PROVIDER=openai
+AI_API_URL=https://openrouter.ai/api/v1
+AI_API_KEY=sk-or-...
+AI_MODEL=openai/gpt-4o-mini
+
+# Ollama sulla stessa macchina (nessuna chiave, nessun costo)
+AI_PROVIDER=openai
+AI_API_URL=http://localhost:11434/v1
+AI_MODEL=llama3.1
+```
+
+I prezzi sono quelli pubblicati dal provider per il modello scelto: vanno aggiornati a mano quando cambiano.
 
 Variabili dell'immagine web: `API_UPSTREAM` (default `http://api:8080`, schema + host + porta senza path; in produzione
 `http://money-you-api:8080`) indica
@@ -289,10 +316,12 @@ Le versioni di Rust e Node sono in cima al workflow e vanno tenute allineate con
       Senza `SMTP_URL` le email restano in `outbox_emails` e nei log.
 - [ ] **Quotazioni**: `PRICE_PROVIDER=coingecko` chiama un servizio esterno (limiti di frequenza; copre le cripto);
       `demo` genera prezzi finti e non va usato con utenti reali; `none` lascia le quotazioni come sono.
-- [ ] **AI e privacy**: con `AI_PROVIDER=anthropic` i dati finanziari letti dall'agente (posizioni, saldi, piani dei
-      conti dove la persona ha `agent.use`) vengono inviati a un provider esterno. Serve una base giuridica e
-      un'informativa (GDPR), la verifica delle condizioni del provider sui dati e sulla conservazione, e il
-      controllo dei costi (`ai_usage`). Con `mock` nessun dato esce dal server.
+- [ ] **AI e privacy**: con `AI_PROVIDER=openai` i dati finanziari letti dall'agente (posizioni, saldi, piani dei
+      conti dove la persona ha `agent.use`) vengono inviati al server di `AI_API_URL`. Se è un provider esterno
+      serve una base giuridica e un'informativa (GDPR) e la verifica delle sue condizioni sui dati e sulla
+      conservazione; un server sulla propria infrastruttura (Ollama, LM Studio) tiene i dati in casa. Per il
+      controllo dei costi (`ai_usage`, budget mensile) impostare `AI_PRICE_INPUT_PER_MTOK` e
+      `AI_PRICE_OUTPUT_PER_MTOK`. Con `mock` nessun dato esce dal server.
 - [ ] **Risorse**: limiti di memoria/CPU per i container; il pool dell'API apre fino a 20 connessioni per istanza,
       quindi `max_connections` di PostgreSQL deve bastare per tutte le repliche.
 - [ ] **Log e monitoraggio**: raccolta di stdout, `RUST_LOG=info`, controllo esterno su `/api/v1/health`.

@@ -4,8 +4,8 @@
 //! weights and deviations, pick the news) and hand the engine a plain [`EngineContext`]. The engine only
 //! decides what to say and what to propose: it never touches the database and has no tool that moves money
 //! (D2/D9). Two implementations exist: the deterministic, rule-based [`MockEngine`] and
-//! [`AnthropicEngine`](super::anthropic::AnthropicEngine), which calls Claude. [`select`] picks one per call from
-//! the configuration and the person's privacy mode.
+//! [`OpenAiEngine`](super::openai::OpenAiEngine), which calls an OpenAI-compatible Chat Completions API. [`select`]
+//! picks one per call from the configuration and the person's privacy mode.
 
 use std::{future::Future, pin::Pin};
 
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    anthropic::AnthropicEngine,
+    openai::OpenAiEngine,
     parse,
     rules::{ActionSpec, NotifyChannel, NotifySpec, TriggerSpec},
 };
@@ -35,7 +35,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait AgentEngine: Send + Sync {
     /// Model label shown next to costs ("modello cloud anonimizzato").
     fn model_label(&self) -> String;
-    /// The model behind the engine, stored on each run (`agent_runs.model`): `mock` or the Claude model id.
+    /// The model behind the engine, stored on each run (`agent_runs.model`): `mock` or the configured `AI_MODEL`.
     fn model_id(&self) -> String;
     /// Cost estimate checked against the monthly budget before a run starts.
     fn estimate_run_cost(&self, req: &RunRequest) -> Decimal;
@@ -79,13 +79,15 @@ impl PrivacyMode {
     }
 }
 
-/// The engine for one call: Claude when the provider is `anthropic` with a key and the person allows the cloud,
-/// otherwise the deterministic mock.
+/// The engine for one call: the OpenAI-compatible provider when `AI_PROVIDER=openai` (with its URL and model) and
+/// the person allows the cloud, otherwise the deterministic mock.
 pub fn select(config: &Config, mode: PrivacyMode) -> Box<dyn AgentEngine> {
-    match (&config.anthropic_api_key, config.ai_provider.as_str(), mode) {
-        (_, _, PrivacyMode::OnDevice) => Box::new(MockEngine),
-        (Some(key), "anthropic", mode) => Box::new(AnthropicEngine::new(key.clone(), config.ai_model.clone(), mode)),
-        _ => Box::new(MockEngine),
+    if mode == PrivacyMode::OnDevice || config.ai_provider != "openai" {
+        return Box::new(MockEngine);
+    }
+    match OpenAiEngine::new(config, mode) {
+        Some(engine) => Box::new(engine),
+        None => Box::new(MockEngine),
     }
 }
 
@@ -1270,25 +1272,26 @@ mod tests {
     }
 
     #[test]
-    fn engine_selection_follows_provider_key_and_privacy_mode() {
+    fn engine_selection_follows_provider_config_and_privacy_mode() {
         let mut config = Config::for_tests("postgres://unused");
         let label = |c: &Config, m: &str| select(c, PrivacyMode::parse(m)).model_label();
         let id = |c: &Config, m: &str| select(c, PrivacyMode::parse(m)).model_id();
         assert_eq!(label(&config, "cloud_full"), "mock deterministico");
         assert_eq!(id(&config, "cloud_full"), "mock");
 
-        config.ai_provider = "anthropic".into();
-        // No key: the mock, whatever the mode.
+        config.ai_provider = "openai".into();
+        // No URL or model: the mock, whatever the mode.
         assert_eq!(label(&config, "cloud_full"), "mock deterministico");
 
-        config.anthropic_api_key = Some("sk-test".into());
-        config.ai_model = "claude-sonnet-5-5".into();
-        assert_eq!(label(&config, "cloud_full"), "claude-sonnet-5-5 · cloud completo");
-        assert_eq!(id(&config, "cloud_full"), "claude-sonnet-5-5");
+        // No key is fine (local servers).
+        config.ai_api_url = Some("http://localhost:11434/v1".into());
+        config.ai_model = Some("gpt-4o-mini".into());
+        assert_eq!(label(&config, "cloud_full"), "gpt-4o-mini · cloud completo");
+        assert_eq!(id(&config, "cloud_full"), "gpt-4o-mini");
         assert_eq!(id(&config, "on_device"), "mock");
-        assert_eq!(label(&config, "cloud_anonymized"), "claude-sonnet-5-5 · cloud anonimizzato");
+        assert_eq!(label(&config, "cloud_anonymized"), "gpt-4o-mini · cloud anonimizzato");
         // Unknown modes are treated as anonymized, on_device never reaches the cloud.
-        assert_eq!(label(&config, "something"), "claude-sonnet-5-5 · cloud anonimizzato");
+        assert_eq!(label(&config, "something"), "gpt-4o-mini · cloud anonimizzato");
         assert_eq!(label(&config, "on_device"), "mock deterministico");
 
         config.ai_provider = "mock".into();
