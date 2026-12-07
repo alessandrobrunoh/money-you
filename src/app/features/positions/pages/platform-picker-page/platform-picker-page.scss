@@ -10,10 +10,24 @@
   padding: 8px 4px;
 }
 
-/* "Non trovi la tua?" outlined card */
+.sheet-text {
+  margin: 0;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: -8px;
+}
+
+/* "Non trovi la tua?" outlined card: opens "Aggiungi piattaforma" */
 .not-found {
+  @include sl.button-reset;
   @include sl.state-layer;
   display: flex;
+  width: 100%;
+  text-align: start;
   align-items: center;
   gap: 14px;
   padding: 20px;

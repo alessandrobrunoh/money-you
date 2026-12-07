@@ -1,17 +1,22 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { errorMessage } from '../../../../core/api/api-error';
+import { ApiError, errorMessage } from '../../../../core/api/api-error';
 import { Badge } from '../../../../shared/ui/badge/badge';
+import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
+import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { ChipOption, ChipSet } from '../../../../shared/ui/chip/chip-set';
+import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
+import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { SearchBar } from '../../../../shared/ui/search-bar/search-bar';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
+import { PlatformSheet } from '../../components/platform-sheet/platform-sheet';
 import {
   CATALOG_FILTERS,
   CATALOG_SECTIONS,
@@ -57,6 +62,11 @@ interface VisibleSection {
     Badge,
     Callout,
     PlatformAvatar,
+    PlatformSheet,
+    BottomSheet,
+    Button,
+    IconButton,
+    Menu,
   ],
   templateUrl: './platform-picker-page.html',
   styleUrl: './platform-picker-page.scss',
@@ -82,10 +92,12 @@ export class PlatformPickerPage {
       const connection = active.get(p.id);
       const detail = connection
         ? `${KIND_LABEL[p.kind]} · ${METHOD_LABEL[connection.method]}`
-        : p.integrationMethods
-            .slice(0, 2)
-            .map((m) => METHOD_LABEL[m])
-            .join(' · ');
+        : p.custom
+          ? `${KIND_LABEL[p.kind]} · aggiunta da te`
+          : (p.integrationMethods ?? [])
+              .slice(0, 2)
+              .map((m) => METHOD_LABEL[m])
+              .join(' · ');
       return { platform: p, id: p.id, name: p.name, detail, mark: platformMark(p), connected: !!connection };
     });
   });
@@ -103,18 +115,86 @@ export class PlatformPickerPage {
 
   protected readonly connected = computed(() => this.matches().filter((p) => p.connected));
 
+  /** Standard catalogue, by kind (the platforms you added have their own section). */
   protected readonly sections = computed<VisibleSection[]>(() =>
     CATALOG_SECTIONS.map((s) => ({
       id: s.id,
       title: s.title,
-      items: this.matches().filter((p) => !p.connected && s.kinds.includes(p.platform.kind)),
+      items: this.matches().filter((p) => !p.connected && !p.platform.custom && s.kinds.includes(p.platform.kind)),
     })).filter((s) => s.items.length > 0),
   );
 
+  /** "Le tue piattaforme": added by the user, not connected. */
+  protected readonly custom = computed(() => this.matches().filter((p) => !p.connected && p.platform.custom));
+  protected readonly hasCustom = computed(() => this.positions.platforms().some((p) => p.custom));
+
   protected readonly empty = computed(() => this.positions.platformsLoaded() && this.matches().length === 0);
+  protected readonly loading = computed(() => !this.positions.platformsLoaded());
 
   protected readonly busy = signal<string | null>(null);
   protected readonly error = signal<string | null>(null);
+  /** Confirmation after adding, renaming or deleting a platform. */
+  protected readonly notice = signal<string | null>(null);
+
+  /* ───────── platforms of your own ───────── */
+  protected readonly customMenu: MenuItem<'edit' | 'delete'>[] = [
+    { value: 'edit', label: 'Rinomina o cambia tipo', icon: 'edit' },
+    { value: 'delete', label: 'Elimina', icon: 'delete', danger: true },
+  ];
+  protected readonly sheetOpen = signal(false);
+  protected readonly editing = signal<PlatformDto | null>(null);
+
+  protected add(): void {
+    this.editing.set(null);
+    this.notice.set(null);
+    this.sheetOpen.set(true);
+  }
+
+  protected onCustomMenu(action: 'edit' | 'delete', p: CatalogPlatform): void {
+    this.notice.set(null);
+    if (action === 'edit') {
+      this.editing.set(p.platform);
+      this.sheetOpen.set(true);
+    } else {
+      this.deleting.set(p.platform);
+      this.deleteError.set(null);
+      this.deleteOpen.set(true);
+    }
+  }
+
+  protected onSaved(p: PlatformDto): void {
+    this.notice.set(
+      this.editing()
+        ? `${p.name} aggiornata.`
+        : `${p.name} aggiunta: toccala per collegarla, oppure sceglila quando registri una posizione.`,
+    );
+  }
+
+  protected readonly deleteOpen = signal(false);
+  protected readonly deleting = signal<PlatformDto | null>(null);
+  protected readonly deleteBusy = signal(false);
+  protected readonly deleteError = signal<string | null>(null);
+
+  protected async confirmDelete(): Promise<void> {
+    const p = this.deleting();
+    if (!p || this.deleteBusy()) return;
+    this.deleteBusy.set(true);
+    this.deleteError.set(null);
+    try {
+      await this.positions.deletePlatform(p.id);
+      this.deleteOpen.set(false);
+      this.notice.set(`${p.name} eliminata.`);
+    } catch (err) {
+      const e = ApiError.from(err);
+      this.deleteError.set(
+        e.status === 409
+          ? `${errorMessage(e)} Sposta prima le posizioni su un'altra piattaforma e scollega ${p.name} da Collegamenti.`
+          : errorMessage(e),
+      );
+    } finally {
+      this.deleteBusy.set(false);
+    }
+  }
 
   /** Records the connection (no credentials in v1) and goes back to 3.1. */
   protected async connect(p: CatalogPlatform): Promise<void> {

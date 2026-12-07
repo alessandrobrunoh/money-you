@@ -7,6 +7,7 @@ import { PortfolioStore } from '../../../core/data/portfolio-store';
 import {
   ConnectionDto,
   CreateHoldingBody,
+  CreatePlatformBody,
   CreateTransactionBody,
   CsvImportBody,
   ImportDto,
@@ -17,6 +18,7 @@ import {
   TransactionDto,
   TransactionPageDto,
   UpdateHoldingBody,
+  UpdatePlatformBody,
 } from './positions.dto';
 
 /** PSD2 consents last 180 days. */
@@ -56,6 +58,34 @@ export class PositionsApi {
     this.connectionsRes.reload();
   }
 
+  /* ───────── platforms (standard catalogue + the user's own) ───────── */
+
+  /** Adds a platform of your own. A name already in use answers 409. */
+  async createPlatform(body: CreatePlatformBody): Promise<PlatformDto> {
+    const p = await this.client.post<PlatformDto>('/platforms', { ...body, name: body.name.trim() });
+    this.platformsRes.reload();
+    return p;
+  }
+
+  /** Renames, retypes or recolours a platform you added. */
+  async updatePlatform(id: string, body: UpdatePlatformBody): Promise<PlatformDto> {
+    const p = await this.client.patch<PlatformDto>(`/platforms/${id}`, {
+      ...body,
+      ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+    });
+    this.platformsRes.reload();
+    // holdings and connections embed the platform: refresh its name there too
+    this.store.reload();
+    this.reloadConnections();
+    return p;
+  }
+
+  /** Deletes a platform you added; 409 while positions or connections use it. */
+  async deletePlatform(id: string): Promise<void> {
+    await this.client.delete(`/platforms/${id}`);
+    this.platformsRes.reload();
+  }
+
   private path(suffix: string): string {
     const id = this.accountId();
     if (!id) throw new Error('No active account');
@@ -67,7 +97,7 @@ export class PositionsApi {
   /** Connects a catalogue platform with its first integration method, or reactivates a disconnected one. */
   async connect(platform: PlatformDto): Promise<ConnectionDto> {
     const old = this.connections().find((c) => c.platformId === platform.id && c.status === 'disconnected');
-    const method = old?.method ?? platform.integrationMethods[0] ?? 'manual';
+    const method = old?.method ?? platform.integrationMethods?.[0] ?? 'manual';
     const consentExpiresAt = method === 'psd2' ? consentExpiry() : undefined;
     const result = old
       ? await this.client.patch<ConnectionDto>(this.path(`/connections/${old.id}`), {

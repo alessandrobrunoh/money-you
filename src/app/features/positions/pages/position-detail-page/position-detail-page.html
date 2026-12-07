@@ -9,7 +9,7 @@
       #moveMenu
       [anchor]="moreButton()"
       [items]="platformItems()"
-      [selected]="p.platform?.id"
+      [selected]="p.platform?.id ?? 'none'"
       align="end"
       label="Sposta su"
       (itemSelect)="move($event.value)"
@@ -80,6 +80,25 @@
         <button
           mu-list-item
           type="button"
+          [headline]="platformLabel()"
+          supporting="Dove tieni questa posizione"
+          chevron
+          [disabled]="busy()"
+          (click)="platformMenu.toggle()"
+        >
+          <mu-platform-avatar leading [mark]="platformMark()" [label]="platformLabel()" />
+          <span overline class="overline">Si trova su</span>
+        </button>
+      } @else {
+        <mu-list-item [headline]="platformLabel()">
+          <mu-platform-avatar leading [mark]="platformMark()" [label]="platformLabel()" />
+          <span overline class="overline">Si trova su</span>
+        </mu-list-item>
+      }
+      @if (canWrite()) {
+        <button
+          mu-list-item
+          type="button"
           [headline]="categoryLabel()"
           supporting="Il gruppo dell'allocazione in cui conta"
           chevron
@@ -96,6 +115,13 @@
         </mu-list-item>
       }
     </mu-list>
+    <mu-menu
+      #platformMenu
+      [items]="platformItems()"
+      [selected]="p.platform?.id ?? 'none'"
+      label="Si trova su"
+      (itemSelect)="move($event.value)"
+    />
     <mu-menu
       #categoryMenu
       [items]="categoryItems()"
@@ -179,6 +205,7 @@
   </mu-bottom-sheet>
 
   <mu-category-sheet [(open)]="newCategoryOpen" (saved)="setCategory($event.id)" />
+  <mu-platform-sheet [(open)]="newPlatformOpen" (saved)="move($event.id)" />
 
   <mu-bottom-sheet [(open)]="deleteOpen" title="Elimina posizione">
     <p class="mu-body-m mu-text-variant sheet-text">

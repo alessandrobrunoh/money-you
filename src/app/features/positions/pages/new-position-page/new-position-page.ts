@@ -26,6 +26,7 @@ import { SectionHeader } from '../../../../shared/ui/section-header/section-head
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
+import { PlatformSheet } from '../../components/platform-sheet/platform-sheet';
 import { fieldDate, isoDay, parseFieldDate } from '../../data/dates';
 import { TYPE_LABELS, instrumentInitials, instrumentNote, instrumentType } from '../../data/instruments';
 import { parseItNumber, toFieldText } from '../../data/parse-number';
@@ -41,7 +42,7 @@ import {
 } from '../../data/tax-rules';
 import { KIND_LABEL, METHOD_LABEL, NO_PLATFORM, PlatformMark, platformMark } from '../../data/platforms';
 import { PositionsApi } from '../../data/positions-api';
-import { InstrumentDto, PlatformDto } from '../../data/positions.dto';
+import { InstrumentDto, PlatformDto, PlatformKindDto } from '../../data/positions.dto';
 
 type Operation = 'buy' | 'sell' | 'pac' | 'gift';
 /** Positions without a catalogue instrument ("aggiungila a mano"). */
@@ -71,6 +72,8 @@ const TOBIN_TAX = 0.001;
 
 /** Menu value of "Nuova categoria…". */
 const NEW_CATEGORY = '__new__';
+/** Menu value of "Aggiungi piattaforma…". */
+const NEW_PLATFORM = '__new_platform__';
 
 /** 3.6 Nuova posizione — last step: operation details and the computed cost of the trade. */
 @Component({
@@ -95,6 +98,7 @@ const NEW_CATEGORY = '__new__';
     BottomActions,
     Button,
     CategorySheet,
+    PlatformSheet,
   ],
   templateUrl: './new-position-page.html',
   styleUrl: './new-position-page.scss',
@@ -138,19 +142,23 @@ export class NewPositionPage {
 
   /* ───────── venue ───────── */
 
-  /** Connected platforms first, then the platforms already holding positions, then the rest of the catalogue. */
+  /**
+   * Connected platforms first, then the platforms already holding positions, then the ones you added, then the rest
+   * of the catalogue.
+   */
   protected readonly venues = computed<Venue[]>(() => {
     const connections = new Map(this.positions.activeConnections().map((c) => [c.platformId, c]));
     const held = new Set(this.store.holdings().map((h) => h.platform?.id));
-    const rank = (p: PlatformDto) => (connections.has(p.id) ? 0 : held.has(p.id) ? 1 : 2);
+    const rank = (p: PlatformDto) => (connections.has(p.id) ? 0 : held.has(p.id) ? 1 : p.custom ? 2 : 3);
     const list = [...this.positions.platforms()]
       .sort((a, b) => rank(a) - rank(b))
       .map((p) => {
         const c = connections.get(p.id);
+        const kind = KIND_LABEL[p.kind] ?? KIND_LABEL.other;
         return {
           id: p.id,
           name: p.name,
-          detail: c ? `${KIND_LABEL[p.kind]} · ${METHOD_LABEL[c.method]}` : KIND_LABEL[p.kind],
+          detail: c ? `${kind} · ${METHOD_LABEL[c.method]}` : p.custom ? `${kind} · aggiunta da te` : kind,
           mark: platformMark(p, !!c),
           kind: p.kind,
           connectionId: c?.id ?? null,
@@ -159,8 +167,18 @@ export class NewPositionPage {
     return this.manual() ? [...list, NO_VENUE] : list;
   });
 
-  protected readonly venueId = linkedSignal(() => {
-    const venues = this.venues();
+  /** Set once the user picks a platform: later reloads of the list keep it. */
+  private readonly venuePicked = signal(false);
+
+  protected readonly venueId = linkedSignal<Venue[], string>({
+    source: this.venues,
+    computation: (venues, previous) =>
+      previous && this.venuePicked() && venues.some((v) => v.id === previous.value)
+        ? previous.value
+        : this.defaultVenue(venues),
+  });
+
+  private defaultVenue(venues: Venue[]): string {
     const wanted = this.platformId();
     if (wanted && venues.some((v) => v.id === wanted)) return wanted;
     const i = this.instrument();
@@ -178,11 +196,32 @@ export class NewPositionPage {
       venues[0]?.id ??
       ''
     );
-  });
+  }
   protected readonly venue = computed(() => this.venues().find((v) => v.id === this.venueId()) ?? null);
-  protected readonly venueItems = computed<MenuItem<string>[]>(() =>
-    this.venues().map((v) => ({ value: v.id, label: v.name, meta: v.detail })),
+  protected readonly venueItems = computed<MenuItem<string>[]>(() => [
+    ...this.venues().map((v) => ({ value: v.id, label: v.name, meta: v.detail })),
+    ...(this.canWrite() ? [{ value: NEW_PLATFORM, label: 'Aggiungi piattaforma…', icon: 'add' }] : []),
+  ]);
+
+  protected readonly newPlatformOpen = signal(false);
+  /** Type proposed for a new platform: a bank for cash and deposits, an exchange for crypto, a broker otherwise. */
+  protected readonly newPlatformKind = computed<PlatformKindDto>(() =>
+    this.manual() ? (this.manualKind() === 'manual' ? 'other' : 'bank') : this.instrument()?.kind === 'crypto' ? 'exchange' : 'broker',
   );
+
+  protected pickVenue(value: string): void {
+    if (value === NEW_PLATFORM) {
+      this.newPlatformOpen.set(true);
+      return;
+    }
+    this.venuePicked.set(true);
+    this.venueId.set(value);
+  }
+
+  protected onPlatformCreated(p: PlatformDto): void {
+    this.venuePicked.set(true);
+    this.venueId.set(p.id);
+  }
 
   /** Open position on the same instrument and platform: the operation is recorded on it. */
   protected readonly existing = computed<HoldingDto | null>(() => {

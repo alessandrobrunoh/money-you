@@ -38,9 +38,12 @@ import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { MuTone } from '../../../../shared/ui/tone/tone';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
+import { PlatformSheet } from '../../components/platform-sheet/platform-sheet';
 import { relativeTime, shortDate } from '../../data/dates';
 import { formatQty, holdingHeroLine, holdingUnit, unitPriceText } from '../../data/holdings';
 import { parseItNumber, toFieldText } from '../../data/parse-number';
+import { KIND_LABEL, NO_PLATFORM, platformMark } from '../../data/platforms';
 import { ChartRange, buildSeries, effectiveTransactions, rangeStart } from '../../data/position-history';
 import { PositionsApi } from '../../data/positions-api';
 import { HoldingDetailDto, PriceSeriesDto, TransactionDto, TxKind } from '../../data/positions.dto';
@@ -94,6 +97,8 @@ const TX_VIEW: Record<TxKind, { kind: EventKind; title: string; sign: 1 | -1 }> 
 
 /** Menu value of "Nuova categoria…". */
 const NEW_CATEGORY = '__new__';
+/** Menu value of "Aggiungi piattaforma…". */
+const NEW_PLATFORM = '__new_platform__';
 
 const SOURCE_LABEL: Record<string, string> = {
   manual: 'manuale',
@@ -136,6 +141,8 @@ const RANGE_LABELS: Record<ChartRange, string> = {
     BottomSheet,
     TextField,
     CategorySheet,
+    PlatformAvatar,
+    PlatformSheet,
   ],
   templateUrl: './position-detail-page.html',
   styleUrl: './position-detail-page.scss',
@@ -441,9 +448,22 @@ export class PositionDetailPage {
   /** The "more" button also anchors the "Sposta su" menu. */
   protected readonly moreButton = viewChild('more', { read: ElementRef<HTMLElement> });
 
-  protected readonly platformItems = computed<MenuItem<string>[]>(() =>
-    this.positions.platforms().map((p) => ({ value: p.id, label: p.name })),
-  );
+  /** Standard and custom platforms, "Nessuna piattaforma" and "Aggiungi piattaforma…". */
+  protected readonly platformItems = computed<MenuItem<string>[]>(() => [
+    ...this.positions.platforms().map((p) => ({
+      value: p.id,
+      label: p.name,
+      meta: p.custom ? 'Aggiunta da te' : (KIND_LABEL[p.kind] ?? ''),
+    })),
+    { value: NO_PLATFORM.id, label: 'Nessuna piattaforma', meta: 'A casa, in cassaforte, altrove' },
+    ...(this.canWrite() ? [{ value: NEW_PLATFORM, label: 'Aggiungi piattaforma…', icon: 'add' }] : []),
+  ]);
+  protected readonly platformLabel = computed(() => this.position()?.platform?.name ?? 'Nessuna piattaforma');
+  protected readonly platformMark = computed(() => {
+    const p = this.position()?.platform;
+    return p ? platformMark(p) : platformMark(NO_PLATFORM);
+  });
+  protected readonly newPlatformOpen = signal(false);
 
   protected onMenu(action: string, moveMenu: Menu): void {
     if (action === 'move') moveMenu.open.set(true);
@@ -451,10 +471,16 @@ export class PositionDetailPage {
     else if (action === 'delete') this.deleteOpen.set(true);
   }
 
+  /** Moves the position to another platform (or none, or one just added). */
   protected async move(platformId: string): Promise<void> {
+    if (platformId === NEW_PLATFORM) {
+      this.newPlatformOpen.set(true);
+      return;
+    }
     const p = this.position();
-    if (!p || platformId === p.platform?.id) return;
-    if (await this.run(() => this.positions.updateHolding(p.id, { platformId }))) this.reload();
+    const target = platformId === NO_PLATFORM.id ? null : platformId;
+    if (!p || target === (p.platform?.id ?? null)) return;
+    if (await this.run(() => this.positions.updateHolding(p.id, { platformId: target }))) this.reload();
   }
 
   /** Downloads the transactions as a CSV file. */

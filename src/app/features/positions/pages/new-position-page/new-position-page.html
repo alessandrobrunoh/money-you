@@ -58,7 +58,7 @@
     [items]="venueItems()"
     [selected]="venueId()"
     [label]="manual() ? 'Si trova su' : 'Comprato su'"
-    (itemSelect)="venueId.set($event.value)"
+    (itemSelect)="pickVenue($event.value)"
   />
   <mu-menu #categoryMenu [items]="categoryItems()" [selected]="categoryId()" label="Categoria" (itemSelect)="pickCategory($event.value)" />
 
@@ -117,3 +117,4 @@
 </mu-bottom-actions>
 
 <mu-category-sheet [(open)]="newCategoryOpen" (saved)="onCategoryCreated($event)" />
+<mu-platform-sheet [(open)]="newPlatformOpen" [defaultKind]="newPlatformKind()" (saved)="onPlatformCreated($event)" />

@@ -1,4 +1,4 @@
-<mu-top-app-bar variant="large" titleSize="m" title="Da dove arrivano?" subtitle="Oltre 400 istituti integrati" />
+<mu-top-app-bar variant="large" titleSize="m" title="Da dove arrivano?" subtitle="Scegli dal catalogo o aggiungi la tua" />
 
 <mu-page [gap]="12">
   <mu-search-bar placeholder="Cerca banca, broker, exchange…" [(value)]="query" />
@@ -6,6 +6,12 @@
 
   @if (error(); as message) {
     <mu-callout tone="error" icon="error" role="alert">{{ message }}</mu-callout>
+  }
+  @if (notice(); as message) {
+    <mu-callout tone="success" icon="check_circle" role="status">{{ message }}</mu-callout>
+  }
+  @if (loading()) {
+    <p class="empty mu-body-m mu-text-variant" role="status">Caricamento delle piattaforme…</p>
   }
 
   @if (connected().length) {
@@ -16,6 +22,55 @@
           <mu-platform-avatar leading [mark]="p.mark" [label]="p.name" />
           <mu-badge trailing tone="success">Attivo</mu-badge>
         </a>
+      }
+    </mu-list>
+  }
+
+  @if (custom().length || (canWrite() && !hasCustom() && !query())) {
+    <mu-section-header
+      title="Le tue piattaforme"
+      [count]="custom().length || undefined"
+      [action]="canWrite() ? 'Aggiungi' : ''"
+      (actionClick)="add()"
+    />
+    <mu-list>
+      @for (p of custom(); track p.id) {
+        <mu-list-item [headline]="p.name" [supporting]="p.detail">
+          <mu-platform-avatar leading [mark]="p.mark" [label]="p.name" />
+          @if (canWrite()) {
+            <span trailing class="row-actions">
+              <button
+                mu-button="tonal"
+                size="s"
+                type="button"
+                [disabled]="busy() !== null"
+                [attr.aria-busy]="busy() === p.id"
+                (click)="connect(p)"
+              >
+                Collega
+              </button>
+              <button
+                mu-icon-button
+                type="button"
+                icon="more_vert"
+                [size]="40"
+                [label]="'Altre azioni per ' + p.name"
+                (click)="customMenuRef.toggle()"
+              ></button>
+              <mu-menu
+                #customMenuRef
+                [items]="customMenu"
+                align="end"
+                [label]="'Azioni per ' + p.name"
+                (itemSelect)="onCustomMenu($event.value, p)"
+              />
+            </span>
+          }
+        </mu-list-item>
+      } @empty {
+        <button mu-list-item type="button" headline="Nessuna ancora" supporting="Aggiungi una banca, un broker o un posto che non è nel catalogo" (click)="add()">
+          <mu-list-icon leading icon="add" tone="primary" />
+        </button>
       }
     </mu-list>
   }
@@ -51,12 +106,34 @@
   }
 
   @if (canWrite()) {
-    <a class="not-found" routerLink="/positions/new">
+    <button type="button" class="not-found" (click)="add()">
       <mu-list-icon icon="add" tone="primary" [size]="44" [iconSize]="22" />
       <span class="not-found-text">
         <span class="mu-title-m">Non trovi la tua?</span>
-        <span class="mu-body-s mu-text-variant">Aggiungila a mano: nome, tipo, valuta</span>
+        <span class="mu-body-s mu-text-variant">Aggiungila tu: nome e tipo, poi la scegli per le tue posizioni</span>
       </span>
-    </a>
+    </button>
   }
 </mu-page>
+
+<mu-platform-sheet [(open)]="sheetOpen" [platform]="editing()" (saved)="onSaved($event)" />
+
+<mu-bottom-sheet [(open)]="deleteOpen" [title]="'Eliminare ' + (deleting()?.name ?? '') + '?'">
+  <p class="sheet-text mu-body-m mu-text-variant">
+    {{ deleting()?.name }} sparisce dall'elenco delle piattaforme. Si può eliminare solo se nessuna posizione e nessun
+    collegamento la usano.
+  </p>
+  @if (deleteError(); as message) {
+    <mu-callout tone="error" variant="plain" icon="error" role="alert">{{ message }}</mu-callout>
+  }
+  <ng-container actions>
+    <button mu-button="outlined" size="m" type="button" (click)="deleteOpen.set(false)">
+      {{ deleteError() ? 'Chiudi' : 'Annulla' }}
+    </button>
+    @if (!deleteError()) {
+      <button mu-button="danger" size="m" type="button" icon="delete" [disabled]="deleteBusy()" (click)="confirmDelete()">
+        {{ deleteBusy() ? 'Elimino…' : 'Elimina' }}
+      </button>
+    }
+  </ng-container>
+</mu-bottom-sheet>

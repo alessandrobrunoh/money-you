@@ -42,6 +42,27 @@ export const KIND_LABEL: Record<PlatformKindDto, string> = {
   other: 'Altro',
 };
 
+/** Kinds offered when adding a platform of your own, with what each one is for. */
+export const PLATFORM_KIND_OPTIONS: readonly { value: PlatformKindDto; icon: string; description: string }[] = [
+  { value: 'bank', icon: 'account_balance', description: 'Conti, carte, depositi' },
+  { value: 'broker', icon: 'candlestick_chart', description: 'Azioni, ETF, fondi' },
+  { value: 'exchange', icon: 'currency_exchange', description: 'Compravendita di crypto' },
+  { value: 'wallet', icon: 'wallet', description: 'Crypto custodite da te' },
+  { value: 'pension', icon: 'elderly', description: 'Fondi pensione' },
+  { value: 'other', icon: 'category', description: 'Tutto il resto' },
+];
+
+/** Badge colours offered for a platform of your own (tone names, as the catalogue uses). */
+export const PLATFORM_COLORS: readonly { value: MuTone; label: string }[] = [
+  { value: 'primary', label: 'Viola' },
+  { value: 'tertiary', label: 'Prugna' },
+  { value: 'secondary', label: 'Ardesia' },
+  { value: 'success', label: 'Verde' },
+  { value: 'warning', label: 'Ambra' },
+  { value: 'error', label: 'Rosso' },
+  { value: 'inverse', label: 'Nero' },
+];
+
 /** Short label of an integration method (catalogue subtitles). */
 export const METHOD_LABEL: Record<ConnectionMethod, string> = {
   api_key: 'API sola lettura',
@@ -93,13 +114,27 @@ function toneOf(color: string): MuTone {
   return (TONES as readonly string[]).includes(color) ? (color as MuTone) : 'primary';
 }
 
-/** Logo placeholder of a catalogue platform. `filled` = strong background (holdings groups, connected cards). */
-export function platformMark(p: Pick<PlatformDto, 'slug' | 'initials' | 'color'>, filled = false): PlatformMark {
-  const hash = [...p.slug].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+/** "Banca Sella" → "BS", "N26" → "N2". */
+function initialsOf(name: string | undefined): string {
+  const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
+  const text = words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? '?').slice(0, 2);
+  return text.toUpperCase();
+}
+
+/**
+ * Logo placeholder of a platform. `filled` = strong background (holdings groups, connected cards). Platforms added by
+ * the user may come without slug or initials: the id and the name stand in.
+ */
+export function platformMark(
+  p: Pick<PlatformDto, 'slug' | 'initials' | 'color'> & { id?: string; name?: string },
+  filled = false,
+): PlatformMark {
+  const slug = p.slug || p.id || p.name || '';
+  const hash = [...slug].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
   const tone = toneOf(p.color);
   return {
-    initials: p.initials,
-    shape: SHAPES[p.slug] ?? FALLBACK_SHAPES[hash % FALLBACK_SHAPES.length],
+    initials: p.initials || initialsOf(p.name),
+    shape: SHAPES[slug] ?? FALLBACK_SHAPES[hash % FALLBACK_SHAPES.length],
     tone,
     filled: filled && tone !== 'inverse',
   };

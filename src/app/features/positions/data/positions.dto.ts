@@ -34,7 +34,20 @@ export interface PlatformDto {
   initials: string;
   /** Tone name: `primary`, `secondary`, `tertiary`, `warning`, `inverse`. */
   color: string;
+  /** Added by the user (`POST /platforms`): it can be renamed and deleted. Standard catalogue rows are `false`. */
+  custom: boolean;
 }
+
+/** Body of `POST /platforms`. */
+export interface CreatePlatformBody {
+  name: string;
+  kind: PlatformKindDto;
+  /** Tone name, see {@link PlatformDto.color}. */
+  color?: string;
+}
+
+/** Body of `PATCH /platforms/{id}` (custom platforms only). */
+export type UpdatePlatformBody = Partial<CreatePlatformBody>;
 
 export interface ConnectionDto {
   id: string;
