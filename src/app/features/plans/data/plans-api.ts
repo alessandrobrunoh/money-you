@@ -4,6 +4,7 @@ import { ApiClient, api } from '../../../core/api/api-client';
 import { ApiError } from '../../../core/api/api-error';
 import { SessionService } from '../../../core/auth/session';
 import {
+  AssetCategoryDto,
   BudgetMonthDto,
   InstrumentDto,
   PlanDetailDto,
@@ -105,6 +106,23 @@ export function instrumentsResource() {
   return httpResource<InstrumentDto[]>(() => api('/instruments?limit=100'));
 }
 
+/** Instruments matching `query()` (name, ticker or ISIN); nothing is fetched under two characters. */
+export function instrumentSearchResource(query: () => string) {
+  return httpResource<InstrumentDto[]>(() => {
+    const q = query().trim();
+    return q.length >= 2 ? api(`/instruments?q=${encodeURIComponent(q)}&limit=8`) : undefined;
+  });
+}
+
+/** Asset categories of the active account, with their role. */
+export function categoriesResource() {
+  const account = accountId();
+  return httpResource<AssetCategoryDto[]>(() => {
+    const a = account();
+    return a ? api(`/accounts/${a}/categories`) : undefined;
+  });
+}
+
 /** Plan and monthly-run commands. Every method throws {@link ApiError}. */
 @Injectable({ providedIn: 'root' })
 export class PlansApi {
@@ -115,6 +133,19 @@ export class PlansApi {
     body: { basedOnId?: string | null; name?: string; monthlyAmount?: number; tolerancePts?: number; effectiveFrom?: string | null },
   ): Promise<PlanDetailDto> {
     return this.client.post<PlanDetailDto>(`/accounts/${accountId}/plans`, body);
+  }
+
+  /** Draft changes; the items must still fit a new `monthlyAmount`. */
+  updateDraft(accountId: string, planId: string, body: { name?: string; monthlyAmount?: number }): Promise<PlanDetailDto> {
+    return this.client.patch<PlanDetailDto>(`/accounts/${accountId}/plans/${planId}`, body);
+  }
+
+  /** A new asset category (a preset that needs bonds on an account without a bond category). */
+  createCategory(
+    accountId: string,
+    body: { key: string; label: string; color: string; role: string },
+  ): Promise<AssetCategoryDto> {
+    return this.client.post<AssetCategoryDto>(`/accounts/${accountId}/categories`, body);
   }
 
   putItems(accountId: string, planId: string, items: PlanItemInput[]): Promise<PlanDetailDto> {

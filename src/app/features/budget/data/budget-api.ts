@@ -5,6 +5,8 @@ import { SessionService } from '../../../core/auth/session';
 import {
   BudgetCategoryDto,
   BudgetSummaryDto,
+  ExpenseDto,
+  ExpenseInput,
   LoanDetailDto,
   LoanDto,
   LoanScheduleDto,
@@ -15,7 +17,7 @@ import {
 import { currentMonthKey } from './budget-format';
 
 /** The shared reads of the area, enabled per screen with {@link BudgetApi.use}. */
-export type BudgetRead = 'budget' | 'recurring' | 'loans' | 'taxes';
+export type BudgetRead = 'budget' | 'expenses' | 'recurring' | 'loans' | 'taxes';
 
 /**
  * Budget, recurring costs, loans and taxes of the active account (5.1–5.6). Reads are `httpResource`s keyed on the
@@ -37,6 +39,7 @@ export class BudgetApi {
   /** Which reads a screen has asked for: a resource only fetches once some screen {@link use}s it. */
   private readonly wanted: Record<BudgetRead, WritableSignal<boolean>> = {
     budget: signal(false),
+    expenses: signal(false),
     recurring: signal(false),
     loans: signal(false),
     taxes: signal(false),
@@ -45,6 +48,11 @@ export class BudgetApi {
   private readonly budgetRes = httpResource<BudgetSummaryDto>(() => {
     const id = this.wanted.budget() ? this.accountId() : null;
     return id ? api(`/accounts/${id}/budget/${this.month}`) : undefined;
+  });
+  /** This month's expenses, newest first. */
+  private readonly expensesRes = httpResource<ExpenseDto[]>(() => {
+    const id = this.wanted.expenses() ? this.accountId() : null;
+    return id ? { url: api(`/accounts/${id}/expenses`), params: { month: this.month } } : undefined;
   });
   private readonly recurringRes = httpResource<RecurringCostDto[]>(() => {
     const id = this.wanted.recurring() ? this.accountId() : null;
@@ -61,7 +69,13 @@ export class BudgetApi {
 
   /** Called by a screen (constructor) for the reads it shows; already loaded data is reloaded to stay fresh. */
   use(...keys: BudgetRead[]): void {
-    const res = { budget: this.budgetRes, recurring: this.recurringRes, loans: this.loansRes, taxes: this.taxesRes };
+    const res = {
+      budget: this.budgetRes,
+      expenses: this.expensesRes,
+      recurring: this.recurringRes,
+      loans: this.loansRes,
+      taxes: this.taxesRes,
+    };
     for (const key of keys) {
       if (this.wanted[key]()) res[key].reload();
       else this.wanted[key].set(true);
@@ -71,6 +85,12 @@ export class BudgetApi {
   readonly budget = computed(() => (this.budgetRes.hasValue() ? this.budgetRes.value() : null));
   readonly budgetLoading = computed(() => this.budgetRes.isLoading());
   readonly budgetError = computed(() => this.budgetRes.error() ?? null);
+  readonly reloadBudget = () => this.budgetRes.reload();
+
+  readonly expenses = computed(() => (this.expensesRes.hasValue() ? this.expensesRes.value() : []));
+  readonly expensesLoaded = computed(() => this.expensesRes.hasValue());
+  readonly expensesError = computed(() => this.expensesRes.error() ?? null);
+  readonly reloadExpenses = () => this.expensesRes.reload();
 
   readonly recurring = computed(() => (this.recurringRes.hasValue() ? this.recurringRes.value() : []));
   readonly recurringLoading = computed(() => this.recurringRes.isLoading());
@@ -103,6 +123,33 @@ export class BudgetApi {
     } finally {
       this.budgetRes.reload();
     }
+  }
+
+  /** Records an expense; the month summary and the list are reloaded. */
+  async createExpense(input: ExpenseInput): Promise<ExpenseDto> {
+    const id = this.requireAccount();
+    const created = await this.client.post<ExpenseDto>(`/accounts/${id}/expenses`, input);
+    this.reloadSpending();
+    return created;
+  }
+
+  async updateExpense(expenseId: string, input: Partial<ExpenseInput>): Promise<ExpenseDto> {
+    const id = this.requireAccount();
+    const updated = await this.client.patch<ExpenseDto>(`/accounts/${id}/expenses/${expenseId}`, input);
+    this.reloadSpending();
+    return updated;
+  }
+
+  async deleteExpense(expenseId: string): Promise<void> {
+    const id = this.requireAccount();
+    await this.client.delete(`/accounts/${id}/expenses/${expenseId}`);
+    this.reloadSpending();
+  }
+
+  /** Expenses feed the month's spending: reload both (the list only once a screen asked for it). */
+  private reloadSpending(): void {
+    this.budgetRes.reload();
+    if (this.wanted.expenses()) this.expensesRes.reload();
   }
 
   async createRecurring(input: RecurringCostInput): Promise<void> {

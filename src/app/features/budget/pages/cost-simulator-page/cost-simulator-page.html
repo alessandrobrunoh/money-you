@@ -1,19 +1,21 @@
 @let r = result();
 
-<mu-top-app-bar variant="large" title="Simulatore costi">
+<mu-top-app-bar variant="large" title="Simulatore costi" subtitle="Quanto ti costano davvero costi e tasse" backLink="/costs">
   <button mu-icon-button icon="restart_alt" label="Ripristina valori" (click)="reset()"></button>
 </mu-top-app-bar>
 
 <mu-page>
   <mu-card tone="primary" [radius]="36" [padding]="22" [gap]="12">
-    <span class="mu-title-s">Tra {{ inputs().years }} {{ inputs().years === 1 ? 'anno' : 'anni' }}</span>
+    <span class="mu-title-s">
+      Tra {{ inputs().years }} {{ inputs().years === 1 ? 'anno' : 'anni' }}{{ real() ? ', in euro di oggi' : '' }}
+    </span>
     <div class="results" aria-live="polite">
       <div class="result">
         <span class="mu-body-s">Senza costi</span>
         <span class="result-value muted">{{ r.gross | euro }}</span>
       </div>
       <div class="result">
-        <span class="mu-body-s">Netto reale</span>
+        <span class="mu-body-s">Al netto di costi e tasse</span>
         <span class="result-value">{{ r.net | euro }}</span>
       </div>
     </div>
@@ -21,16 +23,16 @@
       [height]="120"
       [series]="series()"
       [labels]="r.axisLabels"
-      labelColor="rgb(33 0 93 / 67%)"
+      labelColor="color-mix(in srgb, var(--mu-on-primary-container) 67%, transparent)"
       [ariaLabel]="'Proiezione: lordo ' + (r.gross | euro) + ', netto ' + (r.net | euro)"
     />
     <mu-legend orientation="horizontal" marker="line" textColor="var(--mu-on-primary-container)" [items]="legend" />
   </mu-card>
 
-  <mu-card tone="error" [radius]="28" direction="row" align="center" [gap]="12">
+  <mu-card tone="high" [radius]="28" direction="row" align="center" [gap]="12">
     <div class="loss-text">
       <span class="mu-title-s">Costi e tasse ti costano</span>
-      <span class="mu-body-s">{{ subscriptionsNote() }}</span>
+      <span class="mu-body-s mu-text-variant">{{ subscriptionsNote() }}</span>
     </div>
     <span class="loss-value">{{ -r.loss | euro }}</span>
   </mu-card>
@@ -41,6 +43,13 @@
     <mu-text-field label="Rendimento lordo" inputmode="decimal" strong [(value)]="fields.rate" (blurred)="normalize('rate')" />
     <mu-text-field label="Orizzonte" inputmode="numeric" strong [(value)]="fields.years" (blurred)="normalize('years')" />
   </div>
+
+  <mu-list>
+    <mu-list-item [headline]="realLabel" supporting="L'inflazione non è un costo: cambia solo quanto valgono gli euro di domani">
+      <mu-list-icon leading icon="shopping_basket" shape="gem" />
+      <mu-switch trailing [label]="realLabel" [(checked)]="real" />
+    </mu-list-item>
+  </mu-list>
 
   <mu-section-header title="Costi inclusi" />
   <mu-list>
@@ -57,7 +66,7 @@
   </mu-list>
 
   @if (scenarios().length) {
-    <mu-section-header title="Se cambi qualcosa" />
+    <mu-section-header title="Se cambi qualcosa" subtitle="Prova uno scenario: il risultato in alto si aggiorna" />
     <mu-list>
       @for (s of scenarios(); track s.id) {
         <mu-list-item
@@ -73,7 +82,3 @@
     </mu-list>
   }
 </mu-page>
-
-<mu-bottom-actions>
-  <a mu-button size="l" full routerLink="/plans/monthly">Applica scenari al piano mensile</a>
-</mu-bottom-actions>

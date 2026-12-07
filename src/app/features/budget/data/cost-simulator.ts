@@ -8,7 +8,8 @@ import { ShapeName } from '../../../shared/ui/shape/shape-paths';
  *
  * Model: monthly compounding with the contribution at the start of each month. Percentage costs (TER, stamp duty)
  * lower the monthly return; fixed monthly costs (broker fees, subscriptions) are taken out of the contribution;
- * the capital gains tax is paid on the gain at redemption; inflation turns the result into today's euros.
+ * the capital gains tax is paid on the gain at redemption. Inflation is not a cost: on request every value is shown
+ * in today's euros.
  */
 
 export interface SimInputs {
@@ -48,7 +49,7 @@ export interface CostParams {
   readonly cash: number;
 }
 
-export type CostId = 'ter' | 'broker' | 'subs' | 'bollo' | 'tax' | 'inflation';
+export type CostId = 'ter' | 'broker' | 'subs' | 'bollo' | 'tax';
 export type ScenarioId = 'cheaper-etf' | 'cut-subs' | 'zero-pac' | 'deposit';
 
 export interface IncludedCost {
@@ -72,7 +73,10 @@ export interface Scenario {
 /** The costs that apply to this account (fixed costs that are zero are left out). */
 export function includedCosts(p: CostParams): IncludedCost[] {
   const costs: IncludedCost[] = [];
-  if (p.terPct > 0) costs.push({ id: 'ter', label: 'TER ETF', valueLabel: `${formatPercent(p.terPct, { decimals: 2 })} / anno` });
+  if (p.terPct > 0) {
+    // Fund costs over the whole portfolio, so lower than the funds' own average TER shown in 5.5.
+    costs.push({ id: 'ter', label: 'TER ETF, sul patrimonio', valueLabel: `${formatPercent(p.terPct, { decimals: 2 })} / anno` });
+  }
   if (p.brokerMonthly > 0) {
     costs.push({ id: 'broker', label: 'Commissioni broker', valueLabel: `${formatEuro(p.brokerMonthly, { decimals: 2 })} / mese` });
   }
@@ -82,10 +86,12 @@ export function includedCosts(p: CostParams): IncludedCost[] {
   costs.push(
     { id: 'bollo', label: 'Bollo', valueLabel: `${formatPercent(p.stampPct, { decimals: 2 })} / anno` },
     { id: 'tax', label: 'Tasse sul guadagno', valueLabel: `${GAINS_TAX_PCT}% al riscatto` },
-    { id: 'inflation', label: 'Inflazione', valueLabel: `${formatPercent(INFLATION_PCT)} · valori reali` },
   );
   return costs;
 }
+
+/** Inflation is not a cost: it is a separate switch that shows every value in today's euros. */
+export const REAL_VALUES_LABEL = `In euro di oggi (inflazione ${formatPercent(INFLATION_PCT)} l'anno)`;
 
 /** The "what if" scenarios that make sense for this account. */
 export function scenariosFor(p: CostParams): Scenario[] {
@@ -97,7 +103,7 @@ export function scenariosFor(p: CostParams): Scenario[] {
       detail: `TER da ${formatPercent(p.topFund.terPct, { decimals: 2 })} a ${formatPercent(CHEAP_TER_PCT, { decimals: 2 })}`,
       icon: 'swap_horiz',
       shape: 'cookie',
-      on: true,
+      on: false,
       requires: 'ter',
     });
   }
@@ -108,7 +114,7 @@ export function scenariosFor(p: CostParams): Scenario[] {
       detail: `−${formatEuro(p.subsMonthly, { decimals: 2 })} al mese`,
       icon: 'content_cut',
       shape: 'square',
-      on: true,
+      on: false,
       requires: 'subs',
     });
   }
@@ -165,7 +171,6 @@ interface Effective {
   readonly pctCosts: number;
   readonly fixedMonthly: number;
   readonly tax: boolean;
-  readonly inflation: boolean;
   readonly depositCash: number;
 }
 
@@ -181,12 +186,11 @@ function effective(p: CostParams, included: ReadonlySet<string>, active: Readonl
     pctCosts: ter + (included.has('bollo') ? p.stampPct : 0),
     fixedMonthly: broker + subs,
     tax: included.has('tax'),
-    inflation: included.has('inflation'),
     depositCash: active.has('deposit') ? p.cash : 0,
   };
 }
 
-/** Value after `months`, as if redeemed then (tax on the gain, today's euros). */
+/** Value after `months`, as if redeemed then (tax on the gain), in nominal euros. */
 function project(inputs: SimInputs, months: number, e: Effective | null): number {
   const rate = inputs.rate - (e?.pctCosts ?? 0);
   const r = rate / 100 / 12;
@@ -199,8 +203,12 @@ function project(inputs: SimInputs, months: number, e: Effective | null): number
     const paidIn = inputs.initial + contribution * months;
     v -= (Math.max(0, v - paidIn) * GAINS_TAX_PCT) / 100;
   }
-  if (e.inflation) v /= Math.pow(1 + INFLATION_PCT / 100, months / 12);
   return v;
+}
+
+/** Divides a value `months` from now by the inflation in between (today's euros). */
+function deflator(months: number, real: boolean): number {
+  return real ? Math.pow(1 + INFLATION_PCT / 100, months / 12) : 1;
 }
 
 const round = (v: number, step: number) => Math.round(v / step) * step;
@@ -211,10 +219,14 @@ export function simulate(
   scenarios: readonly Scenario[],
   included: ReadonlySet<string>,
   active: ReadonlySet<string>,
+  /** Show every value in today's euros (inflation is not counted as a cost). */
+  real = false,
 ): SimResult {
   const months = Math.round(inputs.years * 12);
-  const grossRaw = project(inputs, months, null);
-  const netAt = (act: ReadonlySet<string>, inc: ReadonlySet<string> = included) => project(inputs, months, effective(params, inc, act));
+  const d = deflator(months, real);
+  const grossRaw = project(inputs, months, null) / d;
+  const netAt = (act: ReadonlySet<string>, inc: ReadonlySet<string> = included) =>
+    project(inputs, months, effective(params, inc, act)) / d;
   const netRaw = netAt(active);
 
   // Each scenario on its own, against the costs included and no other scenario.
@@ -242,8 +254,8 @@ export function simulate(
   const e = effective(params, included, active);
   for (let i = 0; i < CHART_POINTS; i++) {
     const m = Math.round((months * i) / (CHART_POINTS - 1));
-    grossSeries.push(project(inputs, m, null));
-    netSeries.push(project(inputs, m, e));
+    grossSeries.push(project(inputs, m, null) / deflator(m, real));
+    netSeries.push(project(inputs, m, e) / deflator(m, real));
   }
 
   const axisLabels = [0, 0.25, 0.5, 0.75, 1].map((t, i) => {

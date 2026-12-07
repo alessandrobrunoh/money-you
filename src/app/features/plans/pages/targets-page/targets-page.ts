@@ -120,6 +120,12 @@ export class TargetsPage {
     this.values.update((v) => ({ ...v, [id]: value }));
   }
 
+  /** Scales every target in proportion so they add up to 100% (PL10 "porta a 100%"). */
+  protected rescale(): void {
+    const scaled = targetsSumming100(this.groups().map((g) => ({ categoryId: g.id, targetPct: this.values()[g.id] ?? 0 })));
+    if (scaled) this.values.set(Object.fromEntries(scaled.map((t) => [t.categoryId, t.targetPct])));
+  }
+
   protected retry(): void {
     this.store.reload();
   }

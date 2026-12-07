@@ -7,6 +7,7 @@ import { EuroPipe, PercentPipe, formatEuro, formatPercent } from '../../../../sh
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
+import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
@@ -84,7 +85,22 @@ function fromRecurring(c: RecurringCostDto, i: number, icon: string, bucket: Cos
  */
 @Component({
   selector: 'mu-investment-costs-page',
-  imports: [Button, Callout, Card, EuroPipe, List, ListIcon, ListItem, Page, PercentPipe, RouterLink, SectionHeader, StackedBar, TopAppBar],
+  imports: [
+    Button,
+    Callout,
+    Card,
+    EuroPipe,
+    IconButton,
+    List,
+    ListIcon,
+    ListItem,
+    Page,
+    PercentPipe,
+    RouterLink,
+    SectionHeader,
+    StackedBar,
+    TopAppBar,
+  ],
   templateUrl: './investment-costs-page.html',
   styleUrl: './investment-costs-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -125,7 +141,7 @@ export class InvestmentCostsPage {
       investing.push({
         id: 'ter',
         label: 'TER degli ETF',
-        detail: `${formatPercent(taxes.fundCosts.weightedTerPct, { decimals: 2 })} medio pesato`,
+        detail: `${formatPercent(taxes.fundCosts.weightedTerPct, { decimals: 2 })} in media sui fondi · stima annua / 12`,
         amount: taxes.fundCosts.amount / 12,
         icon: 'percent',
         shape: 'circle',

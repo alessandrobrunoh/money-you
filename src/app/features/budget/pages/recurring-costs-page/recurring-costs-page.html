@@ -1,4 +1,9 @@
-<mu-top-app-bar variant="large" title="Costi ricorrenti" subtitle="Previsti, non da ricordare" />
+<mu-top-app-bar
+  variant="large"
+  title="Costi ricorrenti"
+  subtitle="Affitto, bollette, abbonamenti e rate che tornano ogni mese o anno"
+  backLink="/budget"
+/>
 
 <mu-page fab>
   <mu-button-group label="Periodicità dei costi" [options]="filterOptions" [(value)]="filter" />
@@ -9,7 +14,7 @@
 
   <div class="totals">
     <mu-card tone="primary" [radius]="24" [padding]="16" [gap]="4">
-      <span class="mu-label-m">Al mese</span>
+      <span class="mu-label-m">{{ filter() === 'monthly' ? 'Al mese' : 'Al mese, in media' }}</span>
       <span class="mu-headline-m">{{ totals().monthly | euro }}</span>
     </mu-card>
     <mu-card tone="secondary" [radius]="24" [padding]="16" [gap]="4">
@@ -70,8 +75,8 @@
 
   @if (nextCost(); as next) {
     <mu-callout tone="warning" icon="event">
-      Prossimo grosso costo: {{ next.label }} {{ next.amount | euro }} il {{ next.date }}. Accantonati
-      {{ next.setAsideMonthly | euro }}/mese per gli annuali.
+      Prossimo grosso costo: {{ next.label }} {{ next.amount | euro }} il {{ next.date }}. Per i costi non mensili
+      accantona {{ next.setAsideMonthly | euro: { per: 'mese' } }}.
     </mu-callout>
   }
 </mu-page>

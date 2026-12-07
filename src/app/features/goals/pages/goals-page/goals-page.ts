@@ -29,10 +29,10 @@ export class GoalsPage {
   protected readonly store = inject(GoalsStore);
   private readonly session = inject(SessionService);
 
-  /** "Famiglia · 4 conti" */
+  /** "Di tutta la famiglia · 4 conti": unlike the other tabs, goals are not limited to the active account (G5). */
   protected readonly subtitle = computed(() => {
     const n = this.store.accountCount();
-    return n === 1 ? 'Famiglia · 1 conto' : `Famiglia · ${n} conti`;
+    return n === 1 ? 'Di tutta la famiglia · 1 conto' : `Di tutta la famiglia · ${n} conti`;
   });
   /** New goals go on the active account. */
   protected readonly canCreate = computed(() => this.session.can('goals.edit'));

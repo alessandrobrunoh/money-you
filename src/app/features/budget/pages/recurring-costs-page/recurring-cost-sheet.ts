@@ -59,6 +59,24 @@ export class RecurringCostSheet {
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly confirmDelete = signal(false);
+  /** Field errors show after the first "Salva", then follow the fields live. */
+  private readonly attempted = signal(false);
+
+  private readonly fieldErrors = computed(() => {
+    const amount = parseItNumber(this.amount());
+    const dayText = this.dueDay().trim();
+    const day = dayText ? parseItNumber(dayText) : null;
+    const months = this.frequency() === 'monthly' ? 0 : this.dueMonths().size;
+    return {
+      label: this.label().trim() ? '' : 'Dai un nome al costo',
+      amount: !this.amount().trim() ? 'Inserisci l’importo' : amount === null || amount < 0 ? 'Inserisci un importo valido' : '',
+      day: dayText && (day === null || !Number.isInteger(day) || day < 1 || day > 31) ? 'Il giorno va da 1 a 31' : '',
+      months: months !== this.neededMonths() ? `${this.monthsHint()}.` : '',
+    };
+  });
+  protected readonly errors = computed(() =>
+    this.attempted() ? this.fieldErrors() : { label: '', amount: '', day: '', months: '' },
+  );
 
   protected readonly isEdit = computed(() => this.cost() !== null);
   protected readonly neededMonths = computed(() => DUE_MONTH_COUNT[this.frequency()]);
@@ -88,6 +106,7 @@ export class RecurringCostSheet {
     this.active.set(c?.active ?? true);
     this.error.set('');
     this.confirmDelete.set(false);
+    this.attempted.set(false);
   }
 
   protected toggleMonth(month: number, on: boolean): void {
@@ -124,19 +143,15 @@ export class RecurringCostSheet {
   }
 
   private validate(): RecurringCostInput | null {
+    this.attempted.set(true);
+    this.error.set('');
     const label = this.label().trim();
     const amount = parseItNumber(this.amount());
     const dayText = this.dueDay().trim();
     const day = dayText ? parseItNumber(dayText) : null;
     const frequency = this.frequency();
     const dueMonths = frequency === 'monthly' ? [] : [...this.dueMonths()].sort((a, b) => a - b);
-    let message = '';
-    if (!label) message = 'Dai un nome al costo.';
-    else if (amount === null || amount < 0) message = 'Inserisci un importo valido.';
-    else if (dayText && (day === null || !Number.isInteger(day) || day < 1 || day > 31)) message = 'Il giorno va da 1 a 31.';
-    else if (dueMonths.length !== DUE_MONTH_COUNT[frequency]) message = `${this.monthsHint()}.`;
-    this.error.set(message);
-    if (message || amount === null) return null;
+    if (Object.values(this.fieldErrors()).some(Boolean) || amount === null) return null;
     return {
       label,
       amount,

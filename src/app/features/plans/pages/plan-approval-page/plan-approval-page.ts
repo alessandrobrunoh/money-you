@@ -110,9 +110,14 @@ export class PlanApprovalPage {
   protected readonly compare = computed(() => {
     const p = this.plan();
     const against = this.diff()?.against ?? null;
+    // Plan name and a date rather than version numbers (PL7).
     return {
-      current: against ? { eyebrow: `V${against.number} ATTIVO`, name: against.name } : { eyebrow: 'ATTIVO', name: 'Nessun piano' },
-      next: p ? { eyebrow: `V${p.number} ${p.status === 'draft' ? 'BOZZA' : 'NUOVO'}`, name: p.name } : { eyebrow: '', name: '' },
+      current: against
+        ? { eyebrow: against.effectiveFrom ? `Attivo dal ${shortDate(against.effectiveFrom)}` : 'Attivo', name: against.name }
+        : { eyebrow: 'Attivo', name: 'Nessun piano' },
+      next: p
+        ? { eyebrow: `${p.status === 'draft' ? 'Bozza' : 'Proposta'} del ${shortDate(p.createdAt)}`, name: p.name }
+        : { eyebrow: '', name: '' },
     };
   });
 
@@ -166,11 +171,11 @@ export class PlanApprovalPage {
       {
         icon: 'event',
         text: future
-          ? `Parte il ${longDate(from)}.${against ? ` ${capitalize(monthName(currentMonth()))} resta con v${against.number}.` : ''}`
-          : 'Entra in vigore appena arrivano tutte le firme.',
+          ? `Parte il ${longDate(from)}.${against ? ` ${capitalize(monthName(currentMonth()))} resta con «${against.name}».` : ''}`
+          : 'Entra in vigore appena tutti i titolari approvano.',
       },
     ];
-    if (against) out.push({ icon: 'history', text: `v${against.number} va nello storico, puoi sempre consultarla.` });
+    if (against) out.push({ icon: 'history', text: `«${against.name}» va nello storico, puoi sempre consultarlo.` });
     out.push({ icon: 'lock', text: 'Le posizioni attuali non vengono vendute: cambia solo dove vanno i nuovi soldi.' });
     return out;
   });
