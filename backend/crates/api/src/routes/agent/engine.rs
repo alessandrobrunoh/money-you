@@ -22,7 +22,10 @@ use super::{
 };
 use crate::{
     config::Config,
-    domain::format::{count, noun},
+    domain::{
+        format::{count, noun},
+        rebalance, valuation,
+    },
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -425,7 +428,7 @@ pub(super) fn mock_run(req: &RunRequest) -> RunOutcome {
     if let Some(p) = &ctx.portfolio {
         let detail = match p.adherence_pct {
             Some(adh) => {
-                kpis.push(json!({ "label": "Aderenza", "value": fmt_num(adh, 0) }));
+                kpis.push(json!({ "label": "Aderenza", "value": fmt_adherence(adh) }));
                 let offs = if off.is_empty() {
                     "nessuna categoria fuori target".to_owned()
                 } else {
@@ -435,8 +438,8 @@ pub(super) fn mock_run(req: &RunRequest) -> RunOutcome {
                         .collect();
                     format!("{} fuori target ({})", count(off.len(), "categoria", "categorie"), list.join(", "))
                 };
-                summary.push(format!("Aderenza al piano {}%: {offs}.", fmt_num(adh, 0)));
-                format!("Aderenza {}% · tolleranza ±{} pt · {offs}", fmt_num(adh, 0), fmt_num(p.tolerance_pts, 1))
+                summary.push(format!("Aderenza al piano {}%: {offs}.", fmt_adherence(adh)));
+                format!("Aderenza {}% · tolleranza ±{} pt · {offs}", fmt_adherence(adh), fmt_num(p.tolerance_pts, 1))
             }
             None => {
                 summary.push("Non c'è un piano attivo: niente target da confrontare.".into());
@@ -578,10 +581,10 @@ fn conclusion_text(ctx: &EngineContext, off: &[&CategorySnapshot], high_news: us
     };
     let mut parts = Vec::new();
     match (p.adherence_pct, off.is_empty()) {
-        (Some(adh), true) => parts.push(format!("Il piano è in linea (aderenza {}%)", fmt_num(adh, 0))),
+        (Some(adh), true) => parts.push(format!("Il piano è in linea (aderenza {}%)", fmt_adherence(adh))),
         (Some(adh), false) => parts.push(format!(
             "Aderenza {}% con {} fuori target",
-            fmt_num(adh, 0),
+            fmt_adherence(adh),
             off.iter().map(|c| c.label.as_str()).collect::<Vec<_>>().join(", ")
         )),
         (None, _) => parts.push("Nessun piano attivo da seguire".into()),
@@ -796,7 +799,7 @@ fn mock_reply(req: &ChatRequest) -> ChatReply {
             format!("«{}» ha {}.", p.account_name, count(p.holdings.len(), "posizione", "posizioni"))
         };
         match p.adherence_pct {
-            Some(a) => content.push_str(&format!(" Aderenza al piano {}%.", fmt_num(a, 0))),
+            Some(a) => content.push_str(&format!(" Aderenza al piano {}%.", fmt_adherence(a))),
             None => content.push_str(" Non c'è un piano attivo."),
         }
         return reply(content.clone(), Some(json!({ "kind": "text", "text": content })));
@@ -892,51 +895,35 @@ fn allocation_reply(
             "kind": "allocation",
             "intro": "Per tornare in linea senza vendere nulla:",
             "rows": rows,
-            "score": format!("Aderenza {} → {}", fmt_num(before, 0), fmt_num(after, 0)),
+            "score": format!("Aderenza {} → {}", fmt_adherence(before), fmt_adherence(after)),
             "context": format!("{} · target del piano attivo", count(p.holdings.len(), "posizione", "posizioni")),
         })),
     )
 }
 
-/// Split a contribution across categories, filling the gaps to target first (no selling). Amounts are rounded
-/// to cents and sum exactly to `amount`.
+/// Split a contribution across categories without selling. This is the "Ribilancia" preview in `contributions`
+/// mode (`domain::rebalance`, water-filling towards the targets), so the chat, the rebalance screen and the
+/// agent's proposals give the same split for the same amount. Amounts are in cents and sum exactly to `amount`.
 pub fn split_contribution(categories: &[CategorySnapshot], amount: Decimal) -> Vec<Decimal> {
-    let total: Decimal = categories.iter().map(|c| c.value).sum::<Decimal>() + amount;
-    let gaps: Vec<Decimal> = categories
+    let inputs: Vec<rebalance::CategoryInput> = categories
         .iter()
-        .map(|c| (c.target_pct.unwrap_or_default() * total / dec!(100) - c.value).max(Decimal::ZERO))
+        .map(|c| rebalance::CategoryInput {
+            id: Uuid::nil(),
+            current: c.value,
+            target_pct: c.target_pct.unwrap_or_default(),
+        })
         .collect();
-    let gap_sum: Decimal = gaps.iter().copied().sum();
-    let weights: Vec<Decimal> = if gap_sum > Decimal::ZERO {
-        gaps
-    } else {
-        categories.iter().map(|c| c.target_pct.unwrap_or_default()).collect()
-    };
-    let weight_sum: Decimal = weights.iter().copied().sum();
-    if weight_sum.is_zero() {
-        return vec![Decimal::ZERO; categories.len()];
-    }
-    let mut out: Vec<Decimal> = weights.iter().map(|w| money(amount * w / weight_sum)).collect();
-    let diff = amount - out.iter().copied().sum::<Decimal>();
-    if let Some(i) = (0..out.len()).max_by_key(|&i| weights[i]) {
-        out[i] += diff;
-    }
-    out
+    rebalance::compute(&inputs, amount, rebalance::Mode::Contributions).categories.iter().map(|c| c.delta).collect()
 }
 
-/// Plan adherence after adding `extra` to each category: `clamp(100 − Σ|weight − target|, 0, 100)`.
+/// Plan adherence after adding `extra` to each category, as `valuation::adherence_pct`.
 pub fn adherence_after(categories: &[CategorySnapshot], extra: &[Decimal]) -> Decimal {
-    let values: Vec<Decimal> = categories.iter().zip(extra).map(|(c, e)| c.value + e).collect();
-    let total: Decimal = values.iter().copied().sum();
-    if total.is_zero() {
+    let values: Vec<(Decimal, Decimal)> =
+        categories.iter().zip(extra).map(|(c, e)| (c.value + e, c.target_pct.unwrap_or_default())).collect();
+    if values.iter().all(|(v, _)| v.is_zero()) {
         return Decimal::ZERO;
     }
-    let dev: Decimal = categories
-        .iter()
-        .zip(&values)
-        .map(|(c, v)| (v / total * dec!(100) - c.target_pct.unwrap_or_default()).abs())
-        .sum();
-    (dec!(100) - dev).clamp(Decimal::ZERO, dec!(100)).round_dp_with_strategy(1, RoundingStrategy::MidpointAwayFromZero)
+    valuation::adherence_pct(&values)
 }
 
 // ---------- parsing and Italian formatting ----------
@@ -997,6 +984,13 @@ pub fn fmt_num(v: Decimal, dp: u32) -> String {
     if frac.is_empty() { format!("{sign}{grouped}") } else { format!("{sign}{grouped},{frac}") }
 }
 
+/// Plan adherence as the app shows it: one decimal, dropped when zero (`93,5`, `94`). Same rounding as
+/// `Allocation.adherencePct`, so text and numbers never disagree.
+pub fn fmt_adherence(v: Decimal) -> String {
+    let v = crate::domain::valuation::pct(v);
+    fmt_num(v, if v.fract().is_zero() { 0 } else { 1 })
+}
+
 /// `€ 1.234,56`, or `€ 1.234` for whole amounts.
 pub fn fmt_eur(v: Decimal) -> String {
     let v = money(v);
@@ -1054,13 +1048,28 @@ mod tests {
         let cats =
             [cat("etf", dec!(5500), dec!(60)), cat("cash", dec!(3500), dec!(30)), cat("crypto", dec!(1000), dec!(10))];
         let split = split_contribution(&cats, dec!(1000));
-        // gaps: etf 6.600 − 5.500 = 1.100, cash 3.300 − 3.500 < 0, crypto 1.100 − 1.000 = 100
-        assert_eq!(split, vec![dec!(916.67), dec!(0), dec!(83.33)]);
+        // Same as the rebalance preview (water-filling): etf and crypto rise to the same level 10.714,29, so they
+        // end at 60% and 10% of it; cash is already over its share and gets nothing.
+        assert_eq!(split, vec![dec!(928.57), dec!(0), dec!(71.43)]);
+        let preview = rebalance::compute(
+            &cats
+                .iter()
+                .map(|c| rebalance::CategoryInput {
+                    id: Uuid::nil(),
+                    current: c.value,
+                    target_pct: c.target_pct.unwrap(),
+                })
+                .collect::<Vec<_>>(),
+            dec!(1000),
+            rebalance::Mode::Contributions,
+        );
+        assert_eq!(split, preview.categories.iter().map(|c| c.delta).collect::<Vec<_>>());
         assert_eq!(split.iter().copied().sum::<Decimal>(), dec!(1000));
         let before = adherence_after(&cats, &[Decimal::ZERO; 3]);
         let after = adherence_after(&cats, &split);
         assert_eq!(before, dec!(90));
         assert!(after > before);
+        assert_eq!(after, preview.adherence_after);
     }
 
     #[test]

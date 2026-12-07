@@ -24,7 +24,7 @@ use super::{
     engine::{
         AgentEngine, AutomationDraft, Autonomy, BoxFuture, ChatReply, ChatRequest, InstrumentRef, ParseOutcome,
         ParseRequest, PrivacyMode, RunOutcome, RunRequest, SUGGESTION_KINDS, StepDraft, SuggestionDraft,
-        adherence_after, fmt_num, mock_run, rebalance_suggestion, report_action,
+        adherence_after, fmt_adherence, fmt_num, mock_run, rebalance_suggestion, report_action,
     },
     parse,
     privacy::{Mapping, context_json},
@@ -753,7 +753,11 @@ fn rich_payload(r: ModelRich, content: &str, req: &ChatRequest, mapping: &Mappin
                 })
                 .collect();
             let score = p.adherence_pct.map(|before| {
-                format!("Aderenza {} → {}", fmt_num(before, 0), fmt_num(adherence_after(&p.categories, &extra), 0))
+                format!(
+                    "Aderenza {} → {}",
+                    fmt_adherence(before),
+                    fmt_adherence(adherence_after(&p.categories, &extra))
+                )
             });
             Some(json!({
                 "kind": "allocation",

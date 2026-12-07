@@ -130,6 +130,40 @@ Nulla di derivato viene salvato a mano:
   l'importo mensile del piano attivo.
 - **Prestiti** (`domain/loan.rs`): ammortamento alla francese.
 
+### Numeri chiave
+
+Ogni numero che compare in più schermate ha una sola definizione nel dominio, usata da tutti gli endpoint. Dove due
+numeri differiscono per scelta, hanno nomi di campo diversi. Il test `key_numbers_agree_across_endpoints`
+(`tests/seed.rs`) li confronta sulla famiglia demo.
+
+- **Variazione e guadagno** (`domain/performance.rs`): `change` = valore finale − valore iniziale, **versamenti
+  inclusi**; `contributions` = versamenti netti del periodo; `gain` = `change − contributions`, **solo mercato**;
+  `changePct` e `returnPct` sono in percentuale del valore iniziale. I versamenti netti sono il costo dei titoli, il
+  saldo dei conti correnti, quanto è stato versato nei depositi (gli interessi sono rendimento) e il valore dei beni
+  manuali. Punto live e snapshot usano la stessa regola.
+  - `portfolio.month` ("questo mese") parte dallo snapshot di chiusura del mese precedente (l'ultimo entro il suo
+    ultimo giorno) e arriva al valore live.
+  - `portfolio/history?range=1m` è invece un mese mobile (oggi − 1 mese). Le due cifre non vanno mostrate con la
+    stessa etichetta.
+- **Aderenza e scostamento** (`domain/valuation.rs`): `deviationPts = weightPct − targetPct` sui valori mostrati (una
+  decimale), quindi chi lo ricalcola ottiene lo stesso numero. `adherencePct` usa i pesi esatti, arrotondati a una
+  decimale alla fine (`valuation::adherence_pct`). Riepilogo, dettaglio del piano, `rebalance.adherenceBefore`, chat
+  e report dell'agente leggono questo valore e lo scrivono con una decimale quando serve (`93,5`, `94`).
+- **Divisione del versamento**: la chat ("ho 1.000 € da investire"), il seed della chat e `rebalance/preview` in
+  modalità `contributions` usano lo stesso calcolo (`domain/rebalance.rs`, riempimento verso i target). Le proposte
+  dell'agente e il "mancano N €" del dettaglio allocazione misurano invece la distanza dal target **senza nuovi
+  versamenti**: è un'altra grandezza.
+- **Costi fissi**:
+  - `budget.fixedCostsTotal` = costi in scadenza nel mese, quelli sottratti in D5;
+  - `budget.fixedCostsMonthlyAverage` = Σ `monthlyEquivalent` dei costi attivi, il totale di "Costi ricorrenti";
+  - `recurring-costs/calendar.monthlyAverage` = media dell'anno solare sulle scadenze effettive, che tiene conto
+    dell'inizio e della fine dei prestiti.
+- **Mesi completati** (`monthly-runs[].progress`):
+  - `completed` vale solo se ogni voce del mese è `done`: una voce saltata (`skipped`) basta a renderlo incompleto;
+  - `underPlan` = mese finito (o chiuso) e non `completed`, cioè "sotto il piano";
+  - `skipped` è l'importo saltato. `pct` misura il fatto rispetto alle voci non saltate, quindi un mese può essere al
+    100% senza essere `completed`.
+
 ## Servizi in background
 
 **Scheduler** (`crate::jobs`): con `JOBS_ENABLED=true` il processo API controlla ogni 15 secondi quali job sono dovuti.
@@ -262,7 +296,9 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
   `012_category_roles` ha assegnato i ruoli alle categorie esistenti con la stessa regola. Il ruolo compare anche in
   `allocation.categories[]` del portafoglio e in `category` delle posizioni.
 - `portfolio/history?range=` accetta `1m`, `3m`, `1y` (default), `ytd` (dal 1° gennaio dell'anno in corso,
-  Europe/Rome) e `all`.
+  Europe/Rome) e `all`. Restituisce `change`, `contributions`, `gain`, `changePct` e `returnPct` del periodo.
+  `portfolio` restituisce `month` (stessa forma, `PortfolioPeriod`) e `netContributions` del punto live (vedi "Numeri
+  chiave").
 - `POST transactions` e `POST transactions/{id}/reverse` rispondono 201 con `{ transaction, holding }`: la transazione
   e lo stato ricalcolato della posizione (quantità, prezzo medio, saldo, valore manuale).
 - **Import CSV** (`POST imports/csv` con `{ fileName, platformId?, content }`, al massimo 2 MB e 500 righe): il parser

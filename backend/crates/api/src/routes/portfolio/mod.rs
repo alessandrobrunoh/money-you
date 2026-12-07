@@ -187,6 +187,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
             summary::HistoryPoint,
             summary::HistoryDto,
             summary::SnapshotDto,
+            crate::domain::performance::Performance,
             crate::domain::valuation::Allocation,
             crate::domain::valuation::CategoryAllocation,
             categories::CategoryDto,

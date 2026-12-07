@@ -69,11 +69,9 @@ impl Rebalance {
     }
 }
 
-/// `clamp(100 − Σ |weight − target|, 0, 100)` with full precision.
+/// `clamp(100 − Σ |weight − target|, 0, 100)`, as `valuation::adherence_pct` (the one definition).
 pub fn adherence(values: &[(Decimal, Decimal)]) -> Decimal {
-    let total: Decimal = values.iter().map(|(v, _)| *v).sum();
-    let dev: Decimal = values.iter().map(|(v, t)| (share_pct(*v, total) - t).abs()).sum();
-    (HUNDRED - dev).clamp(Decimal::ZERO, HUNDRED)
+    super::valuation::adherence_pct(values)
 }
 
 /// Compute the moves. `amount` must be ≥ 0 (callers validate).

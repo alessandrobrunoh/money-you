@@ -4,6 +4,11 @@
 //! - `total = Σ value`, `weight(category) = Σ value in category / total × 100`
 //! - `deviation = weight − target` in percentage points; off target when `|deviation| ≥ tolerance`
 //! - `adherence = clamp(100 − Σ |deviation|, 0, 100)`
+//!
+//! `deviationPts` is the difference of the one-decimal figures shown (`weightPct − targetPct`), so a screen that
+//! recomputes it gets the same number. Adherence uses exact weights, rounded to one decimal at the end, so it can
+//! differ from `100 − Σ |deviationPts|` by rounding (at most 0,05 per category). Every endpoint reads these from
+//! `Allocation` or [`adherence_pct`]: summary, plan detail, rebalance, the agent's context, chat and reports.
 
 use std::collections::HashMap;
 
@@ -50,6 +55,15 @@ pub fn share_pct(part: Decimal, whole: Decimal) -> Decimal {
     if whole.is_zero() { Decimal::ZERO } else { part / whole * HUNDRED }
 }
 
+/// Plan adherence of `(value, target %)` pairs, as `allocate` computes it: `clamp(100 − Σ |weight − target|, 0, 100)`
+/// on exact weights, rounded to one decimal. Used for hypothetical portfolios (after a rebalance or a contribution),
+/// so a "before" always equals `Allocation.adherencePct`.
+pub fn adherence_pct(values: &[(Decimal, Decimal)]) -> Decimal {
+    let total: Decimal = values.iter().map(|(v, _)| *v).sum();
+    let dev: Decimal = values.iter().map(|(v, t)| (share_pct(*v, total) - pct(*t)).abs()).sum();
+    pct((HUNDRED - dev).clamp(Decimal::ZERO, HUNDRED))
+}
+
 /// One asset category: live value and weight, against the plan target when there is one.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -92,11 +106,14 @@ pub fn allocate(
         .iter()
         .map(|c| {
             let value = value_by_category.get(&c.id).copied().unwrap_or_default();
-            let weight = share_pct(value, total);
-            let target = targets.map(|t| t.get(&c.id).copied().unwrap_or_default());
+            // The deviation shown is the difference of the shown figures, so `deviationPts = weightPct − targetPct`
+            // holds exactly for anyone recomputing it. Adherence keeps full precision (`adherence_pct`).
+            let exact = share_pct(value, total);
+            let weight = pct(exact);
+            let target = targets.map(|t| pct(t.get(&c.id).copied().unwrap_or_default()));
             let deviation = target.map(|t| weight - t);
-            if let Some(d) = deviation {
-                sum_abs_dev += d.abs();
+            if let Some(t) = target {
+                sum_abs_dev += (exact - t).abs();
             }
             CategoryAllocation {
                 category_id: c.id,
@@ -105,9 +122,9 @@ pub fn allocate(
                 color: c.color.clone(),
                 role: c.role.clone(),
                 value: money(value),
-                weight_pct: pct(weight),
-                target_pct: target.map(pct),
-                deviation_pts: deviation.map(pct),
+                weight_pct: weight,
+                target_pct: target,
+                deviation_pts: deviation,
                 off_target: deviation.is_some_and(|d| d.abs() >= tolerance_pts),
             }
         })

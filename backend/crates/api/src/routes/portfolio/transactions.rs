@@ -254,7 +254,7 @@ pub fn effective(txs: &[transactions::Model]) -> Vec<&transactions::Model> {
     out
 }
 
-fn line(t: &transactions::Model) -> ApiResult<TxLine> {
+pub(crate) fn line(t: &transactions::Model) -> ApiResult<TxLine> {
     let kind = TxKind::parse(&t.kind).ok_or_else(|| anyhow::anyhow!("unknown transaction kind {}", t.kind))?;
     Ok(TxLine { kind, quantity: t.quantity, unit_price: t.unit_price, amount: t.amount, fees: t.fees, taxes: t.taxes })
 }

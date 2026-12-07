@@ -5,6 +5,7 @@ pub mod category;
 pub mod format;
 pub mod loan;
 pub mod month;
+pub mod performance;
 pub mod position;
 pub mod projection;
 pub mod rebalance;
