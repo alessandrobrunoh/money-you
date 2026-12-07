@@ -34,8 +34,8 @@ Paths below are relative to `src/app/shared/ui/`.
 | API | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `mu-button` (attr value) | `'filled' \| 'tonal' \| 'tertiary' \| 'outlined' \| 'text' \| 'elevated' \| 'danger'` | `filled` | `tonal` = secondary-container (1.4 "Usa chiave di sicurezza", "+ Nuovo"), `tertiary` = tertiary-container, `danger` = error (1.9) |
-| `size` | `'xs' \| 's' \| 'm' \| 'l'` | `s` | 32 / **40** (inline) / **56** (bottom actions) / **72** (hero "Continua", 22px label) |
-| `icon` | `string` | — | leading icon (18 / 18 / 22 / 24px) |
+| `size` | `'xs' \| 's' \| 'm' \| 'l'` | `s` | 32 / **40** (inline) / **56** (bottom actions) / **72** (hero "Continua"). Labels: 14px for xs/s, 16px for m/l — one size across a bottom-actions bar |
+| `icon` | `string` | — | leading icon (18 / 18 / 22 / 22px) |
 | `trailingIcon` | `string` | — | trailing icon |
 | `full` | boolean attr | `false` | 100 % width |
 | content | text | | label |

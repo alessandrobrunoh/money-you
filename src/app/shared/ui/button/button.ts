@@ -4,7 +4,7 @@ import { Icon } from '../icon/icon';
 export type ButtonVariant = 'filled' | 'tonal' | 'tertiary' | 'outlined' | 'text' | 'elevated' | 'danger';
 export type ButtonSize = 'xs' | 's' | 'm' | 'l';
 
-const ICON_SIZE: Record<ButtonSize, number> = { xs: 18, s: 18, m: 22, l: 24 };
+const ICON_SIZE: Record<ButtonSize, number> = { xs: 18, s: 18, m: 22, l: 22 };
 
 /**
  * M3 Expressive common button, applied as an attribute on a native `<button>` or `<a>`.
