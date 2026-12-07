@@ -34,7 +34,7 @@
 }
 
 .version-eyebrow {
-  color: var(--mu-primary-fixed-dim);
+  color: color-mix(in srgb, var(--mu-on-primary) 75%, transparent);
 }
 
 .next {
@@ -44,6 +44,8 @@
 .version-name {
   line-height: normal;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .delta,

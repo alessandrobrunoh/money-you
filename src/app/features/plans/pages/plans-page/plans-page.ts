@@ -26,14 +26,24 @@ import { PlanLegend, PlanLegendItem } from '../../components/plan-legend/plan-le
 import {
   categoryColor,
   currentMonth,
+  itemCatalog,
+  itemDetail,
   itemPct,
   monthName,
   pctLabel,
+  rowColor,
   shortDate,
   shortMonth,
   versionTitle,
 } from '../../data/plan-view';
-import { PlansApi, planDetailResource, planDiffResource, plansResource } from '../../data/plans-api';
+import {
+  PlansApi,
+  instrumentsResource,
+  planDetailResource,
+  planDiffResource,
+  plansResource,
+  platformsResource,
+} from '../../data/plans-api';
 import { PlanDetailDto, PlanDiffDto, PlanListItemDto } from '../../data/plans.dto';
 
 interface Slice {
@@ -133,6 +143,10 @@ export class PlansPage {
   );
 
   private readonly activeRes = planDetailResource(() => this.activeSummary()?.id);
+  private readonly platformsRes = platformsResource();
+  private readonly instrumentsRes = instrumentsResource();
+  /** "Tutte le N voci": the full list of monthly contributions under the card (the legend groups them). */
+  protected readonly showItems = signal(false);
   private readonly waitingRes = planDetailResource(() => this.waitingSummary()?.id);
   private readonly waitingDiffRes = planDiffResource(() => this.waitingSummary()?.id);
 
@@ -140,13 +154,29 @@ export class PlansPage {
     const p = this.activeRes.hasValue() ? this.activeRes.value() : null;
     if (!p || p.id !== this.activeSummary()?.id) return null;
     const all = slices(p);
-    const from = p.effectiveFrom ? ` · in vigore dal ${shortDate(p.effectiveFrom)}` : '';
+    const catalog = itemCatalog(
+      this.platformsRes.hasValue() ? this.platformsRes.value() : [],
+      this.instrumentsRes.hasValue() ? this.instrumentsRes.value() : [],
+    );
     return {
       id: p.id,
       name: p.name,
-      meta: `v${p.number}${from}`,
+      meta: p.effectiveFrom ? `In vigore dal ${shortDate(p.effectiveFrom)}` : 'In vigore',
       monthly: p.monthlyAmount,
       items: p.items.length,
+      rows: [...p.items]
+        .sort((a, b) => a.sort - b.sort)
+        .map((item, i) => {
+          const pct = itemPct(item, p.monthlyAmount);
+          return {
+            id: item.id,
+            name: item.label,
+            detail: itemDetail(item, catalog),
+            amount: item.resolvedAmount,
+            pct: pctLabel(pct),
+            color: rowColor(item.kind, i),
+          };
+        }),
       segments: all.map((s) => ({ value: s.pct, color: s.color, label: s.label })),
       legend: all
         .filter((s) => !s.hideInLegend)
@@ -160,7 +190,8 @@ export class PlansPage {
     if (!summary) return null;
     const pending = summary.status === 'pending_approval';
     const author = this.personName(summary.createdBy);
-    const parts = [`v${summary.number}`, author ? `bozza di ${author}` : 'bozza'];
+    const kind = pending ? 'Proposta' : 'Bozza';
+    const parts = [`${kind}${author ? ` di ${author}` : ''} del ${shortDate(summary.createdAt)}`];
     if (summary.effectiveFrom) parts.push(`partirebbe il ${shortDate(summary.effectiveFrom)}`);
     const diff = this.waitingDiffRes.hasValue() ? this.waitingDiffRes.value() : null;
     return {
@@ -207,7 +238,7 @@ export class PlansPage {
     { value: '/plans/monthly', label: `Piano di ${monthName(currentMonth())}`, icon: 'event_available' },
     ...(this.canEdit()
       ? [
-          { value: '/plans/targets', label: 'Modifica target', icon: 'tune' },
+          { value: '/plans/targets', label: 'Target del patrimonio', icon: 'tune' },
           { value: '/plans/rebalance', label: 'Ribilancia', icon: 'balance' },
         ]
       : []),
@@ -249,12 +280,12 @@ export class PlansPage {
     const me = this.session.me()?.person.id;
     const mine = detail.approvals.find((a) => a.personId === me);
     const others = detail.approvals.filter((a) => a.personId !== me && a.decision === 'pending').map((a) => a.displayName);
-    if (mine?.decision === 'pending') return others.length ? `Serve la tua firma e quella di ${others.join(', ')}` : 'Manca la tua firma';
+    if (mine?.decision === 'pending') return others.length ? `Serve il tuo ok e quello di ${others.join(', ')}` : 'Manca il tuo ok';
     if (others.length) {
       const joint = this.session.activeAccount()?.kind === 'joint';
-      return `${joint ? 'Conto cointestato: serve' : 'Serve'} anche l'ok di ${others.join(', ')}`;
+      return `${joint ? 'Conto cointestato: in' : 'In'} attesa di ${others.join(', ')}`;
     }
-    return `Firme ${detail.approvedCount} di ${detail.approvals.length}`;
+    return `Approvata da ${detail.approvedCount} su ${detail.approvals.length}`;
   }
 
   private period(p: PlanListItemDto): string {

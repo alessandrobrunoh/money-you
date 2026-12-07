@@ -27,6 +27,7 @@
       <h2 class="plan-name">{{ plan.name }}</h2>
       <p class="plan-meta">{{ plan.meta }} · {{ plan.monthly | euro }}/mese</p>
 
+      <span class="mu-label-l split-label">Versamenti mensili</span>
       <div class="allocation">
         <mu-donut-chart [size]="110" [thickness]="16.5" [gap]="3" [segments]="plan.segments">
           <span class="donut-value">{{ plan.items }}</span>
@@ -36,7 +37,15 @@
       </div>
 
       <div class="actions">
-        <a mu-button routerLink="/plans/targets">Vedi tutto</a>
+        <button
+          mu-button
+          type="button"
+          aria-controls="plan-items"
+          [attr.aria-expanded]="showItems()"
+          (click)="showItems.set(!showItems())"
+        >
+          {{ showItems() ? 'Nascondi le voci' : 'Tutte le ' + plan.items + ' voci' }}
+        </button>
         @if (canEdit()) {
           <button mu-button="outlined" type="button" icon="content_copy" [disabled]="busy()" (click)="duplicate()">
             Duplica come bozza
@@ -48,10 +57,32 @@
       }
     </mu-card>
 
-    <!-- The month's checklist, one tap from the Piani tab (it was only in the card's menu). -->
+    @if (showItems()) {
+      <mu-section-header
+        id="plan-items"
+        title="Versamenti mensili"
+        subtitle="Dove vanno ogni mese i soldi che metti da parte"
+        [count]="plan.items"
+      />
+      <mu-list>
+        @for (item of plan.rows; track item.id) {
+          <mu-list-item [headline]="item.name" [supporting]="item.detail" [value]="item.amount | euro" [valueSub]="item.pct">
+            <span leading class="bar" [style.background]="item.color" aria-hidden="true"></span>
+          </mu-list-item>
+        }
+      </mu-list>
+    }
+
+    <!-- The month's checklist, the stock targets and the rebalance, one tap from the Piani tab. -->
     <mu-list>
       <a mu-list-item routerLink="/plans/monthly" [headline]="monthlyLabel" supporting="Segna versamenti e acquisti del mese" chevron>
         <mu-list-icon leading icon="event_available" shape="cookie" />
+      </a>
+      <a mu-list-item routerLink="/plans/targets" headline="Target del patrimonio" supporting="Come vuoi dividere tutto quello che hai" chevron>
+        <mu-list-icon leading icon="donut_large" shape="square" />
+      </a>
+      <a mu-list-item routerLink="/plans/rebalance" headline="Ribilancia" supporting="Riporta il patrimonio vicino ai target" chevron>
+        <mu-list-icon leading icon="balance" shape="circle" />
       </a>
     </mu-list>
   }
@@ -62,7 +93,7 @@
 
     <mu-card tone="tertiary" [radius]="32" [padding]="20" [gap]="12">
       <mu-media [title]="draft.name" [subtitle]="draft.meta" titleSize="l" [gap]="0">
-        <mu-badge trailing tone="glass">BOZZA</mu-badge>
+        <mu-badge trailing tone="glass">{{ draft.pending ? 'DA APPROVARE' : 'BOZZA' }}</mu-badge>
       </mu-media>
 
       @if (draft.diffs.length) {

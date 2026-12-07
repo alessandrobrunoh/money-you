@@ -28,8 +28,9 @@
       </div>
     </div>
 
+    <!-- A different split is a choice, not a gain or a loss: the deltas stay neutral (tone rule). -->
     @if (changes().length) {
-      <mu-section-header title="Cosa cambia" />
+      <mu-section-header title="Versamenti mensili" subtitle="Quota di ogni voce sui soldi che metti da parte ogni mese" />
 
       <mu-list>
         @for (c of changes(); track c.label) {
@@ -39,7 +40,7 @@
             [value]="c.pct | pct: { decimals: c.pct % 1 ? 1 : 0 }"
             valueSize="s"
           >
-            <mu-badge trailing [tone]="c.delta > 0 ? 'success' : 'error'" class="delta">
+            <mu-badge trailing tone="neutral" class="delta" [attr.aria-label]="(c.delta | num: { signed: true, decimals: c.delta % 1 ? 1 : 0 }) + ' punti'">
               {{ c.delta | num: { signed: true, decimals: c.delta % 1 ? 1 : 0 } }}
             </mu-badge>
           </mu-list-item>
@@ -48,7 +49,7 @@
     }
 
     @if (targetChanges().length) {
-      <mu-section-header title="Target del patrimonio" />
+      <mu-section-header title="Target del patrimonio" subtitle="Come vuoi dividere tutto quello che hai investito" />
 
       <mu-list>
         @for (t of targetChanges(); track t.label) {
@@ -58,7 +59,7 @@
             [value]="t.pct | pct: { decimals: t.pct % 1 ? 1 : 0 }"
             valueSize="s"
           >
-            <mu-badge trailing [tone]="t.delta > 0 ? 'success' : 'error'" class="delta">
+            <mu-badge trailing tone="neutral" class="delta" [attr.aria-label]="(t.delta | num: { signed: true, decimals: t.delta % 1 ? 1 : 0 }) + ' punti'">
               {{ t.delta | num: { signed: true, decimals: t.delta % 1 ? 1 : 0 } }}
             </mu-badge>
           </mu-list-item>
@@ -112,7 +113,7 @@
 
     @if (signed() && waitingFor().length) {
       <mu-callout tone="success" icon="verified_user">
-        Firma registrata. In attesa di approvazione da {{ waitingFor().join(', ') }}.
+        Hai approvato. Ora manca l'ok di {{ waitingFor().join(', ') }}.
       </mu-callout>
     } @else if (statusNote(); as note) {
       <mu-callout tone="secondary" icon="info">{{ note }}</mu-callout>
@@ -127,7 +128,7 @@
   @switch (mode()) {
     @case ('submit') {
       <button mu-button size="l" full type="button" icon="verified_user"[disabled]="busy()" (click)="submit()">
-        {{ canSelfSign() ? 'Firma e invia' : 'Invia per approvazione' }}
+        {{ canSelfSign() ? 'Approva e invia' : 'Invia per approvazione' }}
       </button>
       <a mu-button="text" size="m" full routerLink="/plans/new" [queryParams]="{ id: plan()?.id }" [state]="wizard">
         Torna alla bozza
@@ -135,7 +136,7 @@
     }
     @case ('sign') {
       <button mu-button size="l" full type="button" icon="verified_user"[disabled]="busy()" (click)="approve()">
-        Approva e firma
+        Approva
       </button>
       <button mu-button="text" size="m" full type="button" [disabled]="busy()" (click)="reject()">Rifiuta</button>
     }
@@ -157,4 +158,4 @@
   }
 </mu-bottom-actions>
 
-<mu-strong-auth-sheet title="Conferma la firma" message="Per firmare un piano serve la password del tuo account." />
+<mu-strong-auth-sheet title="Conferma con la password" message="Per approvare un piano serve la password del tuo account." />

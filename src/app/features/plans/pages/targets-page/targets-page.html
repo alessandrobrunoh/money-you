@@ -1,8 +1,13 @@
-<mu-top-app-bar variant="large" title="Target" subtitle="Piano mensile · Patrimonio">
+<mu-top-app-bar variant="large" title="Target del patrimonio" subtitle="Come vuoi dividere tutto quello che hai" backLink="/plans">
   <button mu-icon-button icon="restart_alt" label="Ripristina i target" (click)="reset()"></button>
 </mu-top-app-bar>
 
 <mu-page>
+  <p class="mu-body-m mu-text-variant explainer">
+    Qui decidi quanto deve pesare ogni categoria su tutto il patrimonio. Dove vanno i soldi di ogni mese lo decidi
+    nei <a routerLink="/plans">versamenti mensili del piano</a>.
+  </p>
+
   <mu-card tone="primary" [radius]="36" [padding]="20" direction="row" align="center" [gap]="16" class="summary">
     <mu-donut-chart [size]="110" [thickness]="16.5" [gap]="3" [segments]="segments()">
       <span class="donut-value" [class.off]="!balanced()">{{ pctLabel(total()) }}</span>
@@ -30,18 +35,17 @@
     <mu-card [radius]="28" [gap]="6">
       <div class="group-head">
         <mu-shape [shape]="g.shape" [size]="28" [color]="g.color" aria-hidden="true" />
-        <h2 class="mu-title-m">{{ g.label }}</h2>
+        <h2 class="mu-title-m" [id]="'h-' + g.id">{{ g.label }}</h2>
         <span class="group-pct">{{ pctLabel(value) }}</span>
       </div>
 
       <div class="target">
         <div class="target-row">
           <span [id]="'t-' + g.id">{{ g.sliderLabel }}</span>
-          <span class="target-value">{{ pctLabel(value) }}</span>
         </div>
         <mu-slider
           compact
-          [labelledby]="'t-' + g.id"
+          [labelledby]="'h-' + g.id + ' t-' + g.id"
           [min]="0"
           [max]="100"
           [step]="0.5"
@@ -96,16 +100,19 @@
     @if (error(); as err) {
       <mu-callout tone="error" variant="plain" icon="error">{{ err }}</mu-callout>
     }
+    @if (!balanced() && total() > 0) {
+      <button mu-button="tonal" size="m" full type="button" icon="balance" (click)="rescale()">
+        Il totale è {{ pctLabel(total()) }}: porta a 100%
+      </button>
+    }
     <button mu-button size="l" full [disabled]="!balanced() || busy() || noPlan()" (click)="save()">
       @if (busy()) {
         Salvataggio…
-      } @else if (balanced()) {
-        Salva target
       } @else {
-        Totale {{ pctLabel(total()) }} · porta a 100%
+        Salva target
       }
     </button>
   </mu-bottom-actions>
 }
 
-<mu-strong-auth-sheet title="Conferma la firma" message="Per firmare un piano serve la password del tuo account." />
+<mu-strong-auth-sheet title="Conferma con la password" message="Per cambiare il piano serve la password del tuo account." />
