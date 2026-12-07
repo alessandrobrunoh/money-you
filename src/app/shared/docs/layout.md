@@ -13,7 +13,7 @@ Paths below are relative to `src/app/shared/`.
 - [mu-top-app-bar](#mu-top-app-bar) · [mu-tabs](#mu-tabs) · [mu-page](#mu-page) · [mu-bottom-actions](#mu-bottom-actions)
   · [mu-step-indicator](#mu-step-indicator-wizards)
 - [mu-section-header](#mu-section-header)
-- [mu-card](#mu-card) · [mu-media](#mu-media) · [mu-callout](#mu-callout)
+- [mu-card](#mu-card) · [mu-media](#mu-media) · [mu-callout](#mu-callout) · [mu-error-state](#mu-error-state)
 - [mu-list / mu-list-item](#mu-list--mu-list-item) · [mu-list-icon](#mu-list-icon)
 - [mu-avatar](#mu-avatar) · [mu-shape](#mu-shape) · [mu-badge](#mu-badge)
 - [mu-stat-tile / mu-stat-grid](#mu-stat-tile--mu-stat-grid) · [mu-amount](#mu-amount)
@@ -387,6 +387,42 @@ Slots: default text, `[actions]` (right-aligned row, 8px gap), `[trailing]`.
 | 3.6 AI note in a primary card | `tone="glass" size="s" icon="stars"` |
 | 3.1 "Verificato…" line | `tone="success" variant="plain" icon="verified_user"` |
 | 3.1 "Ultimo import 34 giorni fa" | `tone="warning" variant="plain" icon="schedule"` |
+
+---
+
+## mu-error-state
+
+`import { ErrorState, errorKind } from '…/shared/ui/error-state/error-state';`
+
+What to show when loading fails. Never print "Qualcosa è andato storto" alone: say **what** failed and give the
+next step. Pass the raw error (`resource.error()`, a caught `ApiError` / `HttpErrorResponse`); the copy follows
+its kind (`errorKind(err)`):
+
+| Kind | When | Copy (default) | Actions |
+| --- | --- | --- | --- |
+| `offline` | network error, `navigator.onLine === false` | "Sei offline" · "Controlla la connessione e riprova." | Riprova (+ back) |
+| `not-found` | 404, or 400 on a malformed id | `notFoundTitle` / `notFoundText` ("Esecuzione non trovata") | back link |
+| `forbidden` | 403 (not step-up auth) | "Non hai accesso" | back link |
+| `failed` | anything else | `title` ("Obiettivi non disponibili") · "Riprova tra poco…" | Riprova (+ back) |
+
+| API | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `error` | `unknown` (required) | | the raw error |
+| `title` | string | "Non è stato possibile caricare" | for `failed`: name what failed |
+| `notFoundTitle`, `notFoundText` | string | "Non trovato" · generic | name the object: "Piano non trovato" |
+| `backLink`, `backLabel` | string | – · "Torna indietro" | where the user can go instead |
+| `layout` | `'page' \| 'inline'` | `page` | `page` = centred, replaces the screen content (detail screens); `inline` = error callout for one section |
+| `retryable` | boolean | `true` | hide "Riprova" when nothing can be retried |
+| `(retry)` | void | | **always bind it**: reload the failed resource(s) |
+
+```html
+<mu-error-state [error]="runRes.error()" notFoundTitle="Esecuzione non trovata" backLink="/agent"
+                backLabel="Torna all'agente" (retry)="runRes.reload()" />
+<mu-error-state layout="inline" [error]="store.error()" title="Obiettivi non disponibili" (retry)="store.reload()" />
+```
+
+In use: agent run (7.4), plan approval (4.3), goals list (6.1). For errors of an action the user just took
+(a save that failed) keep the inline `mu-callout tone="error"` / field errors next to the action instead.
 
 ---
 

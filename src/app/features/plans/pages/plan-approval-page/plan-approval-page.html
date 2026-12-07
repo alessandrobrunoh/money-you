@@ -2,7 +2,15 @@
 
 <mu-page>
   @if (loadError(); as err) {
-    <mu-callout tone="error" icon="error">{{ err }}</mu-callout>
+    <mu-error-state
+      [error]="err"
+      title="Piano non disponibile"
+      notFoundTitle="Piano non trovato"
+      notFoundText="Questa versione del piano non esiste più o non è di questo conto."
+      backLink="/plans"
+      backLabel="Torna ai piani"
+      (retry)="reload()"
+    />
   } @else if (empty()) {
     <mu-callout tone="secondary" icon="info">Nessun piano in attesa di approvazione.</mu-callout>
   }

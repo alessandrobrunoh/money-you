@@ -9,6 +9,7 @@ import { Badge } from '../../../../shared/ui/badge/badge';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
+import { ErrorState } from '../../../../shared/ui/error-state/error-state';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
@@ -49,6 +50,7 @@ const APPROVER_LOOK = [
     BottomActions,
     Button,
     Callout,
+    ErrorState,
     List,
     ListIcon,
     ListItem,
@@ -98,10 +100,12 @@ export class PlanApprovalPage {
   });
 
   protected readonly empty = computed(() => this.plansRes.hasValue() && !this.planId());
-  protected readonly loadError = computed(() => {
-    const err = this.detailRes.error() ?? this.plansRes.error();
-    return err ? errorMessage(err) : null;
-  });
+  protected readonly loadError = computed(() => this.detailRes.error() ?? this.plansRes.error() ?? null);
+
+  protected reload(): void {
+    this.plansRes.reload();
+    this.detailRes.reload();
+  }
 
   protected readonly compare = computed(() => {
     const p = this.plan();

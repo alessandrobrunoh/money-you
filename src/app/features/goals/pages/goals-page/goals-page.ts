@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
 import { EuroPipe } from '../../../../shared/format';
 import { Callout } from '../../../../shared/ui/callout/callout';
+import { ErrorState } from '../../../../shared/ui/error-state/error-state';
 import { Fab } from '../../../../shared/ui/fab/fab';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
@@ -20,7 +20,7 @@ type GoalSort = 'default' | 'progress' | 'remaining';
 /** 6.1 Obiettivi — goals of every visible household account with summary tiles; cards open 6.3, the FAB opens 6.2. */
 @Component({
   selector: 'mu-goals-page',
-  imports: [RouterLink, TopAppBar, Page, StatGrid, StatTile, GoalCard, Fab, IconButton, Menu, Callout, EuroPipe],
+  imports: [RouterLink, TopAppBar, Page, StatGrid, StatTile, GoalCard, Fab, IconButton, Menu, Callout, ErrorState, EuroPipe],
   templateUrl: './goals-page.html',
   styleUrl: './goals-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -36,7 +36,6 @@ export class GoalsPage {
   });
   /** New goals go on the active account. */
   protected readonly canCreate = computed(() => this.session.can('goals.edit'));
-  protected readonly errorText = computed(() => errorMessage(this.store.error()));
 
   protected readonly sort = signal<GoalSort>('default');
   protected readonly sortItems: MenuItem<GoalSort>[] = [

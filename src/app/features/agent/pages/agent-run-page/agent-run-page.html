@@ -51,7 +51,14 @@
     }
 
     <p class="mu-body-s mu-text-variant cost">{{ r.cost }}</p>
-  } @else if (error(); as e) {
-    <p class="mu-body-m mu-text-variant cost" role="alert">{{ e }}</p>
+  } @else if (runRes.error(); as e) {
+    <mu-error-state
+      [error]="e"
+      notFoundTitle="Esecuzione non trovata"
+      notFoundText="Il link non corrisponde a nessuna esecuzione dell'agente."
+      backLink="/agent"
+      backLabel="Torna all'agente"
+      (retry)="runRes.reload()"
+    />
   }
 </mu-page>

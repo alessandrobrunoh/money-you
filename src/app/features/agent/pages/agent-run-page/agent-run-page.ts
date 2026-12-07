@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { errorMessage } from '../../../../core/api/api-error';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { Card } from '../../../../shared/ui/card/card';
+import { ErrorState } from '../../../../shared/ui/error-state/error-state';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
@@ -26,6 +26,7 @@ const HOUR_MS = 3_600_000;
     TopAppBar,
     Page,
     Card,
+    ErrorState,
     Icon,
     IconButton,
     ListIcon,
@@ -46,7 +47,7 @@ export class AgentRunPage {
   /** Route param `:id` (the run UUID). */
   readonly id = input<string>();
 
-  private readonly runRes = this.agent.run(this.id);
+  protected readonly runRes = this.agent.run(this.id);
   private readonly dto = computed(() => valueOr(this.runRes, null));
 
   /** The wake that started the run, looked up around its start (wakes are listed by time range). */
@@ -70,7 +71,6 @@ export class AgentRunPage {
   });
 
   protected readonly run = computed(() => toAgentRun(this.dto(), this.wake(), this.automation()));
-  protected readonly error = computed(() => (this.runRes.error() ? errorMessage(this.runRes.error()) : null));
 
   /** Proposals the run produced (D9: approving them goes through `agent.approve`). */
   protected readonly proposals = computed(() => {

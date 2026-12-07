@@ -25,8 +25,8 @@
   @for (goal of goals(); track goal.id) {
     <mu-goal-card [goal]="goal" />
   } @empty {
-    @if (store.error()) {
-      <mu-callout tone="error" icon="error" title="Obiettivi non disponibili">{{ errorText() }}</mu-callout>
+    @if (store.error(); as e) {
+      <mu-error-state layout="inline" [error]="e" title="Obiettivi non disponibili" (retry)="store.reload()" />
     } @else if (store.loaded()) {
       <mu-callout tone="secondary" icon="flag" title="Nessun obiettivo">
         Dai un perché ai tuoi risparmi: un viaggio, un fondo di emergenza, la pensione.
