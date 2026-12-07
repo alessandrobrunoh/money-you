@@ -14,7 +14,7 @@ import { ApiError, errorMessage } from '../../../../core/api/api-error';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { AssetCategory, CategoryId } from '../../../../core/models/finance';
 import { ChartSegment, DonutChart, ProgressBar } from '../../../../shared/charts';
-import { formatEuro, formatPercent, formatPoints, FORMAT_PIPES } from '../../../../shared/format';
+import { formatEuro, formatPercent, formatPoints, FORMAT_PIPES, maskAmount } from '../../../../shared/format';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
@@ -154,7 +154,8 @@ export class AllocationDetailPage {
     const s = this.suggestion();
     if (s) {
       return {
-        text: s.title,
+        // written by the server ("Versa 294 € in VWCE…"): mask its amounts with "Nascondi importi"
+        text: maskAmount(s.title),
         action: this.suggestions.canApply(s) ? applyLabel(s.kind) : undefined,
         doneLabel: appliedLabel(s.kind),
       };
