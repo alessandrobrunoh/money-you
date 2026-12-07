@@ -28,6 +28,7 @@ mod imports;
 pub mod jobs;
 mod recurring;
 mod summary;
+pub use summary::day_and_week_returns;
 mod taxes;
 pub mod transactions;
 

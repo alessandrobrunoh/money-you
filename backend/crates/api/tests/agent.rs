@@ -348,6 +348,52 @@ async fn automations_validate_their_rule_and_run_through_the_engine() {
 }
 
 #[tokio::test]
+async fn morning_report_has_meta_and_market_returns() {
+    let app = TestApp::new().await;
+    let mario = app.register("Mario").await;
+    seed_portfolio(&app, &mario).await;
+    // Live: 4.000 € with 4.000 € paid in. Yesterday's close 3.960 € (same money in): +1,0%. An older close a week
+    // ago, 3.800 €: +5,3% when it is the week's base, i.e. unless today is Monday (then the base is yesterday).
+    let today = Utc::now().with_timezone(&chrono_tz::Europe::Rome).date_naive();
+    let yesterday = today.pred_opt().unwrap();
+    let older = today - Duration::days(8);
+    for (day, total) in [(yesterday, 3960), (older, 3800)] {
+        sql(
+            &app,
+            format!(
+                "INSERT INTO portfolio_snapshots (account_id, day, total_value, net_contributions) \
+                 VALUES ('{}', '{day}', {total}, 4000)",
+                mario.account_id
+            ),
+        )
+        .await;
+    }
+    let (status, a) = mario
+        .post(
+            "/agent/automations",
+            json!({
+                "name": "Buongiorno",
+                "accountId": mario.account_id,
+                "trigger": {"type": "schedule", "time": "07:00"},
+                "action": {"type": "report", "kind": "morning"},
+                "notify": {"channel": "report_only"}
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{a}");
+    let (status, run) = mario.post(&format!("/agent/automations/{}/run", a["id"].as_str().unwrap()), json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    let (_, report) = mario.get(&format!("/agent/reports/{}", run["reportIds"][0].as_str().unwrap())).await;
+    let body = &report["body"];
+    let meta = body["meta"].as_str().expect("meta");
+    assert!(meta.starts_with("Scritto dall'agente · ") && meta.ends_with(" s"), "{meta}");
+    assert_eq!(body["yesterdayPct"], json!(1.0), "{body}");
+    let monday = api::domain::performance::previous_week_end(today) == yesterday;
+    assert_eq!(body["weekPct"], json!(if monday { 1.0 } else { 5.3 }), "{body}");
+    assert!(body["kpis"].is_array());
+}
+
+#[tokio::test]
 async fn wakes_respect_quiet_hours_and_the_daily_limit() {
     let app = TestApp::new().await;
     let mario = app.register("Mario").await;

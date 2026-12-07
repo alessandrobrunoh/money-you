@@ -135,6 +135,10 @@ pub struct PortfolioSnapshot {
     /// False when the caller lacks `balance.view`: the engine then speaks in percentages only.
     pub show_amounts: bool,
     pub total: Decimal,
+    /// Market return since yesterday's close and since last week's close, in percent
+    /// (`portfolio::day_and_week_returns`); `None` without a snapshot that old.
+    pub day_return_pct: Option<Decimal>,
+    pub week_return_pct: Option<Decimal>,
     pub adherence_pct: Option<Decimal>,
     pub tolerance_pts: Decimal,
     pub categories: Vec<CategorySnapshot>,
@@ -652,6 +656,16 @@ fn report_draft(
     let mut body = json!({ "summary": summary, "kpis": kpis, "news": news, "actions": actions });
     if let Some(adherence) = ctx.portfolio.as_ref().and_then(|p| p.adherence_pct) {
         body["adherence"] = json!(adherence);
+    }
+    // The morning hero: market return since yesterday's and since last week's close (`meta` is added when the run
+    // is recorded, with its real time and duration).
+    if let ("morning", Some(p)) = (kind, ctx.portfolio.as_ref()) {
+        if let Some(day) = p.day_return_pct {
+            body["yesterdayPct"] = json!(day);
+        }
+        if let Some(week) = p.week_return_pct {
+            body["weekPct"] = json!(week);
+        }
     }
     let prediction = match (kind, ctx.portfolio.as_ref().and_then(|p| p.adherence_pct)) {
         ("weekly" | "briefing", Some(adh)) => {

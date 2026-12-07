@@ -336,11 +336,14 @@ pub async fn portfolio_snapshot(
             off_target: c.off_target,
         })
         .collect();
+    let (day_return_pct, week_return_pct) = crate::routes::portfolio::day_and_week_returns(db, account.id, &v).await?;
     Ok(PortfolioSnapshot {
         account_id: account.id,
         account_name: account.name.clone(),
         show_amounts: permissions.contains(&Permission::BalanceView),
         total: v.allocation.total,
+        day_return_pct,
+        week_return_pct,
         adherence_pct: v.allocation.adherence_pct,
         tolerance_pts: v.allocation.tolerance_pts,
         categories,

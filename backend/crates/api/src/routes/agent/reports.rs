@@ -126,14 +126,17 @@ struct ReportBodyDoc {
     summary: Option<Vec<String>>,
     /// Plan adherence when the report was written, 0–100 with one decimal (same value as `adherencePct` then).
     adherence: Option<Decimal>,
-    /// Morning reports: day change and week market change of the account, in percent.
+    /// Morning reports: market return of the account (new money left out, one decimal) since yesterday's close.
     yesterday_pct: Option<Decimal>,
+    /// Morning reports: market return since last week's close (the Sunday before this week). Seeded weekly reports
+    /// carry it too, next to `weekChange` and `weekContributions` (EUR): their `title` is wording only.
     week_pct: Option<Decimal>,
     kpis: Option<Vec<ReportKpiDoc>>,
     news: Option<Vec<ReportNewsDoc>>,
     /// "Cosa fare" rows (morning, special, engine-written weekly). Briefing reports use cards instead.
     actions: Option<Vec<ReportActionDoc>>,
-    /// Free text line above the title ("Scritto dall'agente · …"); the client builds one when missing.
+    /// Line above the title: "Scritto dall'agente · dom 6 dic, 07:00 · 41 s" (start of the run in the household's
+    /// time zone, and its duration). Every report written by a run has it.
     meta: Option<String>,
 }
 

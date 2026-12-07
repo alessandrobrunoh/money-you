@@ -145,6 +145,9 @@ numeri differiscono per scelta, hanno nomi di campo diversi. Il test `key_number
     ultimo giorno) e arriva al valore live.
   - `portfolio/history?range=1m` è invece un mese mobile (oggi − 1 mese). Le due cifre non vanno mostrate con la
     stessa etichetta.
+  - Il report del mattino (`yesterdayPct`, `weekPct`) usa `returnPct`, solo mercato: dall'ultimo snapshot entro ieri
+    e dall'ultimo entro la domenica prima della settimana corrente, fino al valore live
+    (`portfolio::day_and_week_returns`). Il seed calcola gli stessi numeri dai suoi ledger.
 - **Aderenza e scostamento** (`domain/valuation.rs`): `deviationPts = weightPct − targetPct` sui valori mostrati (una
   decimale), quindi chi lo ricalcola ottiene lo stesso numero. `adherencePct` usa i pesi esatti, arrotondati a una
   decimale alla fine (`valuation::adherence_pct`). Riepilogo, dettaglio del piano, `rebalance.adherenceBefore`, chat
@@ -419,6 +422,12 @@ famiglia e quelle legate a un conto dove ha `agent.use`; le conversazioni restan
   action?: { label, link } }` e le notizie (`news`) hanno sempre `meta` e `impact` (`Impatto alto/medio/basso`). Il
   briefing mensile usa invece `actions` come schede con `id`, `title`, `body`, `cta`. I testi generati concordano il
   numero in italiano ("1 notizia", "2 notizie").
+  Ogni report scritto da un'esecuzione ha `meta` ("Scritto dall'agente · dom 6 dic, 07:00 · 41 s": inizio nel fuso
+  della famiglia e `durationMs` dell'esecuzione), aggiunto quando l'esecuzione viene registrata, per qualsiasi motore.
+  Il report del mattino porta anche `yesterdayPct` e `weekPct` (vedi "Numeri chiave") quando esistono snapshot così
+  vecchi. I titoli sono solo parole: gli importi stanno in campi propri (settimanale: `weekChange`,
+  `weekContributions`, `marketTotal`, `weekPct`) e le etichette (`growth[].label`) sono parole intere; accorciarle
+  spetta al client.
 - **Sveglie**: ore di silenzio e limiti giornalieri si valutano nel fuso della famiglia (`agent_settings.timezone`,
   default Europe/Rome). Il job `agent-wakes` le esegue; una sveglia non eseguita diventa `skipped` e il motivo
   (pausa, ore di silenzio, limite, budget, …) va nel registro come `agent.wake_skipped`.

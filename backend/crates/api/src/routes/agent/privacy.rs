@@ -385,6 +385,8 @@ mod tests {
                 account_name: "Conto di Mario".into(),
                 show_amounts,
                 total: dec!(4000),
+                day_return_pct: None,
+                week_return_pct: None,
                 adherence_pct: Some(dec!(50)),
                 tolerance_pts: dec!(2),
                 categories: vec![CategorySnapshot {

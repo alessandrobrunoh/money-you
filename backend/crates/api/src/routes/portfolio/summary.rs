@@ -276,15 +276,39 @@ pub async fn month_to_date(
     account_id: Uuid,
     live: &HistoryPoint,
 ) -> ApiResult<Option<Performance>> {
-    let close = performance::previous_month_end(live.day);
-    let base = portfolio_snapshots::Entity::find()
+    let base = close_on_or_before(db, account_id, performance::previous_month_end(live.day)).await?;
+    Ok(performance::month_to_date(base.as_slice(), live.into()))
+}
+
+/// The latest snapshot of an account on or before `day`.
+async fn close_on_or_before(
+    db: &impl ConnectionTrait,
+    account_id: Uuid,
+    day: NaiveDate,
+) -> ApiResult<Option<ValuePoint>> {
+    Ok(portfolio_snapshots::Entity::find()
         .filter(portfolio_snapshots::Column::AccountId.eq(account_id))
-        .filter(portfolio_snapshots::Column::Day.lte(close))
+        .filter(portfolio_snapshots::Column::Day.lte(day))
         .order_by_desc(portfolio_snapshots::Column::Day)
         .one(db)
         .await?
-        .map(|s| ValuePoint { day: s.day, total_value: s.total_value, net_contributions: s.net_contributions });
-    Ok(performance::month_to_date(base.as_slice(), live.into()))
+        .map(|s| ValuePoint { day: s.day, total_value: s.total_value, net_contributions: s.net_contributions }))
+}
+
+/// Market return (`Performance::return_pct`, new money left out) of the morning report: since yesterday's close
+/// (latest snapshot on or before yesterday) and since last week's close (on or before the previous Sunday), both to
+/// the live point. `None` when there is no snapshot that old.
+pub async fn day_and_week_returns(
+    db: &impl ConnectionTrait,
+    account_id: Uuid,
+    v: &AccountValuation,
+) -> ApiResult<(Option<Decimal>, Option<Decimal>)> {
+    let today = Utc::now().with_timezone(&Rome).date_naive();
+    let (live, _) = live_point(db, v, today).await?;
+    let yesterday = close_on_or_before(db, account_id, today.pred_opt().unwrap_or(today)).await?;
+    let week = close_on_or_before(db, account_id, performance::previous_week_end(today)).await?;
+    let ret = |base: Option<ValuePoint>| base.map(|b| performance::between(b, (&live).into()).return_pct);
+    Ok((ret(yesterday), ret(week)))
 }
 
 /// Live summary of the portfolio (Home, Posizioni).

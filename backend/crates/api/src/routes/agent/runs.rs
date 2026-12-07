@@ -7,7 +7,8 @@ use axum::{
     http::StatusCode,
     routing::get,
 };
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, Datelike, FixedOffset, Utc};
+use chrono_tz::Tz;
 use entity::{
     accounts, agent_run_sources, agent_run_steps, agent_runs, automations, instruments, notifications, predictions,
     quotes, reports, suggestions, wakes,
@@ -327,7 +328,7 @@ pub async fn execute(
             .id
         }
     };
-    let ids = RunIds { wake_id, account_id, automation: automation_model, model: model.clone() };
+    let ids = RunIds { wake_id, account_id, automation: automation_model, model: model.clone(), tz: request.ctx.tz };
     let run = match outcome {
         Ok(outcome) => record_outcome(&txn, scope, &spec.trigger_label, ids, started, outcome).await?,
         Err(e) => {
@@ -365,6 +366,8 @@ struct RunIds<'a> {
     account_id: Option<Uuid>,
     automation: Option<&'a automations::Model>,
     model: String,
+    /// The household's time zone, for the report's `meta` line.
+    tz: Tz,
 }
 
 async fn watched_quote(db: &DatabaseConnection, trigger: &TriggerSpec) -> ApiResult<Option<WatchedQuote>> {
@@ -391,7 +394,8 @@ async fn record_outcome(
     outcome: RunOutcome,
 ) -> ApiResult<agent_runs::Model> {
     let hid = scope.household_id();
-    let RunIds { wake_id, account_id, automation, model } = ids;
+    let RunIds { wake_id, account_id, automation, model, tz } = ids;
+    let finished = Utc::now();
     let run = agent_runs::ActiveModel {
         id: Set(Uuid::now_v7()),
         household_id: Set(hid),
@@ -400,7 +404,7 @@ async fn record_outcome(
         trigger_label: Set(trigger_label.into()),
         status: Set("succeeded".into()),
         started_at: Set(started.into()),
-        finished_at: Set(Some(Utc::now().into())),
+        finished_at: Set(Some(finished.into())),
         cost_eur: Set(outcome.cost_eur),
         conclusion: Set(Some(outcome.conclusion.clone())),
         account_id: Set(account_id),
@@ -441,6 +445,12 @@ async fn record_outcome(
             .order_by_desc(reports::Column::Number)
             .one(txn)
             .await?;
+        let mut body = r.body.clone();
+        if body.get("meta").is_none_or(|m| m.as_str().is_none_or(|s| s.trim().is_empty())) {
+            let wall_ms = (finished - started).num_milliseconds();
+            let took = run_duration_ms(Some(wall_ms), outcome.steps.iter().map(|s| s.duration_ms)).unwrap_or(wall_ms);
+            body["meta"] = serde_json::json!(report_meta(tz, started, took));
+        }
         let report = reports::ActiveModel {
             id: Set(Uuid::now_v7()),
             household_id: Set(hid),
@@ -451,7 +461,7 @@ async fn record_outcome(
             period_start: Set(Some(r.period_start)),
             period_end: Set(Some(r.period_end)),
             title: Set(r.title.clone()),
-            body: Set(r.body.clone()),
+            body: Set(body),
             read_at: Set(None),
             created_at: Set(Utc::now().into()),
         }
@@ -553,7 +563,7 @@ pub async fn load_detail(db: &impl ConnectionTrait, run: agent_runs::Model, mode
         .map(|s| s.id)
         .collect();
     let wall_clock_ms = run.finished_at.map(|f| (f - run.started_at).num_milliseconds());
-    let duration_ms = run_duration_ms(wall_clock_ms, &steps);
+    let duration_ms = run_duration_ms(wall_clock_ms, steps.iter().map(|s| s.duration_ms));
     Ok(RunDetail { run: run.into(), duration_ms, model, steps, sources, report_ids, suggestion_ids })
 }
 
@@ -561,26 +571,53 @@ pub async fn load_detail(db: &impl ConnectionTrait, run: agent_runs::Model, mode
 /// The deterministic engine declares the steps' durations without waiting for them, which made `finished_at −
 /// started_at` a millisecond while the steps showed seconds; a model call is timed and its steps share the elapsed
 /// time, so there both agree. `None` while the run has not finished.
-fn run_duration_ms(wall_clock_ms: Option<i64>, steps: &[StepDto]) -> Option<i64> {
-    let steps_ms: i64 = steps.iter().map(|s| i64::from(s.duration_ms.max(0))).sum();
+fn run_duration_ms(wall_clock_ms: Option<i64>, step_ms: impl IntoIterator<Item = i32>) -> Option<i64> {
+    let steps_ms: i64 = step_ms.into_iter().map(|ms| i64::from(ms.max(0))).sum();
     wall_clock_ms.map(|wall| wall.max(0).max(steps_ms))
+}
+
+/// The line above a report's title: "Scritto dall'agente · dom 6 dic, 07:00 · 41 s", with the run's start in the
+/// household's time zone and its duration as the run detail shows it.
+fn report_meta(tz: Tz, started: DateTime<Utc>, duration_ms: i64) -> String {
+    const DAYS: [&str; 7] = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"];
+    const MONTHS: [&str; 12] = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
+    let at = started.with_timezone(&tz);
+    let secs = ((duration_ms.max(0) + 500) / 1000).max(1);
+    let took = if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) };
+    format!(
+        "Scritto dall'agente · {} {} {}, {} · {took}",
+        DAYS[at.weekday().num_days_from_monday() as usize],
+        at.day(),
+        MONTHS[at.month0() as usize],
+        at.format("%H:%M")
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{StepDto, run_duration_ms};
-
-    fn step(ms: i32) -> StepDto {
-        StepDto { position: 1, title: "Ha letto i prezzi".into(), detail: None, duration_ms: ms }
-    }
+    use super::{report_meta, run_duration_ms};
+    use chrono::{TimeZone, Utc};
 
     #[test]
     fn duration_covers_the_steps() {
         // The mock engine finishes in a millisecond but declares 6,5 s of steps.
-        assert_eq!(run_duration_ms(Some(1), &[step(330), step(780), step(5_390)]), Some(6_500));
+        assert_eq!(run_duration_ms(Some(1), [330, 780, 5_390]), Some(6_500));
         // A slower run keeps its wall-clock time.
-        assert_eq!(run_duration_ms(Some(41_000), &[step(800), step(300)]), Some(41_000));
-        assert_eq!(run_duration_ms(Some(5), &[]), Some(5));
-        assert_eq!(run_duration_ms(None, &[step(100)]), None);
+        assert_eq!(run_duration_ms(Some(41_000), [800, 300]), Some(41_000));
+        assert_eq!(run_duration_ms(Some(5), []), Some(5));
+        assert_eq!(run_duration_ms(None, [100]), None);
+    }
+
+    #[test]
+    fn report_meta_reads_like_the_seed() {
+        let started = Utc.with_ymd_and_hms(2026, 12, 6, 6, 0, 0).unwrap();
+        assert_eq!(
+            report_meta(chrono_tz::Europe::Rome, started, 40_600),
+            "Scritto dall'agente · dom 6 dic, 07:00 · 41 s"
+        );
+        assert_eq!(
+            report_meta(chrono_tz::Europe::Rome, started, 75_000),
+            "Scritto dall'agente · dom 6 dic, 07:00 · 1 min 15 s"
+        );
     }
 }
