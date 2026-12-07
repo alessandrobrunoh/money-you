@@ -45,8 +45,13 @@ h1 {
 }
 
 .error,
-.sheet-text {
+.sheet-text,
+.note {
   margin: 0;
+}
+
+.note {
+  margin-top: -8px;
 }
 
 /* Pending invitation banner, same as 8.4. */

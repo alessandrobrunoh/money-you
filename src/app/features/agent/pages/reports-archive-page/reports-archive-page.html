@@ -1,7 +1,5 @@
 @let acc = accuracy();
-<mu-top-app-bar variant="large" title="Report">
-  <button mu-icon-button icon="search" label="Cerca nei report"></button>
-</mu-top-app-bar>
+<mu-top-app-bar variant="large" title="Report" backLink="/agent" />
 
 <mu-page>
   <mu-card tone="primary" [radius]="36" [gap]="10" class="accuracy">
@@ -56,7 +54,7 @@
         [supporting]="r.period"
         chevron
       >
-        <mu-avatar leading [initials]="r.badge" [shape]="r.shape" [tone]="tones[r.kind].tone" [filled]="tones[r.kind].filled" [label]="r.badge" />
+        <mu-list-icon leading [icon]="r.icon" [shape]="r.shape" [tone]="tones[r.kind].tone" [filled]="tones[r.kind].filled" />
       </a>
     } @empty {
       @if (!loading()) {

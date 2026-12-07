@@ -1,8 +1,4 @@
-<mu-top-app-bar variant="large" titleSize="m" [title]="title()" [subtitle]="subtitle()">
-  @if (canManage() && !closed()) {
-    <a mu-icon-button icon="person_add" label="Invita una persona" [routerLink]="['/accounts', id(), 'invite']"></a>
-  }
-</mu-top-app-bar>
+<mu-top-app-bar variant="large" titleSize="m" [title]="title()" [subtitle]="subtitle()" />
 
 <mu-page>
   @if (loadError(); as e) {
@@ -22,14 +18,17 @@
 
   <div class="members">
     @for (m of members(); track m.dto.grantId) {
+      @let picked = m.dto.grantId === subjectId();
       <button
         mu-card
         type="button"
+        [tone]="picked ? 'secondary' : 'surface'"
         [padding]="14"
         [gap]="6"
         align="center"
         class="member"
-        [attr.aria-pressed]="m.dto.grantId === subjectId()"
+        [class.picked]="picked"
+        [attr.aria-pressed]="picked"
         [attr.aria-label]="m.name + ', ' + m.role"
         (click)="openMember(m)"
       >
@@ -48,19 +47,36 @@
         <span class="member-name" [class.long]="m.name.length > 12">{{ m.name }}</span>
         <mu-badge size="s" tone="secondary">{{ m.role }}</mu-badge>
         <span class="mu-body-s mu-text-variant">{{ m.note }}</span>
+        @if (m.manageable) {
+          <span class="mu-label-m manage-hint"><mu-icon name="edit" [size]="14" /> Ruolo</span>
+        }
       </button>
     }
   </div>
+
+  @if (canManage() && !closed()) {
+    <mu-list>
+      <a
+        mu-list-item
+        [routerLink]="['/accounts', id(), 'invite']"
+        headline="Invita una persona"
+        supporting="Scegli tu cosa potrà vedere e fare"
+        chevron
+      >
+        <mu-list-icon leading icon="person_add" tone="primary" />
+      </a>
+    </mu-list>
+  }
 
   @for (inv of invitations(); track inv.id) {
     <div class="invite" role="status">
       <mu-icon name="schedule_send" class="invite-icon" />
       <div class="invite-text">
         <span class="mu-title-s">Invito in attesa</span>
-        <span class="mu-body-s">{{ inv.email }} · {{ inv.expires }}</span>
+        <span class="mu-body-s">{{ inv.email }} · {{ inv.roleLabel }} · {{ inv.expires }}</span>
       </div>
       @if (canManage()) {
-        <button mu-button="tonal" [disabled]="revoking() === inv.id" (click)="revokeInvitation(inv)">Annulla</button>
+        <button mu-button="tonal" [disabled]="revoking() === inv.id" (click)="askRevoke(inv)">Annulla</button>
       }
     </div>
   }
@@ -92,7 +108,7 @@
   }
 
   @if (subject(); as s) {
-    <mu-section-header [title]="'Cosa può fare ' + s.dto.displayName" />
+    <mu-section-header [title]="'Cosa può fare ' + s.dto.displayName" [subtitle]="'Ruolo: ' + s.role" />
     <mu-list class="permissions">
       @for (p of permissions(); track p.id) {
         <mu-list-item headlineStyle="dense" [headline]="p.headline" [supporting]="p.supporting ?? ''">
@@ -172,9 +188,23 @@
       <mu-radio-card [option]="r.value" [headline]="r.headline" [description]="r.description" />
     }
   </mu-radio-group>
+  <!-- Removing is not the main action of this sheet: an outlined, error-coloured text button, not a red fill (F5). -->
+  <button mu-button="text" size="m" icon="person_remove" class="remove" [disabled]="savingMember()" (click)="removeMember()">
+    Togli l'accesso a {{ sheetMember()?.dto?.displayName }}
+  </button>
   <ng-container actions>
-    <button mu-button="danger" size="m" icon="person_remove" [disabled]="savingMember()" (click)="removeMember()">Rimuovi</button>
-    <button mu-button size="m" [disabled]="savingMember()" (click)="saveMember()">Salva</button>
+    <button mu-button="outlined" size="m" [disabled]="savingMember()" (click)="sheetMember.set(null)">Annulla</button>
+    <button mu-button size="m" [disabled]="savingMember()" (click)="saveMember()">Salva ruolo</button>
+  </ng-container>
+</mu-bottom-sheet>
+
+<mu-bottom-sheet [(open)]="revokeOpen" title="Annullare l'invito?" (closed)="toRevoke.set(null)">
+  <p class="mu-body-m mu-text-variant sheet-text">
+    Il link mandato a {{ toRevoke()?.email }} smette subito di funzionare. Potrai sempre invitare di nuovo.
+  </p>
+  <ng-container actions>
+    <button mu-button="outlined" size="m" (click)="revokeOpen.set(false)">Indietro</button>
+    <button mu-button="danger" size="m" [disabled]="revoking() !== null" (click)="revokeInvitation()">Annulla invito</button>
   </ng-container>
 </mu-bottom-sheet>
 

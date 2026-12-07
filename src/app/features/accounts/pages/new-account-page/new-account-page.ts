@@ -16,6 +16,16 @@ import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AccountsApi } from '../../data/accounts-api';
 import { ACCOUNT_TYPES, AccountType, toneOf } from '../../data/accounts.config';
 import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
+import { ActionHint } from '../../../../shared/ui/action-hint/action-hint';
+
+/** Example names shown as the placeholder, by kind of account. */
+const NAME_EXAMPLES: Record<AccountType, string> = {
+  personal: 'Es. Risparmi',
+  joint: 'Es. Casa e viaggi',
+  child: 'Es. Il conto di Sofia',
+  readonly: 'Es. Per il commercialista',
+  sandbox: 'Es. Prove di trading',
+};
 
 /** Beneficiary option for a child not yet in the household. */
 const NEW_CHILD = 'new';
@@ -31,7 +41,7 @@ const NEW_CHILD = 'new';
   selector: 'mu-new-account-page',
   imports: [
     TopAppBar, Page, StepIndicator, RadioGroup, RadioCard, ListIcon, Avatar, SectionHeader, TextField, BottomActions,
-    Button, StrongAuthSheet,
+    Button, StrongAuthSheet, ActionHint,
   ],
   templateUrl: './new-account-page.html',
   styleUrl: './new-account-page.scss',
@@ -44,11 +54,19 @@ export class NewAccountPage {
   private readonly auth = viewChild.required(StrongAuthSheet);
 
   protected readonly types = ACCOUNT_TYPES;
-  protected readonly type = signal<AccountType>('joint');
-  protected readonly name = signal('Casa e viaggi');
+  /** Nothing chosen up front (F6): the person picks the kind, and the name starts empty with an example. */
+  protected readonly type = signal<AccountType | null>(null);
+  protected readonly name = signal('');
 
-  protected readonly selected = computed(() => this.types.find((t) => t.value === this.type()) ?? this.types[1]!);
-  protected readonly nameError = computed(() => (this.name().trim() ? null : 'Dai un nome al conto'));
+  protected readonly selected = computed(() => this.types.find((t) => t.value === this.type()) ?? null);
+  protected readonly namePlaceholder = computed(() => NAME_EXAMPLES[this.type() ?? 'personal']);
+  protected readonly nameError = computed(() =>
+    this.attempted() && !this.name().trim() ? 'Dai un nome al conto' : null,
+  );
+  /** Why "Continua" cannot go on yet; empty when it can. */
+  protected readonly nextReason = computed(() =>
+    !this.selected() ? 'Scegli per chi è il conto' : !this.name().trim() ? 'Dai un nome al conto' : '',
+  );
 
   /** The only other adult of the household with a login, if there is exactly one ("invita Mamma"). */
   private readonly partner = computed(() => {
@@ -59,6 +77,7 @@ export class NewAccountPage {
   });
   protected readonly cta = computed(() => {
     const t = this.selected();
+    if (!t) return 'Continua';
     return t.value === 'joint' && this.partner() ? `${t.cta} ${this.partner()}` : t.cta;
   });
 
@@ -85,8 +104,12 @@ export class NewAccountPage {
   protected readonly error = signal<string | null>(null);
 
   protected async next(): Promise<void> {
-    if (this.nameError() || this.busy()) return;
     const t = this.selected();
+    if (!t || this.busy()) return;
+    if (!this.name().trim()) {
+      this.attempted.set(true);
+      return;
+    }
     const addingChild = t.kind === 'child' && this.beneficiary() === NEW_CHILD;
     if (addingChild && (!this.childName().trim() || !this.childBirth())) {
       this.attempted.set(true);

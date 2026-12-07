@@ -9,7 +9,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  color: var(--mu-on-secondary-container);
+  color: var(--mu-on-tertiary-container);
   line-height: normal;
 }
 
@@ -25,30 +25,9 @@
   letter-spacing: 0.1px;
 }
 
-.funnel {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-}
-
-.step {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
-.bar {
-  width: 22px;
-  border-radius: 8px;
-}
-
-.step-value {
-  font-size: 11px;
-  line-height: normal;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-  color: var(--mu-on-secondary-container);
+.summary-sub {
+  font-size: 14px;
+  letter-spacing: 0.2px;
 }
 
 .news {

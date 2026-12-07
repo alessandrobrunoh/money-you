@@ -60,6 +60,24 @@ export function isOwnAccount(kind: AccountKindDto, role: Role): boolean {
   return role === 'owner' && (kind === 'personal' || kind === 'sandbox');
 }
 
+/**
+ * Screens that show one object of the active account, with the list to fall back to after switching account: the
+ * object belongs to the previous account, and opening it on the new one answers 404 (F7).
+ */
+const ACCOUNT_SCOPED: readonly [RegExp, string][] = [
+  [/^\/positions\/(?!search|new|import)[^/?#]+/, '/positions'],
+  [/^\/goals\/(?!new)[^/?#]+/, '/goals'],
+  [/^\/home\/allocation\//, '/home'],
+  [/^\/budget\/loans\//, '/budget/recurring'],
+  [/^\/plans\/(approve|new|rebalance|targets)/, '/plans'],
+  [/^\/accounts\/[^/]+\/(members|invite)/, '/home'],
+];
+
+/** The list to show instead of `url` after an account switch, or `null` when `url` works on any account. */
+export function accountScopedParent(url: string): string | null {
+  return ACCOUNT_SCOPED.find(([pattern]) => pattern.test(url))?.[1] ?? null;
+}
+
 export function switcherVisual(account: Account, role: Role): SwitcherVisual {
   switch (account.kind) {
     case 'sandbox':
@@ -154,11 +172,41 @@ export interface InviteRoleOption {
   kinds: AccountKindDto[];
 }
 
+/** Safest first: "Sola lettura" is the default (F4), full powers are the last, deliberate choice. */
 export const INVITE_ROLES: InviteRoleOption[] = [
-  { value: 'co-owner', icon: 'handshake', headline: 'Co-titolare', description: 'Stessi poteri, quote condivise', role: 'co_owner', kinds: ['joint'] },
-  { value: 'depositor', icon: 'add_card', headline: 'Può versare', description: 'Aggiunge soldi, non preleva', role: 'viewer', overrides: { 'portfolio.write': true }, kinds: ['personal', 'joint', 'child', 'sandbox'] },
-  { value: 'readonly', icon: 'visibility', headline: 'Sola lettura', description: 'Vede saldi e report', role: 'viewer', kinds: ['personal', 'joint', 'child', 'sandbox'] },
-  { value: 'tutor', icon: 'shield_person', headline: 'Tutore', description: 'Gestisce per un minore', role: 'guardian', kinds: ['child'] },
+  {
+    value: 'readonly',
+    icon: 'visibility',
+    headline: 'Sola lettura',
+    description: 'Vede saldi, posizioni e report. Non cambia nulla.',
+    role: 'viewer',
+    kinds: ['personal', 'joint', 'child', 'sandbox'],
+  },
+  {
+    value: 'depositor',
+    icon: 'add_card',
+    headline: 'Può versare',
+    description: 'Come sola lettura, in più registra versamenti e acquisti. Non tocca piano e target.',
+    role: 'viewer',
+    overrides: { 'portfolio.write': true },
+    kinds: ['personal', 'joint', 'child', 'sandbox'],
+  },
+  {
+    value: 'tutor',
+    icon: 'shield_person',
+    headline: 'Tutore',
+    description: 'Gestisce il conto per il minore: versa, cambia il piano, approva.',
+    role: 'guardian',
+    kinds: ['child'],
+  },
+  {
+    value: 'co-owner',
+    icon: 'handshake',
+    headline: 'Co-titolare',
+    description: 'Gli stessi poteri tuoi: versa, cambia piano e target, invita persone. Le quote sono condivise.',
+    role: 'co_owner',
+    kinds: ['joint'],
+  },
 ];
 
 export type InviteExpiry = 'never' | '30d' | 'fiscal';

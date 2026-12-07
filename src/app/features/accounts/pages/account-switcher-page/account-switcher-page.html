@@ -73,7 +73,7 @@
           [tone]="selected ? 'primary' : 'default'"
           [headline]="account.name"
           [supporting]="account.detail"
-          [value]="group.showValue ? (account.value | euro) : ''"
+          [value]="account.value | euro"
           (click)="select(account.id)"
         >
           @if (v.avatar) {
@@ -92,8 +92,10 @@
     </mu-list>
   }
 
+  <p class="mu-body-s mu-text-variant hint">Tocca un conto per passarci subito.</p>
+
   <ng-container actions>
-    <button mu-button="outlined" size="m" icon="settings" (click)="manage()">Gestisci</button>
-    <button mu-button size="m" (click)="go('/home')">Cambia conto</button>
+    <button mu-button="outlined" size="m" icon="add" (click)="go('/accounts/new')">Nuovo conto</button>
+    <button mu-button="tonal" size="m" icon="group" aria-label="Persone e permessi del conto" (click)="manage()">Persone</button>
   </ng-container>
 </mu-bottom-sheet>

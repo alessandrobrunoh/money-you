@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { errorMessage } from '../../../../core/api/api-error';
 import { WaterfallChart } from '../../../../shared/charts';
+import { MaskPipe } from '../../../../shared/format';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
 import { Card } from '../../../../shared/ui/card/card';
+import { ErrorState } from '../../../../shared/ui/error-state/error-state';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
@@ -30,6 +31,7 @@ const SCENARIO_LABELS: Record<EcbScenario, string> = { none: 'Nessun taglio', cu
     TopAppBar,
     Page,
     Card,
+    ErrorState,
     Icon,
     IconButton,
     SectionHeader,
@@ -39,6 +41,7 @@ const SCENARIO_LABELS: Record<EcbScenario, string> = { none: 'Nessun taglio', cu
     Badge,
     ButtonGroup,
     WaterfallChart,
+    MaskPipe,
   ],
   templateUrl: './weekly-report-page.html',
   styleUrl: './weekly-report-page.scss',
@@ -55,10 +58,11 @@ export class WeeklyReportPage {
   });
   protected readonly loading = this.source.loading;
   protected readonly empty = this.source.empty;
-  protected readonly error = computed(() => {
-    const e = this.source.error();
-    return e ? errorMessage(e) : null;
-  });
+  protected readonly error = this.source.error;
+
+  protected reload(): void {
+    this.source.reload();
+  }
 
   /** Scenario options the report actually has, in the mockup order. */
   protected readonly scenarioOptions = computed<ButtonGroupOption<EcbScenario>[]>(() => {

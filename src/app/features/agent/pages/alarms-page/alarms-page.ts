@@ -3,7 +3,6 @@ import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, sig
 import { RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { ProgressBar } from '../../../../shared/charts';
-import { Badge } from '../../../../shared/ui/badge/badge';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Card } from '../../../../shared/ui/card/card';
@@ -50,7 +49,6 @@ const DEFAULT_QUIET = { from: '22:00', to: '07:00' };
     List,
     ListItem,
     ListIcon,
-    Badge,
     Card,
     ProgressBar,
     Shape,
@@ -120,10 +118,12 @@ export class AlarmsPage {
   protected readonly nextAlarms = computed(() => this.rows(this.alarms().filter((a) => a.day > this.selected()), true));
 
   private rows(alarms: readonly Alarm[], withDay: boolean): AlarmRow[] {
-    return alarms.map((a) => ({
-      ...a,
-      supporting: `${withDay ? this.dayList[a.day].dowShort + ' ' : ''}${a.time} · ${a.detail}`,
-    }));
+    // "martedì 8, 07:00", not "Mar 07:00" (Tuesday or March? A9).
+    const when = (a: Alarm) => {
+      const d = this.dayList[a.day];
+      return withDay ? `${d.dowLong} ${d.date}, ${a.time}` : a.time;
+    };
+    return alarms.map((a) => ({ ...a, supporting: `${when(a)} · ${a.detail}` }));
   }
 
   // ---------- wake sheet (new / move / cancel) ----------

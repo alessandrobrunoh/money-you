@@ -208,8 +208,12 @@ export class ChildAccountPage {
 
   /** Today's equity share (everything but cash) on the automatic path to the transfer age. */
   private readonly equityPath = computed(() => {
-    const categories = this.portfolioRes.hasValue() ? this.portfolioRes.value().allocation.categories : [];
-    const equity = categories.filter((c) => c.key !== 'liquidita').reduce((sum, c) => sum + c.weightPct, 0);
+    // By role, not by key: a renamed or custom cash category still counts as cash.
+    const categories: readonly { key: string; role?: string; weightPct: number }[] = this.portfolioRes.hasValue()
+      ? this.portfolioRes.value().allocation.categories
+      : [];
+    const isCash = (c: { key: string; role?: string }) => (c.role ? c.role === 'cash' : c.key === 'liquidita');
+    const equity = categories.filter((c) => !isCash(c)).reduce((sum, c) => sum + c.weightPct, 0);
     return glidePath(equity, this.child().yearsLeft);
   });
   protected readonly glide = computed<BarDatum[]>(() =>

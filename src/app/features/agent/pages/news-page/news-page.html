@@ -1,21 +1,12 @@
-@let f = funnel();
-<mu-top-app-bar variant="large" title="Notizie per te">
-  <button mu-icon-button icon="tune" label="Preferenze notizie"></button>
-</mu-top-app-bar>
+@let s = summary();
+<mu-top-app-bar variant="large" title="Notizie per te" backLink="/agent" />
 
 <mu-page>
-  <mu-card tone="secondary" [radius]="32" direction="row" align="center">
+  <mu-card tone="tertiary" [radius]="32" direction="row" align="center">
     <div class="summary-text">
-      <span class="summary-label">Ultime 24 ore</span>
-      <span class="summary-title">{{ f.read }} articoli letti, {{ f.kept }} tenuti per te</span>
-    </div>
-    <div class="funnel" role="img" [attr.aria-label]="f.read + ' letti, ' + f.relevant + ' sui tuoi asset, ' + f.kept + ' tenuti'">
-      @for (s of steps(); track s.label) {
-        <div class="step">
-          <span class="bar" [style.height.px]="s.height" [style.background]="s.color"></span>
-          <span class="step-value">{{ s.value }}</span>
-        </div>
-      }
+      <span class="summary-label">Scelte dall'agente</span>
+      <span class="summary-title">{{ s.kept }}</span>
+      <span class="summary-sub">{{ s.high }}</span>
     </div>
   </mu-card>
 
@@ -26,10 +17,10 @@
       <mu-agent-b-news-card [item]="n" />
     } @empty {
       @if (!loading()) {
-        <p class="caption">{{ error() ?? 'Nessuna notizia per questo filtro nelle ultime 24 ore.' }}</p>
+        <p class="caption">{{ error() ?? 'Nessuna notizia per questo filtro.' }}</p>
       }
     }
   </div>
 
-  <p class="caption">{{ discarded() }} articoli scartati: nessun impatto sul tuo piano.</p>
+  <p class="caption">L'agente tiene solo le notizie che toccano i tuoi strumenti.</p>
 </mu-page>

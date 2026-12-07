@@ -21,7 +21,13 @@
     }
   </mu-radio-group>
 
-  <mu-text-field label="Nome del conto" leadingIcon="edit" [error]="nameError()" [(value)]="name" />
+  <mu-text-field
+    label="Nome del conto"
+    leadingIcon="edit"
+    [placeholder]="namePlaceholder()"
+    [error]="nameError()"
+    [(value)]="name"
+  />
 
   @if (type() === 'child') {
     <mu-section-header title="Per quale figlio?" />
@@ -47,7 +53,20 @@
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full icon="arrow_forward" [disabled]="busy()" (click)="next()">{{ cta() }}</button>
+  <mu-action-hint #hint [text]="nextReason()" />
+  <button
+    mu-button
+    size="l"
+    full
+    icon="arrow_forward"
+    [disabled]="busy()"
+    [reason]="nextReason()"
+    [attr.aria-describedby]="hint.id"
+    (blocked)="hint.flash()"
+    (click)="next()"
+  >
+    {{ cta() }}
+  </button>
 </mu-bottom-actions>
 
 <mu-strong-auth-sheet />

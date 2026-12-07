@@ -142,7 +142,7 @@ export class AgentBDayStrip {
   }
 
   protected countLabel(count: number): string {
-    return count === 0 ? 'nessuna sveglia' : count === 1 ? '1 sveglia' : `${count} sveglie`;
+    return count === 0 ? 'nessuna esecuzione' : count === 1 ? '1 esecuzione' : `${count} esecuzioni`;
   }
 
   protected onKeydown(event: KeyboardEvent): void {

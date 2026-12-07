@@ -1,35 +1,41 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { ProgressRing } from '../../../../shared/charts';
 import { formatNumber } from '../../../../shared/format';
 import { Button } from '../../../../shared/ui/button/button';
 import { Card } from '../../../../shared/ui/card/card';
+import { Chip } from '../../../../shared/ui/chip/chip';
 import { Fab } from '../../../../shared/ui/fab/fab';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
+import { ScrollRow } from '../../../../shared/ui/scroll-row/scroll-row';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { StatGrid } from '../../../../shared/ui/stat-tile/stat-grid';
 import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { Switch } from '../../../../shared/ui/switch/switch';
-import { TabItem, Tabs } from '../../../../shared/ui/tabs/tabs';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AgentSuggestionCard } from '../../components/agent-suggestion-card/agent-suggestion-card';
 import { AgentApi, valueOr } from '../../data/agent-api';
+import { DEFAULT_WIDGET_ID } from '../../data/agent-widgets';
 import type { AgentAutomation, AgentMetric } from '../../data/agent.models';
 import { addDays, dayOffset, startOfDay } from '../../data/agent-time';
 import { budgetText, RUN_STATUS, toAgentStatus, toAutomations, toTodayRuns } from '../../data/agent-view';
 
-/** Tab id → route of the sibling screens reachable from the agent tabs. */
-const TAB_ROUTES: Record<string, string> = {
-  attivita: '/agent',
-  chat: '/agent/chat',
-  report: '/agent/reports',
-  memoria: '/agent/memory',
-};
+/**
+ * The agent's other screens, as plain links (A3: they used to be tabs that navigated away and dropped the tab bar).
+ * Chat has the FAB, so it is not repeated here.
+ */
+const DESTINATIONS: readonly { label: string; icon: string; link: string }[] = [
+  { label: 'Report', icon: 'description', link: '/agent/reports' },
+  { label: 'Notizie', icon: 'newspaper', link: '/agent/news' },
+  { label: 'Attività', icon: 'history', link: '/agent/activity' },
+  { label: 'Memoria', icon: 'psychology', link: '/agent/memory' },
+  { label: 'Widget', icon: 'widgets', link: `/agent/widgets/${DEFAULT_WIDGET_ID}` },
+];
 
 /** Open proposals shown on the home; the rest stay in the briefing. */
 const MAX_SUGGESTIONS = 3;
@@ -40,7 +46,8 @@ const MAX_SUGGESTIONS = 3;
   imports: [
     RouterLink,
     TopAppBar,
-    Tabs,
+    ScrollRow,
+    Chip,
     Page,
     Card,
     StatGrid,
@@ -61,16 +68,9 @@ const MAX_SUGGESTIONS = 3;
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AgentPage {
-  private readonly router = inject(Router);
   private readonly agent = inject(AgentApi);
 
-  protected readonly tabs: readonly TabItem[] = [
-    { id: 'attivita', label: 'Attività' },
-    { id: 'chat', label: 'Chat' },
-    { id: 'report', label: 'Report' },
-    { id: 'memoria', label: 'Memoria' },
-  ];
-  protected readonly tab = signal('attivita');
+  protected readonly destinations = DESTINATIONS;
 
   private readonly range = signal({ from: startOfDay(), to: addDays(startOfDay(), 7) });
   private readonly hubRes = this.agent.hub();
@@ -86,12 +86,13 @@ export class AgentPage {
 
   protected readonly metrics = computed<AgentMetric[]>(() => {
     const hub = this.hub();
-    // "Fonti lette": articles on the person's assets the agent picked up today (no per-day count of sources read).
-    const sourcesToday = valueOr(this.newsRes, []).filter((a) => dayOffset(new Date(a.publishedAt)) === 0).length;
+    // Articles on the person's assets the agent kept today. There is no count of sources read, so the tile doesn't
+    // claim one (A7: "Fonti lette 0" next to "5 notizie rilevanti" on Home).
+    const newsToday = valueOr(this.newsRes, []).filter((a) => dayOffset(new Date(a.publishedAt)) === 0).length;
     return [
-      { icon: 'alarm', label: 'Sveglie oggi', value: formatNumber(hub?.wakesToday ?? 0) },
-      { icon: 'newspaper', label: 'Fonti lette', value: formatNumber(sourcesToday) },
-      { icon: 'description', label: 'Report', value: formatNumber(hub?.unreadReports ?? 0) },
+      { icon: 'alarm', label: 'Esecuzioni oggi', value: formatNumber(hub?.wakesToday ?? 0) },
+      { icon: 'newspaper', label: 'Notizie di oggi', value: formatNumber(newsToday) },
+      { icon: 'description', label: 'Report da leggere', value: formatNumber(hub?.unreadReports ?? 0) },
     ];
   });
 
@@ -145,12 +146,5 @@ export class AgentPage {
 
   protected onResolved(): void {
     this.hubRes.reload();
-  }
-
-  protected onTab(id: string): void {
-    const route = TAB_ROUTES[id];
-    if (route && id !== 'attivita') {
-      void this.router.navigateByUrl(route);
-    }
   }
 }

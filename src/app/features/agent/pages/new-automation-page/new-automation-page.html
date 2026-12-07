@@ -17,23 +17,58 @@
     (send)="parse($event)"
   />
 
+  @if (!isEdit()) {
+    <mu-scroll-row aria-label="Esempi">
+      @for (e of examples; track e.label) {
+        <button type="button" mu-chip icon="stars" [disabled]="parsing()" (click)="useExample(e.text)">{{ e.label }}</button>
+      }
+    </mu-scroll-row>
+  }
+
   <div class="agent-head" aria-live="polite">
-    <mu-list-icon icon="stars" shape="burst" tone="primary" filled [size]="32" [iconSize]="16" />
+    <mu-list-icon icon="stars" shape="burst" tone="tertiary" filled [size]="32" [iconSize]="16" />
     <span [class.mu-text-error]="headlineIsError()">{{ headline() }}</span>
   </div>
 
-  <div class="rule" [class.parsing]="parsing() || loading()" role="list" aria-label="Regola proposta">
-    @for (b of rule(); track b.step) {
-      <mu-agent-b-rule-block role="listitem" [block]="b" (edit)="startEdit(b)" />
-    }
-  </div>
+  @if (rule().length) {
+    <div class="rule" [class.parsing]="parsing() || loading()" role="list" aria-label="Regola proposta">
+      @for (b of rule(); track b.step) {
+        <mu-agent-b-rule-block role="listitem" [block]="b" (edit)="startEdit(b)" />
+      }
+    </div>
+  }
 
   <mu-callout tone="secondary" icon="shield" title="Permessi">{{ permissions }}</mu-callout>
 </mu-page>
 
-<mu-bottom-actions row>
-  <button mu-button="outlined" size="m" icon="play_arrow" [disabled]="blocked()" (click)="tryNow()">Prova ora</button>
-  <button mu-button size="m" icon="check" [disabled]="blocked()" (click)="activate()">{{ isEdit() ? 'Salva' : 'Attiva' }}</button>
+<mu-bottom-actions>
+  <mu-action-hint #hint [text]="saveReason()" />
+  <div row>
+    <button
+      mu-button="outlined"
+      size="m"
+      icon="play_arrow"
+      [reason]="saveReason()"
+      [disabled]="blocked() && !saveReason()"
+      [attr.aria-describedby]="hint.id"
+      (blocked)="hint.flash()"
+      (click)="tryNow()"
+    >
+      Prova ora
+    </button>
+    <button
+      mu-button
+      size="m"
+      icon="check"
+      [reason]="saveReason()"
+      [disabled]="blocked() && !saveReason()"
+      [attr.aria-describedby]="hint.id"
+      (blocked)="hint.flash()"
+      (click)="activate()"
+    >
+      {{ isEdit() ? 'Salva' : 'Attiva' }}
+    </button>
+  </div>
 </mu-bottom-actions>
 
 <mu-bottom-sheet [(open)]="editOpen" [title]="'Modifica ' + (editingBlock()?.label ?? '').toLowerCase()">
@@ -49,7 +84,7 @@
 </mu-bottom-sheet>
 
 <mu-bottom-sheet [(open)]="confirmOpen" title="Eliminare l'automazione?">
-  <p class="confirm-text">L'agente non si sveglierà più per questa regola. Le esecuzioni e i report già fatti restano.</p>
+  <p class="confirm-text">L'agente non partirà più per questa regola. Le esecuzioni e i report già fatti restano.</p>
   @if (deleteError(); as e) {
     <p class="mu-body-s mu-text-error edit-error" role="alert">{{ e }}</p>
   }

@@ -82,18 +82,14 @@
   }
 </mu-page>
 
+<!-- O3: "Modifica" only once there is something to edit; with nothing recognised "Continua" skips to step 2. -->
 <mu-bottom-actions row>
-  <button
-    mu-button="outlined"
-    size="m"
-    type="button"
-    [disabled]="!rows().length"
-    [attr.aria-pressed]="editing()"
-    (click)="editing.set(!editing())"
-  >
-    {{ editing() ? 'Fatto' : 'Modifica' }}
-  </button>
-  <button mu-button size="m" type="button" [disabled]="!rows().length || busy()" (click)="continue()">
-    {{ busy() ? 'Salvataggio…' : savable() || !rows().length ? 'Continua' : 'Continua senza piano' }}
+  @if (rows().length) {
+    <button mu-button="outlined" size="m" type="button" [attr.aria-pressed]="editing()" (click)="editing.set(!editing())">
+      {{ editing() ? 'Fatto' : 'Modifica' }}
+    </button>
+  }
+  <button mu-button size="m" type="button" [disabled]="busy()" (click)="continue()">
+    {{ busy() ? 'Salvataggio…' : rows().length && savable() ? 'Continua' : 'Continua senza piano' }}
   </button>
 </mu-bottom-actions>

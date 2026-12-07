@@ -47,16 +47,56 @@ export interface PredictionsDto {
 /** Tone names the agent writes in report bodies. */
 export type BodyTone = 'primary' | 'secondary' | 'tertiary' | 'success' | 'warning' | 'error' | 'neutral';
 
+/** Category `role` (`GET /accounts/{a}/categories`, `/portfolio` allocation rows, each holding's `category`). */
+export type CategoryRoleDto =
+  | 'cash'
+  | 'equity'
+  | 'bond'
+  | 'thematic'
+  | 'crypto'
+  | 'trading'
+  | 'commodity'
+  | 'real_estate'
+  | 'other';
+
 // ---------------------------------------------------------------- report bodies
 
+/** A headline the morning report links to (schema `AgentReportBody.news[]`). */
+export interface ReportNewsDto {
+  title: string;
+  meta?: string;
+  icon?: string;
+  tone?: BodyTone;
+  /** Pill text ("Impatto alto", "Da seguire"); its colour is `impactTone`. */
+  impact?: string;
+  impactTone?: BodyTone;
+  publisher?: string;
+  level?: ImpactLevelDto;
+  direction?: 'positive' | 'negative' | 'neutral' | string;
+  /** The article itself, when the agent has it. */
+  url?: string;
+}
+
+/** One "Cosa fare" row (schema `AgentReportBody.actions[]`); `action` is an in-app link button. */
+export interface ReportActionDto {
+  text: string;
+  icon?: string;
+  tone?: BodyTone;
+  action?: { label: string; link: string };
+}
+
+/** `AgentReportBody` of morning and special reports. */
 export interface MorningBodyDto {
   meta?: string;
-  summary?: string;
+  /** One sentence per item, rendered as a list. Older bodies may still carry a single string. */
+  summary?: string[] | string;
   yesterdayPct?: number;
   weekPct?: number;
   adherence?: number;
-  news?: { title: string; meta?: string; icon?: string; tone?: BodyTone; impact?: string; impactTone?: BodyTone }[];
-  actions?: { text: string; icon?: string; tone?: BodyTone; action?: { label: string; link: string } }[];
+  /** Extra headline figures (`{ label, value }`, value already formatted by the agent). */
+  kpis?: { label: string; value: string }[];
+  news?: ReportNewsDto[];
+  actions?: ReportActionDto[];
   /** Special reports reuse the morning layout: `title` + `summary`. */
   title?: string;
 }

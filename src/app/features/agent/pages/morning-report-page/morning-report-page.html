@@ -1,44 +1,54 @@
 @let r = report();
 <mu-top-app-bar title="Report" backLink="/agent">
-  <button type="button" mu-icon-button icon="volume_up" toggle [(selected)]="listening" label="Ascolta il report"></button>
-  <button type="button" mu-icon-button icon="share" label="Condividi" (click)="share()"></button>
+  <button type="button" mu-icon-button icon="share" label="Condividi" [disabled]="!r" (click)="share()"></button>
 </mu-top-app-bar>
 
 <mu-page>
-  <mu-card tone="primary" [radius]="40" [padding]="24" [gap]="10" [attr.aria-busy]="loading()">
-    <p class="meta">
-      <mu-list-icon icon="stars" shape="burst" tone="primary" filled [size]="28" [iconSize]="14" />
-      {{ r?.meta ?? "Scritto dall'agente" }}
-    </p>
-    <h2 class="hero-title">
-      @if (r) {
-        {{ r.title }}
-      } @else if (error(); as e) {
-        {{ e }}
-      } @else if (empty()) {
-        Nessun report del mattino per ora
+  @if (error(); as e) {
+    <mu-error-state
+      [error]="e"
+      title="Report non disponibile"
+      notFoundTitle="Report non trovato"
+      notFoundText="Il link non corrisponde a nessun report dell'agente."
+      backLink="/agent/reports"
+      backLabel="Tutti i report"
+      (retry)="reload()"
+    />
+  } @else {
+    <mu-card tone="tertiary" [radius]="40" [padding]="24" [gap]="10" [attr.aria-busy]="loading()">
+      <p class="meta">
+        <mu-list-icon icon="stars" shape="burst" tone="tertiary" filled [size]="28" [iconSize]="14" />
+        {{ r?.meta ?? "Scritto dall'agente" }}
+      </p>
+      <h2 class="hero-title">
+        @if (r) {
+          {{ r.title }}
+        } @else if (empty()) {
+          Nessun report del mattino per ora
+        }
+      </h2>
+      @if (empty()) {
+        <p class="mu-body-m">L'agente lo scrive ogni mattina alle 07:00, se l'automazione è attiva.</p>
       }
-    </h2>
-  </mu-card>
+    </mu-card>
+  }
 
   @if (r) {
     @if (hasKpis()) {
       <div class="kpis">
         @if (r.yesterday !== null) {
-          <mu-stat-tile
-            size="m"
-            label="Ieri"
-            [value]="r.yesterday | pct: { decimals: 2, signed: true }"
-            [valueTone]="r.yesterday < 0 ? 'error' : 'success'"
-          />
+          <mu-stat-tile size="m" label="Ieri" [value]="r.yesterday | pct: { decimals: 2, signed: true }" [valueTone]="r.yesterday | signTone" />
         }
         @if (r.week !== null) {
-          <mu-stat-tile size="m" label="Settimana" [value]="r.week | pct: { signed: true }" [valueTone]="r.week < 0 ? 'error' : 'success'" />
+          <mu-stat-tile size="m" label="Settimana" [value]="r.week | pct: { signed: true }" [valueTone]="r.week | signTone" />
+        }
+        @for (k of r.kpis; track k.label) {
+          <mu-stat-tile size="m" [label]="k.label" [value]="k.value | mask" />
         }
         @if (r.adherence !== null) {
           <div class="adherence">
             <mu-progress-ring [value]="r.adherence" [size]="56" [thickness]="5.6" ariaLabel="Aderenza al piano">
-              <span class="mu-title-s">{{ r.adherence }}</span>
+              <span class="mu-title-s">{{ r.adherence | num: { decimals: 1 } }}</span>
             </mu-progress-ring>
             <span class="mu-label-s mu-text-variant">Aderenza</span>
           </div>
@@ -46,21 +56,36 @@
       </div>
     }
 
-    @if (r.summary) {
+    @if (r.summary.length) {
       <mu-card [gap]="8">
-        <span class="mu-label-m mu-text-primary">Il punto</span>
-        <p class="summary">{{ r.summary }}</p>
+        <span class="mu-label-m point-label">Il punto</span>
+        <ul class="summary">
+          @for (line of r.summary; track $index) {
+            <li>{{ line | mask }}</li>
+          }
+        </ul>
       </mu-card>
     }
 
     @if (r.news.length) {
-      <mu-section-header title="Notizie che ti riguardano" />
+      <mu-section-header title="Notizie che ti riguardano" action="Tutte" actionLink="/agent/news" />
       <mu-list>
         @for (n of r.news; track n.title) {
-          <a mu-list-item routerLink="/agent/news" headlineStyle="strong" [headline]="n.title" [supporting]="n.meta">
-            <mu-list-icon leading [icon]="n.icon" [shape]="n.shape" [tone]="n.tone" />
-            <mu-badge class="impact" size="s" [radius]="6" [tone]="n.impactTone">{{ n.impact }}</mu-badge>
-          </a>
+          @if (n.url) {
+            <a mu-list-item [href]="n.url" target="_blank" rel="noopener" headlineStyle="strong" [headline]="n.title" [supporting]="n.meta">
+              <mu-list-icon leading [icon]="n.icon" [shape]="n.shape" [tone]="n.tone" />
+              @if (n.impact) {
+                <mu-badge class="impact" size="s" [radius]="6" [tone]="n.impactTone">{{ n.impact }}</mu-badge>
+              }
+            </a>
+          } @else {
+            <a mu-list-item routerLink="/agent/news" headlineStyle="strong" [headline]="n.title" [supporting]="n.meta">
+              <mu-list-icon leading [icon]="n.icon" [shape]="n.shape" [tone]="n.tone" />
+              @if (n.impact) {
+                <mu-badge class="impact" size="s" [radius]="6" [tone]="n.impactTone">{{ n.impact }}</mu-badge>
+              }
+            </a>
+          }
         }
       </mu-list>
     }
@@ -71,7 +96,7 @@
         @for (a of r.actions; track a.text) {
           <mu-list-item>
             <mu-list-icon leading [icon]="a.icon" [tone]="a.tone" [size]="32" [iconSize]="20" />
-            <span headline class="action-text">{{ a.text }}</span>
+            <span headline class="action-text">{{ a.text | mask }}</span>
             @if (a.action; as act) {
               <a trailing mu-button="tonal" [routerLink]="act.link">{{ act.label }}</a>
             }

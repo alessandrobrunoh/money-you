@@ -4,21 +4,34 @@
 </mu-top-app-bar>
 
 <mu-page>
-  <mu-card tone="inverse" [radius]="40" [padding]="24" [gap]="10" [attr.aria-busy]="loading()">
-    <span class="mu-label-m hero-overline">{{ r?.overline }}</span>
-    <h2 class="hero-title">
-      @if (r) {
-        {{ r.title }}
-      } @else if (error(); as e) {
-        {{ e }}
-      } @else if (empty()) {
-        Nessun report settimanale per ora
+  @if (error(); as e) {
+    <mu-error-state
+      [error]="e"
+      title="Report non disponibile"
+      notFoundTitle="Report non trovato"
+      notFoundText="Il link non corrisponde a nessun report dell'agente."
+      backLink="/agent/reports"
+      backLabel="Tutti i report"
+      (retry)="reload()"
+    />
+  } @else {
+    <mu-card tone="tertiary" [radius]="40" [padding]="24" [gap]="10" [attr.aria-busy]="loading()">
+      <span class="mu-label-m hero-overline">
+        <mu-list-icon icon="stars" shape="burst" tone="tertiary" filled [size]="28" [iconSize]="14" />
+        {{ r?.overline ?? "Scritto dall'agente" }}
+      </span>
+      <h2 class="hero-title">
+        @if (r) {
+          {{ r.title | mask }}
+        } @else if (empty()) {
+          Nessun report settimanale per ora
+        }
+      </h2>
+      @if (r?.subtitle; as sub) {
+        <p class="mu-body-m hero-sub">{{ sub | mask }}</p>
       }
-    </h2>
-    @if (r?.subtitle; as sub) {
-      <p class="mu-body-m hero-sub">{{ sub }}</p>
-    }
-  </mu-card>
+    </mu-card>
+  }
 
   @if (r) {
     @if (r.predictions.length) {
@@ -48,7 +61,7 @@
         <mu-button-group label="Taglio dei tassi BCE" size="m" [options]="scenarioOptions()" [(value)]="scenario" />
         <mu-list surface="lowest" aria-live="polite">
           @for (row of o.rows; track row.label) {
-            <mu-list-item [headline]="row.label" [value]="row.value" [valueSub]="row.delta" [valueSubTone]="row.deltaTone" />
+            <mu-list-item [headline]="row.label" [value]="row.value | mask" [valueSub]="row.delta | mask" [valueSubTone]="row.deltaTone" />
           }
         </mu-list>
         <p class="mu-title-s verdict">{{ o.verdict }}</p>

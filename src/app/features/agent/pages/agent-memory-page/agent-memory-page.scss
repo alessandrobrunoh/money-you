@@ -80,6 +80,24 @@
   }
 }
 
+.danger-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+
+  h2,
+  p {
+    margin: 0;
+    padding-inline: 4px;
+  }
+
+  .danger:not(:disabled) {
+    color: var(--mu-error);
+    box-shadow: inset 0 0 0 1px var(--mu-error);
+  }
+}
+
 .confirm-text {
   margin: 0;
   font-size: 14px;

@@ -2,10 +2,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { LineChart } from '../../../../shared/charts';
-import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { Card } from '../../../../shared/ui/card/card';
 import { ChipSet } from '../../../../shared/ui/chip/chip-set';
-import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
@@ -31,7 +29,6 @@ import {
   imports: [
     RouterLink,
     TopAppBar,
-    IconButton,
     Page,
     Card,
     Shape,
@@ -41,7 +38,6 @@ import {
     ListItem,
     ListIcon,
     ChipSet,
-    Avatar,
   ],
   templateUrl: './reports-archive-page.html',
   styleUrl: './reports-archive-page.scss',

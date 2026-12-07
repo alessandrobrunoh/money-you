@@ -112,6 +112,12 @@ export class SessionService {
 
   readonly isAuthenticated = computed(() => this.tokens() !== null && this.me() !== null);
   readonly accessToken = computed(() => this.tokens()?.accessToken ?? null);
+
+  /** True when the stored access token is expired or about to be (30 s margin for clock skew and latency). */
+  accessTokenStale(): boolean {
+    const t = this.tokens();
+    return t !== null && t.expiresAt - 30_000 <= Date.now();
+  }
   readonly activeAccount = computed<MeAccount | null>(() => {
     const me = this.me();
     return me?.accounts.find((a) => a.id === this.activeAccountId()) ?? me?.accounts[0] ?? null;

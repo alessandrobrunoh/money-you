@@ -24,7 +24,7 @@
     />
     <mu-text-field
       #pwd
-      label="Password principale"
+      label="Password"
       type="password"
       name="password"
       autocomplete="current-password"
@@ -33,8 +33,6 @@
       [(value)]="password"
     />
 
-    <mu-password-strength [password]="password()" />
-
     <a mu-button="text" size="s" class="forgot" routerLink="/forgot-password" [queryParams]="forgotQuery()">
       Password dimenticata?
     </a>
@@ -42,14 +40,14 @@
     <mu-card tone="secondary" direction="row" align="flex-start" [radius]="24" [gap]="14">
       <mu-list-icon icon="encrypted" shape="gem" tone="primary" filled [size]="44" [iconSize]="22" />
       <p class="zk">
-        La password è salvata solo come hash Argon2id. Con la verifica in due passaggi attiva, da sola non basta per
-        entrare.
+        La tua password è protetta e nessuno, nemmeno noi, può leggerla. Con la verifica in due passaggi attiva, da
+        sola non basta per entrare.
       </p>
     </mu-card>
   </mu-page>
 
   <mu-bottom-actions>
-    <button mu-button size="l" full type="submit" [disabled]="busy()">{{ busy() ? 'Accesso…' : 'Continua' }}</button>
+    <button mu-button size="l" full type="submit" [disabled]="busy()">{{ busy() ? 'Accesso…' : 'Accedi' }}</button>
     <a mu-button="tonal" size="m" full icon="person_add" routerLink="/register" [queryParams]="registerQuery()">Crea un account</a>
   </mu-bottom-actions>
 </form>

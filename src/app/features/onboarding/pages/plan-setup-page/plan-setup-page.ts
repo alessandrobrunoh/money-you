@@ -148,8 +148,8 @@ export class PlanSetupPage {
   }
 
   protected async continue(): Promise<void> {
-    if (!this.lines().length || this.busy()) return;
-    if (!this.savable()) {
+    if (this.busy()) return;
+    if (!this.lines().length || !this.savable()) {
       await this.router.navigateByUrl('/onboarding/connect');
       return;
     }

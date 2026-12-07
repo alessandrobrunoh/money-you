@@ -17,10 +17,14 @@
 
   <h1 class="mu-headline-s title">Chi vuoi invitare nel {{ accountName() }}?</h1>
 
+  <!-- Someone else's address: no autofill, or the browser offers the user's own email (F4). -->
   <mu-text-field
-    label="Email"
+    #emailField
+    label="Email della persona da invitare"
     type="email"
-    autocomplete="email"
+    name="invitee-email"
+    autocomplete="off"
+    inputmode="email"
     leadingIcon="mail"
     [trailingIcon]="canPickContact ? 'contacts' : undefined"
     [trailingAction]="canPickContact"
@@ -30,18 +34,21 @@
     (trailingClick)="pickContact()"
   />
 
-  <mu-section-header title="Ruolo" />
-  <mu-radio-group label="Ruolo" appearance="tiles" [(value)]="selectedRole">
+  <mu-section-header title="Cosa potrà fare" />
+  <mu-radio-group label="Cosa potrà fare" appearance="connected" [(value)]="selectedRole">
     @for (r of roles(); track r.value) {
       <mu-radio-card [option]="r.value" [icon]="r.icon" [headline]="r.headline" [description]="r.description" />
     }
   </mu-radio-group>
+  <p class="mu-body-s mu-text-variant note">Puoi cambiare il ruolo o togliere l'accesso quando vuoi da Membri e permessi.</p>
 
-  <mu-section-header title="Scadenza accesso" />
-  <mu-button-group label="Scadenza accesso" [options]="expiryOptions" [(value)]="expiry" />
+  <mu-section-header title="Per quanto tempo" />
+  <mu-button-group label="Durata dell'accesso" [options]="expiryOptions" [(value)]="expiry" />
+  <p class="mu-body-s mu-text-variant note">{{ expiryNote() }}</p>
 
   <mu-callout tone="secondary" icon="verified_user">
-    {{ invitee() }} riceverà un'email e dovrà confermare la sua identità prima di accedere.
+    {{ valid() ? email().trim() : 'La persona invitata' }} riceverà un'email con un link valido 7 giorni e dovrà
+    accedere con il suo account prima di vedere il conto.
   </mu-callout>
 
   @if (error(); as e) {
@@ -58,7 +65,7 @@
           <span class="mu-body-s">{{ inv.roleLabel }} · {{ inv.expires }}</span>
         </div>
         @if (canManage()) {
-          <button mu-button="tonal" [disabled]="revoking() === inv.id" (click)="revoke(inv)">Annulla</button>
+          <button mu-button="tonal" [disabled]="revoking() === inv.id" (click)="askRevoke(inv)">Annulla</button>
         }
       </div>
     }
@@ -66,8 +73,31 @@
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full icon="send" [disabled]="!valid() || busy() || !canManage()" (click)="send()">Invia invito</button>
+  <mu-action-hint #hint [text]="sendReason()" />
+  <button
+    mu-button
+    size="l"
+    full
+    icon="send"
+    [reason]="sendReason()"
+    [disabled]="busy()"
+    [attr.aria-describedby]="hint.id"
+    (blocked)="onSendBlocked(hint)"
+    (click)="send()"
+  >
+    Invia invito
+  </button>
 </mu-bottom-actions>
+
+<mu-bottom-sheet [(open)]="revokeOpen" title="Annullare l'invito?" (closed)="toRevoke.set(null)">
+  <p class="mu-body-m mu-text-variant sheet-text">
+    Il link mandato a {{ toRevoke()?.email }} smette subito di funzionare. Potrai sempre invitare di nuovo.
+  </p>
+  <ng-container actions>
+    <button mu-button="outlined" size="m" (click)="revokeOpen.set(false)">Indietro</button>
+    <button mu-button="danger" size="m" [disabled]="revoking() !== null" (click)="revoke()">Annulla invito</button>
+  </ng-container>
+</mu-bottom-sheet>
 
 <mu-bottom-sheet [open]="createdOpen()" (openChange)="!$event && done()" title="Invito creato">
   <p class="mu-body-m mu-text-variant sheet-text">
