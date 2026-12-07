@@ -37,6 +37,18 @@
   flex-shrink: 0;
 }
 
-.disclaimer {
-  margin: 0;
+.method {
+  padding: 4px 4px 0;
+
+  summary {
+    cursor: pointer;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    color: var(--mu-primary);
+  }
+
+  p {
+    margin: 0;
+  }
 }

@@ -1,6 +1,8 @@
 @let c = ctx();
 
-<mu-top-app-bar variant="large" title="Costi mensili" [subtitle]="c.accountName" />
+<mu-top-app-bar variant="large" title="Costi degli investimenti" [subtitle]="c.accountName" backLink="/budget">
+  <a mu-icon-button icon="calculate" label="Simulatore costi" routerLink="/costs/simulator"></a>
+</mu-top-app-bar>
 
 <mu-page>
   @if (loadError()) {
