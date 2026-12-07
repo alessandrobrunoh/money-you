@@ -1,8 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { ApiError, errorMessage } from '../../../../core/api/api-error';
 import { CategoriesStore, CategoryDto } from '../../../../core/data/categories-store';
 import { categoryColor } from '../../../../core/data/category-colors';
+import { categoryRoleLabel } from '../../../../core/data/category-roles';
+import { HouseholdStore } from '../../../../core/data/household-store';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { formatPercent } from '../../../../shared/format';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
@@ -30,10 +32,11 @@ interface CategoryRow {
   last: boolean;
 }
 
-type RowAction = 'edit' | 'delete';
+type RowAction = 'open' | 'edit' | 'delete';
 
 const ROW_MENU: MenuItem<RowAction>[] = [
-  { value: 'edit', label: 'Rinomina o cambia colore', icon: 'edit' },
+  { value: 'open', label: 'Vedi le posizioni', icon: 'list' },
+  { value: 'edit', label: 'Modifica nome, tipo e colore', icon: 'edit' },
   { value: 'delete', label: 'Elimina', icon: 'delete', danger: true },
 ];
 
@@ -68,6 +71,8 @@ export class CategoriesPage {
   protected readonly store = inject(CategoriesStore);
   private readonly portfolio = inject(PortfolioStore);
   private readonly snackbar = inject(Snackbar);
+  private readonly household = inject(HouseholdStore);
+  private readonly router = inject(Router);
 
   protected readonly canWrite = this.store.canWrite;
   protected readonly rowMenu = ROW_MENU;
@@ -79,7 +84,7 @@ export class CategoriesPage {
     return list.map((c, i) => {
       const n = counts.get(c.id) ?? 0;
       const a = alloc.get(c.id);
-      const parts = [n === 0 ? 'Nessuna posizione' : n === 1 ? '1 posizione' : `${n} posizioni`];
+      const parts = [categoryRoleLabel(c.role), n === 0 ? 'nessuna posizione' : n === 1 ? '1 posizione' : `${n} posizioni`];
       if (a && n > 0) parts.push(formatPercent(a.weightPct));
       if (a?.targetPct !== null && a?.targetPct !== undefined) parts.push(`target ${formatPercent(a.targetPct)}`);
       return {
@@ -93,10 +98,15 @@ export class CategoriesPage {
     });
   });
 
+  /** Categories belong to one account: say which ("Conto Personale · 6 categorie"). */
   protected readonly subtitle = computed(() => {
     const n = this.store.categories().length;
-    return this.store.loaded() ? (n === 1 ? '1 categoria' : `${n} categorie`) : '';
+    if (!this.store.loaded()) return '';
+    const count = n === 1 ? '1 categoria' : `${n} categorie`;
+    const account = this.household.activeAccount().name;
+    return account ? `Conto ${account} · ${count}` : count;
   });
+  protected readonly accountName = computed(() => this.household.activeAccount().name);
 
   protected readonly loadError = computed(() => {
     const err = this.store.error();
@@ -130,7 +140,9 @@ export class CategoriesPage {
   }
 
   protected onRowMenu(action: RowAction, row: CategoryRow): void {
-    if (action === 'edit') {
+    if (action === 'open') {
+      this.router.navigate(['/home/allocation', row.category.key]);
+    } else if (action === 'edit') {
       this.editing.set(row.category);
       this.sheetOpen.set(true);
     } else {

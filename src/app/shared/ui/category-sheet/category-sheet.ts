@@ -14,9 +14,12 @@ import {
 import { errorMessage } from '../../../core/api/api-error';
 import { CategoriesStore, CategoryDto } from '../../../core/data/categories-store';
 import { CATEGORY_COLORS, categoryColor, nextCategoryColor } from '../../../core/data/category-colors';
+import { CATEGORY_ROLES, CategoryRole } from '../../../core/data/category-roles';
 import { ActionHint } from '../action-hint/action-hint';
 import { BottomSheet } from '../bottom-sheet/bottom-sheet';
 import { Button } from '../button/button';
+import { MenuItem } from '../menu/menu';
+import { Select } from '../select/select';
 import { Snackbar } from '../snackbar/snackbar';
 import { TextField } from '../text-field/text-field';
 
@@ -34,12 +37,12 @@ const LABEL_MAX = 60;
  */
 @Component({
   selector: 'mu-category-sheet',
-  imports: [ActionHint, BottomSheet, Button, TextField],
+  imports: [ActionHint, BottomSheet, Button, Select, TextField],
   template: `
     <mu-bottom-sheet [(open)]="open" [title]="category() ? 'Modifica categoria' : 'Nuova categoria'">
       <p class="mu-body-m mu-text-variant text">
         @if (category()) {
-          Il nuovo nome e il colore valgono ovunque: allocazione, target del piano e posizioni.
+          Nome, tipo e colore valgono ovunque: allocazione, target del piano e posizioni.
         } @else {
           Un gruppo per le tue posizioni, ad esempio «Immobili», «Fondo emergenze» o «Obbligazioni».
         }
@@ -54,6 +57,13 @@ const LABEL_MAX = 60;
         (valueChange)="error.set(null)"
         (enter)="save()"
       />
+      <div class="role">
+        <span class="role-text">
+          <span class="mu-title-s">Tipo</span>
+          <span class="mu-body-s mu-text-variant">{{ roleHint() }}</span>
+        </span>
+        <mu-select label="Tipo di categoria" placeholder="Dal nome" [options]="roleOptions" [(value)]="role" />
+      </div>
       <div class="colors-head">
         <span class="mu-title-s" id="category-color-label">Colore</span>
         <span class="preview mu-body-m">
@@ -105,6 +115,18 @@ const LABEL_MAX = 60;
     }
     .error {
       color: var(--mu-error);
+    }
+    .role {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .role-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
     }
     .colors-head {
       display: flex;
@@ -185,6 +207,20 @@ export class CategorySheet {
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
 
+  /** What the category holds; `null` on a new one lets the server infer it from the name. */
+  protected readonly role = signal<CategoryRole | null>(null);
+  /** Labels only: the menu is too narrow for the descriptions, shown under "Tipo" once chosen. */
+  protected readonly roleOptions: MenuItem<CategoryRole | null>[] = CATEGORY_ROLES.map((r) => ({
+    value: r.value,
+    label: r.label,
+    icon: r.icon,
+  }));
+  /** What the chosen type holds, or why it matters while none is chosen. */
+  protected readonly roleHint = computed(() => {
+    const r = CATEGORY_ROLES.find((o) => o.value === this.role());
+    return r ? r.description : 'Serve per rischio, report e modelli di piano';
+  });
+
   protected readonly css = computed(() => categoryColor(this.color()));
   protected readonly knownColor = computed(() => CATEGORY_COLORS.some((c) => c.value === this.color()));
 
@@ -209,6 +245,7 @@ export class CategorySheet {
         const c = this.category();
         this.name.set(c?.label ?? '');
         this.color.set(c?.color ?? nextCategoryColor(this.store.categories().map((x) => x.color)));
+        this.role.set(c?.role ?? null);
         this.error.set(null);
         this.busy.set(false);
       });
@@ -222,8 +259,8 @@ export class CategorySheet {
     try {
       const c = this.category();
       const saved = c
-        ? await this.store.update(c.id, { label: this.name(), color: this.color() })
-        : await this.store.create(this.name(), this.color());
+        ? await this.store.update(c.id, { label: this.name(), color: this.color(), role: this.role() ?? undefined })
+        : await this.store.create(this.name(), this.color(), this.role() ?? undefined);
       this.saved.emit(saved);
       this.open.set(false);
       this.snackbar.show(c ? `Categoria ${saved.label} aggiornata` : `Categoria ${saved.label} creata`);

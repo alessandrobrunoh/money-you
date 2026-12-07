@@ -3,6 +3,7 @@ import { Injectable, computed, inject } from '@angular/core';
 import { ApiClient, api } from '../api/api-client';
 import { ApiError } from '../api/api-error';
 import { SessionService } from '../auth/session';
+import { CategoryRole } from './category-roles';
 import { PortfolioStore } from './portfolio-store';
 
 /** `GET /accounts/{a}/categories`: an allocation bucket of the account (`routes/portfolio/categories.rs`). */
@@ -15,6 +16,8 @@ export interface CategoryDto {
   color: string;
   /** Display order, ascending. */
   sort: number;
+  /** What the category holds (cash, equity, bond…): drives risk, reports and templates. Inferred when not set. */
+  role: CategoryRole;
 }
 
 /** Longest key the server accepts. */
@@ -90,11 +93,11 @@ export class CategoriesStore {
     this.portfolio.reload();
   }
 
-  /** Adds a category at the end; the key is derived from the name. */
-  async create(label: string, color: string): Promise<CategoryDto> {
+  /** Adds a category at the end; the key is derived from the name. Without a role the server infers it. */
+  async create(label: string, color: string, role?: CategoryRole): Promise<CategoryDto> {
     const taken = new Set(this.categories().map((c) => c.key));
     const sort = this.categories().reduce((max, c) => Math.max(max, c.sort + 1), 0);
-    const body = { label: label.trim(), color, sort };
+    const body = { label: label.trim(), color, sort, ...(role ? { role } : {}) };
     let created: CategoryDto;
     try {
       created = await this.client.post<CategoryDto>(this.path(), { ...body, key: freeKey(label, taken) });
@@ -108,10 +111,11 @@ export class CategoriesStore {
     return created;
   }
 
-  async update(id: string, changes: { label?: string; color?: string }): Promise<CategoryDto> {
+  async update(id: string, changes: { label?: string; color?: string; role?: CategoryRole }): Promise<CategoryDto> {
     const updated = await this.client.patch<CategoryDto>(this.path(`/${id}`), {
       ...(changes.label !== undefined ? { label: changes.label.trim() } : {}),
       ...(changes.color !== undefined ? { color: changes.color } : {}),
+      ...(changes.role !== undefined ? { role: changes.role } : {}),
     });
     this.changed();
     return updated;
