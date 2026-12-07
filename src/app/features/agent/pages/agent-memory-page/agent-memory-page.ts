@@ -2,7 +2,6 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { errorMessage } from '../../../../core/api/api-error';
 import { ProgressBar } from '../../../../shared/charts';
-import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
@@ -41,7 +40,6 @@ const INTRO = 'Prima di ogni report rilegge i precedenti e questa memoria. Puoi 
     ListItem,
     Icon,
     ProgressBar,
-    BottomActions,
     Button,
     BottomSheet,
     TextField,

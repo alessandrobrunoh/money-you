@@ -4,7 +4,6 @@ import { api } from '../../../../core/api/api-client';
 import { errorMessage } from '../../../../core/api/api-error';
 import { DeviceSession, SessionService } from '../../../../core/auth/session';
 import { Badge } from '../../../../shared/ui/badge/badge';
-import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { ButtonGroup } from '../../../../shared/ui/button-group/button-group';
@@ -31,7 +30,6 @@ import { LOCK_OPTIONS } from '../../data/settings.config';
   selector: 'mu-device-protection-page',
   imports: [
     Badge,
-    BottomActions,
     BottomSheet,
     Button,
     ButtonGroup,
@@ -53,7 +51,10 @@ import { LOCK_OPTIONS } from '../../data/settings.config';
 export class DeviceProtectionPage {
   private readonly session = inject(SessionService);
   protected readonly lock = inject(DeviceLock);
-  protected readonly lockOptions = LOCK_OPTIONS;
+  /** Without a PIN the choice is shown but disabled, with the reason below it (O5: it used to vanish). */
+  protected readonly lockOptions = computed(() =>
+    this.lock.hasPin() ? LOCK_OPTIONS : LOCK_OPTIONS.map((o) => ({ ...o, disabled: true })),
+  );
   protected readonly maxFailures = MAX_PIN_FAILURES;
 
   private readonly sessionsRes = httpResource<DeviceSession[]>(() => (this.session.me() ? api('/auth/sessions') : undefined));

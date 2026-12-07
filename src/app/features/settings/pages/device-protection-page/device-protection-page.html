@@ -30,18 +30,16 @@
 
   <mu-card>
     <h2 class="card-title">Blocca l'app dopo</h2>
-    @if (lock.hasPin()) {
-      <mu-button-group
-        label="Blocca l'app dopo"
-        [options]="lockOptions"
-        [value]="lock.lockAfterSeconds()"
-        (valueChange)="lock.setLockAfter($event)"
-      />
-    }
+    <mu-button-group
+      label="Blocca l'app dopo"
+      [options]="lockOptions()"
+      [value]="lock.lockAfterSeconds()"
+      (valueChange)="lock.setLockAfter($event)"
+    />
     <p class="mu-body-s mu-text-variant note">
       {{ lock.hasPin()
         ? 'Il PIN viene chiesto a ogni apertura e quando torni all\'app dopo questo tempo. Il PIN resta qui, non arriva mai al server.'
-        : 'Imposta un PIN per bloccare l\'app quando la riapri o la lasci in background.' }}
+        : 'Disponibile dopo aver impostato il PIN: serve a bloccare l\'app quando la riapri o la lasci in background.' }}
     </p>
   </mu-card>
 
@@ -94,13 +92,16 @@
       Disconnetti gli altri {{ others() }} dispositivi
     </button>
   }
-</mu-page>
 
-<mu-bottom-actions>
-  <button mu-button="danger" size="m" full icon="crisis_alert" type="button" [disabled]="busy() === 'all'" (click)="stolenOpen.set(true)">
-    Telefono rubato? Disconnetti tutto
-  </button>
-</mu-bottom-actions>
+  <!-- Signs this device out too: an outlined error button in its own section, not a red bar always in view (A10). -->
+  <section class="danger-zone" aria-labelledby="danger-title">
+    <h2 id="danger-title" class="mu-title-s">Zona pericolosa</h2>
+    <p class="mu-body-s mu-text-variant note">Telefono rubato o password scoperta? Chiudi la sessione ovunque, anche qui.</p>
+    <button mu-button="outlined" size="m" full icon="crisis_alert" type="button" class="danger" [disabled]="busy() === 'all'" (click)="stolenOpen.set(true)">
+      Disconnetti tutti i dispositivi
+    </button>
+  </section>
+</mu-page>
 
 <mu-pin-setup-sheet [(open)]="pinOpen" (saved)="onPinSaved()" />
 

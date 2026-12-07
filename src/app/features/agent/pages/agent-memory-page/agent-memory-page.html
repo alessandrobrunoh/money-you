@@ -1,6 +1,4 @@
-<mu-top-app-bar variant="large" title="Memoria">
-  <button mu-icon-button icon="search" label="Cerca nella memoria"></button>
-</mu-top-app-bar>
+<mu-top-app-bar variant="large" title="Memoria" backLink="/agent" />
 
 <ng-template #entryRow let-e let-kind="kind">
   <mu-list-item [supporting]="e.source">
@@ -25,8 +23,8 @@
 </ng-template>
 
 <mu-page>
-  <mu-card tone="primary" [radius]="32" direction="row" align="center">
-    <mu-list-icon icon="psychology" shape="clover" tone="primary" filled [size]="52" [iconSize]="26" />
+  <mu-card tone="tertiary" [radius]="32" direction="row" align="center">
+    <mu-list-icon icon="psychology" shape="clover" tone="tertiary" filled [size]="52" [iconSize]="26" />
     <p class="intro">{{ intro }}</p>
   </mu-card>
 
@@ -99,13 +97,16 @@
       }
     </div>
   }
-</mu-page>
 
-<mu-bottom-actions>
-  <button mu-button="danger" size="m" full icon="delete" [disabled]="!anyDeletable() || busy()" (click)="confirmOpen.set(true)">
-    Cancella tutta la memoria
-  </button>
-</mu-bottom-actions>
+  <!-- Destructive and rare: at the end of the page, not a red bar always in view (A10). -->
+  <section class="danger-zone" aria-labelledby="danger-title">
+    <h2 id="danger-title" class="mu-title-s">Zona pericolosa</h2>
+    <p class="mu-body-s mu-text-variant">L'agente riparte da zero: dovrà reimparare preferenze e abitudini.</p>
+    <button mu-button="outlined" size="m" full icon="delete" class="danger" [disabled]="!anyDeletable() || busy()" (click)="confirmOpen.set(true)">
+      Cancella tutta la memoria
+    </button>
+  </section>
+</mu-page>
 
 <mu-bottom-sheet [(open)]="editOpen" title="Modifica ricordo">
   <mu-text-field label="Cosa deve ricordare" [(value)]="draft" (enter)="saveEdit()" />
