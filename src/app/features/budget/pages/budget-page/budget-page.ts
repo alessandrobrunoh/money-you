@@ -1,24 +1,29 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { ProgressBar, ProgressRing } from '../../../../shared/charts';
-import { EuroPipe, PercentPipe, formatEuro, formatInputAmount } from '../../../../shared/format';
+import { EuroPipe, PercentPipe, formatDay, formatEuro, formatInputAmount } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
+import { ErrorState } from '../../../../shared/ui/error-state/error-state';
+import { Fab } from '../../../../shared/ui/fab/fab';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
+import { Media } from '../../../../shared/ui/media/media';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { ExpenseCategory, ExpenseSheet } from '../../components/expense-sheet/expense-sheet';
 import { BudgetApi } from '../../data/budget-api';
-import { CategoryStatus, CostGroup } from '../../data/budget.dto';
-import { COST_GROUP_WORD, capitalize, monthNameOf, parseItNumber, shapeAt } from '../../data/budget-format';
+import { CategoryStatus, ExpenseDto } from '../../data/budget.dto';
+import { monthNameOf, parseItNumber, shapeAt } from '../../data/budget-format';
 
 interface CategoryRow {
   readonly id: string;
@@ -48,20 +53,31 @@ interface CapCut {
   readonly variableBudget: number;
 }
 
-/** 5.1 Budget mensile — "Budget di dicembre": what is left to spend, month summary, category caps. */
+/** Expenses shown under "Ultime spese". */
+const RECENT_EXPENSES = 4;
+
+/**
+ * 5.1 Budget mensile — "Budget di dicembre": what is left to spend, month summary, category caps, the latest
+ * expenses ("Aggiungi spesa" records one) and the way into recurring costs, investment costs and taxes.
+ */
 @Component({
   selector: 'mu-budget-page',
   imports: [
+    RouterLink,
     Amount,
     BottomSheet,
     Button,
     Callout,
     Card,
+    ErrorState,
     EuroPipe,
+    ExpenseSheet,
+    Fab,
     IconButton,
     List,
     ListIcon,
     ListItem,
+    Media,
     Page,
     PercentPipe,
     ProgressBar,
@@ -75,24 +91,41 @@ interface CapCut {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BudgetPage {
-  private readonly data = inject(BudgetApi);
+  protected readonly data = inject(BudgetApi);
 
   constructor() {
-    this.data.use('budget');
+    this.data.use('budget', 'expenses');
   }
 
   protected readonly canEdit = this.data.canEdit;
   protected readonly summary = this.data.budget;
-  protected readonly loadError = computed(() => (this.data.budgetError() ? errorMessage(this.data.budgetError()) : ''));
+
+  /** B9: nothing set yet (Cointestato): a setup card instead of "€ 0 su € 0". */
+  protected readonly needsSetup = computed(() => {
+    const s = this.summary();
+    return !!s && s.settingsSource === 'default' && s.expectedIncome === 0 && s.variableBudget === 0;
+  });
 
   protected readonly monthName = computed(() => monthNameOf(this.summary()?.month ?? this.data.month));
-  protected readonly daysInMonth = computed(() => this.summary()?.daysInMonth ?? 0);
-  protected readonly daysPassed = computed(() => this.summary()?.daysPassed ?? 0);
+  /** Days left in the month, today included. */
+  protected readonly daysLeft = computed(() => {
+    const s = this.summary();
+    return s ? Math.max(0, s.daysInMonth - s.daysPassed + 1) : 0;
+  });
+  protected readonly daysLeftText = computed(() => {
+    const n = this.daysLeft();
+    return n === 1 ? 'ultimo giorno del mese' : `${n} giorni alla fine del mese`;
+  });
   protected readonly income = computed(() => this.summary()?.expectedIncome ?? 0);
+  /** Fixed costs that fall due this month. */
   protected readonly fixedCosts = computed(() => this.summary()?.fixedCostsTotal ?? 0);
+  /** Their monthly average over the year, the "Costi ricorrenti" total. */
+  protected readonly fixedCostsAverage = computed(() => this.summary()?.fixedCostsMonthlyAverage ?? 0);
   protected readonly variableBudget = computed(() => this.summary()?.variableBudget ?? 0);
   protected readonly spent = computed(() => this.summary()?.totalSpent ?? 0);
   protected readonly remaining = computed(() => this.summary()?.remainingBudget ?? 0);
+  protected readonly overBudget = computed(() => this.summary()?.overBudget ?? false);
+  protected readonly heroColor = computed(() => (this.overBudget() ? 'var(--mu-error)' : 'var(--mu-primary)'));
   protected readonly spentPct = computed(() => Math.min(100, this.summary()?.spentPct ?? 0));
   /** D5: income − fixed costs − variable budget, computed by the server. */
   protected readonly savings = computed(() => this.summary()?.availableForPlan ?? 0);
@@ -106,12 +139,45 @@ export class BudgetPage {
     return 'Stipendio e altre entrate';
   });
 
-  /** "Affitto, bollette, rate, tasse" from the groups of this month's fixed costs. */
-  protected readonly fixedCostsNote = computed(() => {
-    const groups = [...new Set((this.summary()?.fixedCosts ?? []).map((c) => c.costGroup))] as CostGroup[];
-    const words = groups.map((g) => COST_GROUP_WORD[g]).filter((w, i, all) => all.indexOf(w) === i);
-    return words.length ? capitalize(words.join(', ')) : 'Nessun costo fisso questo mese';
+  /** `fixedCostsTotal` is what falls due this month; the monthly average is shown next to it. */
+  protected readonly fixedCostsNote = computed(() =>
+    (this.summary()?.fixedCosts.length ?? 0) > 0 ? 'In scadenza questo mese' : 'Nessuno in scadenza questo mese',
+  );
+
+  // ---------- expenses ----------
+
+  protected readonly expenseCategories = computed<ExpenseCategory[]>(() =>
+    (this.summary()?.categories ?? []).map((c) => ({ id: c.id, label: c.label, icon: c.icon })),
+  );
+  protected readonly expenseCount = computed(() => this.data.expenses().length);
+  protected readonly recentExpenses = computed(() => {
+    const byId = new Map(this.expenseCategories().map((c) => [c.id, c]));
+    return this.data
+      .expenses()
+      .slice(0, RECENT_EXPENSES)
+      .map((expense) => {
+        const c = expense.budgetCategoryId ? byId.get(expense.budgetCategoryId) : undefined;
+        return {
+          expense,
+          icon: c?.icon ?? 'receipt_long',
+          supporting: `${c?.label ?? 'Senza categoria'} · ${formatDay(expense.day, { weekday: true })}`,
+        };
+      });
   });
+
+  protected readonly expenseSheetOpen = signal(false);
+  protected readonly editingExpense = signal<ExpenseDto | null>(null);
+
+  protected addExpense(): void {
+    this.editingExpense.set(null);
+    this.expenseSheetOpen.set(true);
+  }
+
+  protected editExpense(e: ExpenseDto): void {
+    if (!this.canEdit()) return;
+    this.editingExpense.set(e);
+    this.expenseSheetOpen.set(true);
+  }
 
   protected readonly rows = computed<CategoryRow[]>(() =>
     (this.summary()?.categories ?? []).map((c, i) => ({
