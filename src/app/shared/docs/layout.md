@@ -648,7 +648,12 @@ Inputs: `gap` (8), `bleed` (16; use 0 inside cards), `snap` (bool).
 
 Native `<dialog>` modal: scrim, 28px top corners, drag handle (drag down >96px closes),
 24px title, scrollable body (flex column, 14px gap), `[actions]` row (children equal width).
-Closes on scrim click / Escape / drag / `open = false`.
+Closes on scrim click / Escape / browser or Android back / drag / `open = false`.
+
+Back button: opening pushes a same-URL history entry (`SheetHistory`), so back closes the sheet instead of leaving
+the page; any other close steps back over that entry, so history never grows. To leave the page from a sheet action,
+navigate in `(closed)` (it fires once history has settled), or just navigate: an imperative navigation takes over
+history and the sheet's entry is skipped later.
 
 | input / model / output | type | notes |
 |---|---|---|
