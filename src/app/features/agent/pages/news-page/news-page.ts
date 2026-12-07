@@ -1,25 +1,23 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { errorMessage } from '../../../../core/api/api-error';
+import { CategoriesStore, CategoryDto } from '../../../../core/data/categories-store';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { Card } from '../../../../shared/ui/card/card';
 import { ChipSet } from '../../../../shared/ui/chip/chip-set';
-import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { Page } from '../../../../shared/ui/page/page';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AgentBNewsCard } from '../../components/agent-b-news-card/agent-b-news-card';
 import { AgentReportsApi } from '../../data/agent-reports-api';
+import type { CategoryRoleDto } from '../../data/agent-reports.dto';
 import { InstrumentInfo, NEWS_FILTERS, NewsFilter, toNewsItem } from '../../data/agent-reports.models';
 
 /**
- * Local fallback: the API returns only the articles kept for the caller (`GET /agent/news`); there is no endpoint
- * for how many articles the agent read and matched to the household's assets, so those two counts are constants.
+ * 7.9 Notizie filtrate: how many articles the agent kept for you, impact filters and the articles.
+ * The API returns only the kept articles (`GET /agent/news`), so the page doesn't claim how many were read.
  */
-const FUNNEL_FALLBACK = { read: 142, relevant: 18 } as const;
-
-/** 7.9 Notizie filtrate: what the agent read, impact filters and the articles kept for you. */
 @Component({
   selector: 'mu-news-page',
-  imports: [TopAppBar, IconButton, Page, Card, ChipSet, AgentBNewsCard],
+  imports: [TopAppBar, Page, Card, ChipSet, AgentBNewsCard],
   templateUrl: './news-page.html',
   styleUrl: './news-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -27,6 +25,7 @@ const FUNNEL_FALLBACK = { read: 142, relevant: 18 } as const;
 export class NewsPage {
   private readonly api = inject(AgentReportsApi);
   private readonly portfolio = inject(PortfolioStore);
+  private readonly categories = inject(CategoriesStore);
   private readonly newsRes = this.api.newsResource();
   private readonly articles = computed(() => (this.newsRes.hasValue() ? this.newsRes.value() : []));
 
@@ -39,13 +38,31 @@ export class NewsPage {
   });
   private readonly catalogRes = this.api.instrumentsResource(this.missing);
 
+  /** Category key → role of the active account (`role` is sent by the API on every category). */
+  private readonly roles = computed(() => {
+    const map = new Map<string, CategoryRoleDto>();
+    for (const c of this.categories.categories() as (CategoryDto & { role?: CategoryRoleDto })[]) {
+      if (c.role) map.set(c.key, c.role);
+    }
+    return map;
+  });
+
   private readonly info = computed(() => {
     const map = new Map<string, InstrumentInfo>();
+    const roles = this.roles();
     for (const i of this.catalogRes.hasValue() ? (this.catalogRes.value() ?? []) : []) {
-      map.set(i.id, { kind: i.kind, categoryKey: i.defaultCategory ?? undefined });
+      const key = i.defaultCategory ?? undefined;
+      map.set(i.id, { kind: i.kind, categoryKey: key, categoryRole: key ? roles.get(key) : undefined });
     }
     for (const h of this.portfolio.holdings()) {
-      if (h.instrument) map.set(h.instrument.id, { label: h.name, categoryKey: h.category?.key, kind: h.instrument.kind });
+      if (!h.instrument) continue;
+      const category = h.category as (typeof h.category & { role?: CategoryRoleDto }) | null;
+      map.set(h.instrument.id, {
+        label: h.name,
+        categoryKey: category?.key,
+        categoryRole: category?.role ?? (category ? roles.get(category.key) : undefined),
+        kind: h.instrument.kind,
+      });
     }
     return map;
   });
@@ -56,23 +73,15 @@ export class NewsPage {
     return this.articles().map((a) => toNewsItem(a, (id) => info.get(id) ?? {}, now));
   });
 
-  protected readonly funnel = computed(() => {
-    const kept = this.items().length;
-    const relevant = Math.max(FUNNEL_FALLBACK.relevant, kept);
-    return { read: Math.max(FUNNEL_FALLBACK.read, relevant), relevant, kept };
+  /** Counts the API really has: the articles kept for you and how many of them are high impact (A7). */
+  protected readonly summary = computed(() => {
+    const items = this.items();
+    const high = items.filter((n) => n.impact === 'high').length;
+    const kept = items.length === 1 ? '1 notizia sui tuoi strumenti' : `${items.length} notizie sui tuoi strumenti`;
+    const highText = high === 0 ? 'nessuna ad alto impatto' : high === 1 ? '1 ad alto impatto' : `${high} ad alto impatto`;
+    return { kept, high: highText };
   });
-  protected readonly discarded = computed(() => this.funnel().read - this.funnel().kept);
   protected readonly filters = NEWS_FILTERS;
-
-  /** Mini funnel bars: read → relevant → kept (heights from the mockup). */
-  protected readonly steps = computed(() => {
-    const f = this.funnel();
-    return [
-      { value: f.read, height: 64, color: 'var(--mu-outline-variant)', label: 'letti' },
-      { value: f.relevant, height: 40, color: 'var(--mu-primary-light)', label: 'sui tuoi asset' },
-      { value: f.kept, height: 24, color: 'var(--mu-primary)', label: 'tenuti' },
-    ];
-  });
 
   protected readonly loading = computed(() => this.newsRes.isLoading());
   protected readonly error = computed(() => {

@@ -4,7 +4,9 @@
 }
 
 .hero-overline {
-  color: var(--mu-primary-fixed-dim);
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .hero-title {
