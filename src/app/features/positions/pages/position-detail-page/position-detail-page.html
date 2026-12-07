@@ -1,8 +1,5 @@
 @if (position(); as p) {
   <mu-top-app-bar [title]="p.name" backLink="/positions">
-    @if (canWrite()) {
-      <button mu-icon-button icon="edit" [label]="editLabel()" (click)="openUpdate()"></button>
-    }
     <button #more mu-icon-button icon="more_vert" label="Altre opzioni" (click)="menu.toggle()"></button>
     <mu-menu #menu [items]="menuItems()" align="end" label="Altre opzioni" (itemSelect)="onMenu($event.value, moveMenu)" />
     <mu-menu
@@ -133,16 +130,23 @@
       (itemSelect)="setCategory($event.value)"
     />
 
-    <mu-section-header title="Storico inserimenti" />
+    <mu-section-header
+      title="Storico operazioni"
+      [subtitle]="canWrite() && events().length ? 'tocca un\'operazione per i dettagli o per annullarla' : ''"
+    />
     <mu-list>
       @for (e of events(); track e.id) {
-        <mu-list-item
+        <button
+          mu-list-item
+          type="button"
+          [class.cancelled]="e.cancelled"
           [headline]="e.title"
           [supporting]="e.detail"
           [value]="e.amount === null ? '—' : (e.amount | euro: { decimals: 2 })"
+          (click)="openTx(e)"
         >
-          <mu-list-icon leading [icon]="eventIcon[e.kind].icon" [shape]="eventIcon[e.kind].shape" [tone]="eventIcon[e.kind].tone" />
-        </mu-list-item>
+          <mu-list-icon leading [icon]="eventIcon[e.kind].icon" [shape]="eventIcon[e.kind].shape" [tone]="e.cancelled ? 'secondary' : eventIcon[e.kind].tone" />
+        </button>
       } @empty {
         <mu-list-item headline="Nessun inserimento" supporting="Le operazioni registrate compariranno qui">
           <mu-list-icon leading icon="history" />
@@ -204,6 +208,37 @@
     <ng-container actions>
       <button mu-button="outlined" size="m" (click)="movementOpen.set(false)">Annulla</button>
       <button mu-button size="m" [disabled]="!(movementAmount() > 0) || busy()" (click)="saveMovement()">Salva</button>
+    </ng-container>
+  </mu-bottom-sheet>
+
+  <mu-bottom-sheet [(open)]="txOpen" [title]="picked()?.title ?? 'Operazione'">
+    @if (picked(); as e) {
+      <div class="tx-rows">
+        @for (r of pickedRows(); track r.label) {
+          <mu-key-value [label]="r.label" [value]="r.value" />
+        }
+      </div>
+      @if (e.tx.reversalOf) {
+        <mu-callout tone="neutral" icon="undo">Questo storno annulla un'operazione precedente: nessuna delle due conta più.</mu-callout>
+      } @else if (e.tx.reversedBy) {
+        <mu-callout tone="neutral" icon="block">Operazione annullata: resta nello storico ma non conta più nei totali.</mu-callout>
+      } @else if (canWrite() && e.reversible) {
+        <p class="mu-body-m mu-text-variant sheet-text">
+          Inserita per sbaglio? Annullandola registriamo l'operazione opposta con la data di oggi: entrambe restano nello
+          storico e smettono di contare in quantità, prezzo medio e totali.
+        </p>
+      }
+      @if (txError(); as message) {
+        <mu-callout tone="error" icon="error" role="alert">{{ message }}</mu-callout>
+      }
+    }
+    <ng-container actions>
+      @if (canWrite() && picked()?.reversible) {
+        <button mu-button="outlined" size="m" (click)="txOpen.set(false)">Chiudi</button>
+        <button mu-button size="m" icon="undo" [disabled]="busy()" (click)="reverse()">Annulla operazione</button>
+      } @else {
+        <button mu-button="tonal" size="m" (click)="txOpen.set(false)">Chiudi</button>
+      }
     </ng-container>
   </mu-bottom-sheet>
 

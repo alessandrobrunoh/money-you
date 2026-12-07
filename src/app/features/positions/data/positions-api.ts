@@ -176,6 +176,17 @@ export class PositionsApi {
     return recorded;
   }
 
+  /**
+   * Cancels a recorded operation with the opposite entry dated today (`POST …/transactions/{id}/reverse`): nothing
+   * is deleted, both stay in the history and stop counting. 409 when it was already reversed, is itself a reversal,
+   * the position is closed or a sale would leave fewer units than zero.
+   */
+  async reverseTransaction(id: string, note?: string): Promise<RecordedDto> {
+    const recorded = await this.client.post<RecordedDto>(this.path(`/transactions/${id}/reverse`), note ? { note } : {});
+    this.store.reload();
+    return recorded;
+  }
+
   /** Every transaction of a holding, newest first (pages of 200). */
   async transactions(holdingId: string, accountId = this.accountId()): Promise<TransactionDto[]> {
     if (!accountId) return [];
