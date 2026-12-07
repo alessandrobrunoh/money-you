@@ -1,14 +1,17 @@
 import { formatDate } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { GoalsStore } from '../../../goals/data/goals-store';
 import { DotTimeline, ProgressRing, TimelineItem } from '../../../../shared/charts';
 import { EuroPipe, formatEuro } from '../../../../shared/format';
+import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
+import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
@@ -54,9 +57,12 @@ interface MonthlyItem {
 @Component({
   selector: 'mu-monthly-plan-page',
   imports: [
+    RouterLink,
     DotTimeline,
     ProgressRing,
     EuroPipe,
+    BottomSheet,
+    Button,
     Callout,
     Card,
     IconButton,
@@ -78,6 +84,7 @@ export class MonthlyPlanPage {
   private readonly api = inject(PlansApi);
   private readonly portfolio = inject(PortfolioStore);
   private readonly goals = inject(GoalsStore);
+  private readonly snackbar = inject(Snackbar);
 
   private readonly runRes = currentRunResource();
   private readonly historyRes = runHistoryResource();
@@ -154,8 +161,10 @@ export class MonthlyPlanPage {
   protected readonly itemCount = computed(() => this.run()?.progress.itemsTotal ?? 0);
   protected readonly progress = computed(() => this.run()?.progress.pct ?? 0);
   protected readonly daysLeft = computed(() => this.run()?.progress.daysLeft ?? 0);
+  /** Plan money this month will not invest (skipped items). */
+  protected readonly skippedAmount = computed(() => this.run()?.progress.skipped ?? 0);
+  protected readonly underPlan = computed(() => !!this.run()?.progress.underPlan);
   protected readonly planName = computed(() => this.run()?.planName ?? '');
-  protected readonly planVersion = computed(() => (this.run() ? `v${this.run()?.planNumber}` : ''));
 
   /** The last 12 months ending with this one; months without a run are left empty. */
   private readonly months = computed(() => {
@@ -173,7 +182,10 @@ export class MonthlyPlanPage {
       const name = monthName(month);
       const label = name.charAt(0).toUpperCase();
       if (month === current) {
-        return this.progress() >= 100 ? { label, name, state: 'done' } : { label, name, state: 'current', progress: this.progress() };
+        // `completed` (every item done, none skipped) is the one definition shared with Statistiche.
+        return this.run()?.progress.completed
+          ? { label, name, state: 'done' }
+          : { label, name, state: 'current', progress: this.progress() };
       }
       const r = runs.get(month);
       if (!r) return { label, name, state: 'todo' };
@@ -182,11 +194,15 @@ export class MonthlyPlanPage {
   });
   protected readonly completedMonths = computed(() => this.timeline().filter((t) => t.state === 'done').length);
 
-  protected readonly menuItems: MenuItem[] = [
+  protected readonly menuItems = computed<MenuItem[]>(() => [
+    ...(this.canEdit() && this.todoItems().length ? [{ value: 'skip', label: 'Salta il resto del mese', icon: 'event_busy' }] : []),
     { value: '/plans', label: 'I miei piani', icon: 'pie_chart' },
-    { value: '/plans/targets', label: 'Target', icon: 'tune' },
+    { value: '/plans/targets', label: 'Target del patrimonio', icon: 'tune' },
     { value: '/plans/rebalance', label: 'Ribilancia', icon: 'balance' },
-  ];
+  ]);
+
+  /** `?skip=1` (Home "Salta questo mese") opens the skip confirmation once the run is loaded. */
+  readonly skip = input<string>();
 
   protected readonly error = signal<string | null>(null);
   /** Shown after an investment item was ticked without recording a purchase (no open holding, or no price). */
@@ -214,13 +230,22 @@ export class MonthlyPlanPage {
   }
 
   protected async toggle(item: MonthlyItem): Promise<void> {
+    const current = this.states()[item.id];
+    const original = this.initialStates.get(item.id) ?? 'todo';
+    const next: RunItemState = current === 'done' ? (original === 'done' ? 'todo' : original) : 'done';
+    await this.setState(item, next, current);
+  }
+
+  /**
+   * Saves an item's state. Ticking an investment records the purchase on the open holding of its instrument (D2) and
+   * credits the goals it funds; the snackbar says what happened and "Annulla" puts the previous state back (the server
+   * then reverses purchase and goal credit by itself).
+   */
+  private async setState(item: MonthlyItem, next: RunItemState, previous: RunItemState, undo = false): Promise<void> {
     const account = this.session.activeAccountId();
     const run = this.run();
     const before = run?.items.find((i) => i.id === item.id);
     if (!account || !run || !before || !this.canEdit() || this.pending()[item.id]) return;
-    const current = this.states()[item.id];
-    const original = this.initialStates.get(item.id) ?? 'todo';
-    const next: RunItemState = current === 'done' ? (original === 'done' ? 'todo' : original) : 'done';
     // Undoing needs no holding: the server reverses the recorded purchase and the goal credit by itself.
     const target = next === 'done' && !before.transactionId ? this.target(before) : undefined;
     this.pending.update((p) => ({ ...p, [item.id]: next }));
@@ -246,6 +271,7 @@ export class MonthlyPlanPage {
       if (after?.transactionId !== before.transactionId) this.portfolio.reload();
       // Plan items credit the goals they fund (`goalId` is only set when exactly one goal was credited).
       if (before.planItemId || before.goalId || after?.goalId) this.goals.reload();
+      if (!undo) this.confirm(item, next, previous, !!after?.transactionId && after.transactionId !== before.transactionId);
     } catch (err) {
       this.error.set(errorMessage(err));
     } finally {
@@ -253,7 +279,93 @@ export class MonthlyPlanPage {
     }
   }
 
-  protected go(url: string): void {
-    void this.router.navigateByUrl(url);
+  private confirm(item: MonthlyItem, next: RunItemState, previous: RunItemState, bought: boolean): void {
+    const amount = formatEuro(item.amount);
+    const holding = bought ? this.holdingName(item.id) : null;
+    const text =
+      next !== 'done'
+        ? `«${item.name}» di nuovo da fare`
+        : bought
+          ? `Acquisto di ${amount} registrato${holding ? ` su ${holding}` : ''}`
+          : `«${item.name}» segnata come fatta`;
+    this.snackbar.show(text, {
+      action: 'Annulla',
+      onAction: () => void this.setState(item, previous, next, true),
+    });
+  }
+
+  private holdingName(itemId: string): string | null {
+    const holdingId = this.run()?.items.find((i) => i.id === itemId)?.holdingId;
+    const h = holdingId ? this.portfolio.holdings().find((x) => x.id === holdingId) : undefined;
+    return h ? (h.instrument?.ticker ?? h.name) : null;
+  }
+
+  /* ------------------------------------------------------------------ skip the rest of the month */
+
+  /** Items still to do: "Salta il resto del mese" sets them to `skipped`. */
+  protected readonly todoItems = computed(() => (this.run()?.items ?? []).filter((i) => i.state === 'todo'));
+  protected readonly skipOpen = signal(false);
+  protected readonly skipTotal = computed(() => this.todoItems().reduce((sum, i) => sum + Math.abs(i.amount), 0));
+
+  /**
+   * Skips every item still to do (there is no run-level "skip" endpoint: one PATCH per item). The month then counts
+   * as "sotto il piano"; "Annulla" puts the items back to do.
+   */
+  protected async skipRest(): Promise<void> {
+    const account = this.session.activeAccountId();
+    const run = this.run();
+    const ids = this.todoItems().map((i) => i.id);
+    if (!account || !run || !ids.length || this.skipping()) return;
+    this.skipping.set(true);
+    this.error.set(null);
+    try {
+      const updated = await this.setMany(account, run.id, ids, 'skipped');
+      if (updated) this.runRes.set(updated);
+      this.skipOpen.set(false);
+      this.snackbar.show(`${ids.length === 1 ? '1 voce saltata' : `${ids.length} voci saltate`} questo mese`, {
+        action: 'Annulla',
+        onAction: () => void this.unskip(account, run.id, ids),
+      });
+    } catch (err) {
+      this.error.set(errorMessage(err));
+      this.runRes.reload();
+    } finally {
+      this.skipping.set(false);
+      this.historyRes.reload();
+    }
+  }
+
+  protected readonly skipping = signal(false);
+
+  private async unskip(account: string, runId: string, ids: string[]): Promise<void> {
+    try {
+      const updated = await this.setMany(account, runId, ids, 'todo');
+      if (updated) this.runRes.set(updated);
+    } catch (err) {
+      this.error.set(errorMessage(err));
+      this.runRes.reload();
+    } finally {
+      this.historyRes.reload();
+    }
+  }
+
+  private async setMany(account: string, runId: string, ids: string[], state: RunItemState): Promise<RunDto | null> {
+    let last: RunDto | null = null;
+    for (const id of ids) last = await this.api.setRunItemState(account, runId, id, state);
+    return last;
+  }
+
+  constructor() {
+    let asked = false;
+    effect(() => {
+      if (asked || !this.skip() || !this.run()) return;
+      asked = true;
+      if (untracked(() => this.todoItems().length && this.canEdit())) this.skipOpen.set(true);
+    });
+  }
+
+  protected go(value: string): void {
+    if (value === 'skip') this.skipOpen.set(true);
+    else void this.router.navigateByUrl(value);
   }
 }

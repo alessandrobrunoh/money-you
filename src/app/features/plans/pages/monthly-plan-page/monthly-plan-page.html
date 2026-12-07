@@ -1,6 +1,6 @@
 <mu-top-app-bar variant="large" [title]="title()" [subtitle]="subtitle()">
   <button mu-icon-button icon="more_vert" label="Altre opzioni" (click)="menu.toggle()"></button>
-  <mu-menu #menu [items]="menuItems" align="end" label="Altre opzioni" (itemSelect)="go($event.value)" />
+  <mu-menu #menu [items]="menuItems()" align="end" label="Altre opzioni" (itemSelect)="go($event.value)" />
 </mu-top-app-bar>
 
 <mu-page>
@@ -31,17 +31,23 @@
         <dt>Voci fatte</dt>
         <dd>{{ doneCount() }} su {{ itemCount() }}</dd>
       </div>
+      @if (skippedAmount() > 0) {
+        <div>
+          <dt>Saltati</dt>
+          <dd>{{ skippedAmount() | euro }}</dd>
+        </div>
+      }
       <div>
         <dt>Mancano</dt>
-        <dd>{{ daysLeft() }} giorni</dd>
+        <dd>{{ daysLeft() === 1 ? '1 giorno' : daysLeft() + ' giorni' }}</dd>
       </div>
     </dl>
   </mu-card>
 
   @if (run()) {
     <mu-callout tone="secondary" icon="info">
-      Esegui il piano attivo «{{ planName() }}» · {{ planVersion() }}. Per cambiarlo crea una nuova versione da I miei
-      piani.
+      Segui il piano attivo «{{ planName() }}». Per cambiarlo prepara una nuova bozza.
+      <ng-container actions><a mu-button="text" routerLink="/plans">Vai ai miei piani</a></ng-container>
     </mu-callout>
   }
 
@@ -85,3 +91,15 @@
     <mu-dot-timeline [items]="timeline()" ariaLabel="Ultimi 12 mesi" />
   </mu-card>
 </mu-page>
+
+<mu-bottom-sheet [(open)]="skipOpen" title="Saltare il resto del mese?">
+  <p class="mu-body-m sheet-text">
+    {{ todoItems().length === 1 ? 'La voce ancora da fare viene saltata' : 'Le ' + todoItems().length + ' voci ancora da fare vengono saltate' }}:
+    questo mese non metti da parte {{ skipTotal() | euro }} e il mese conta come sotto il piano. Le voci già fatte
+    restano come sono.
+  </p>
+  <ng-container actions>
+    <button mu-button="text" type="button" (click)="skipOpen.set(false)">Annulla</button>
+    <button mu-button size="m" type="button" [disabled]="skipping()" (click)="skipRest()">Salta il mese</button>
+  </ng-container>
+</mu-bottom-sheet>
