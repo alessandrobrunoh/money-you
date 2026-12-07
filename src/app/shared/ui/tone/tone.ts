@@ -1,3 +1,5 @@
+import { Pipe, PipeTransform } from '@angular/core';
+
 /**
  * Shared colour "tones" used by surface components (card, badge, callout, list item, avatar, …).
  *
@@ -85,4 +87,33 @@ export const MU_TEXT_TONES: Record<MuTextTone, string> = {
 /** `color-mix` helper: `soften('var(--mu-primary)', 20)` → 20% of the colour over transparent. */
 export function soften(color: string, percent: number): string {
   return `color-mix(in srgb, ${color} ${percent}%, transparent)`;
+}
+
+export interface SignToneOptions {
+  /** Tone for zero / missing values. Default `variant` (neutral). */
+  zero?: MuTextTone;
+  /** Positive is bad (costs, taxes, drawdown size). */
+  invert?: boolean;
+}
+
+/**
+ * Text tone of a signed value under the tone rule: green only when it is really good, red only when really bad,
+ * neutral at zero (a 0 % change is not a gain). Positive = good unless `invert`.
+ *
+ * @example
+ * [valueTone]="signTone(monthDelta)"            // +12 → success, −3 → error, 0 → variant
+ * [valueTone]="r.week | signTone"
+ * [valueTone]="costDelta | signTone: { invert: true }"
+ */
+export function signTone(value: number | null | undefined, opts: SignToneOptions = {}): MuTextTone {
+  if (value === null || value === undefined || !Number.isFinite(value) || value === 0) return opts.zero ?? 'variant';
+  return value > 0 !== !!opts.invert ? 'success' : 'error';
+}
+
+/** `{{ x | signTone }}` / `| signTone: { invert: true }` — see `signTone()`. */
+@Pipe({ name: 'signTone' })
+export class SignTonePipe implements PipeTransform {
+  transform(value: number | null | undefined, opts?: SignToneOptions): MuTextTone {
+    return signTone(value, opts);
+  }
 }

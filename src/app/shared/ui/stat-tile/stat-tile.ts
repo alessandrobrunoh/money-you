@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import { Icon } from '../icon/icon';
 import { MU_TEXT_TONES, MU_TONES, MuTextTone, MuTone } from '../tone/tone';
 
-export type StatTileTone = 'surface' | 'low' | 'lowest' | Exclude<MuTone, 'neutral' | 'inverse'>;
+export type StatTileTone = 'surface' | 'low' | 'lowest' | 'high' | Exclude<MuTone, 'neutral' | 'inverse'>;
 
 /**
  * KPI tile ("Metric" in the mockups): optional icon, 12px semibold label, big value, optional
@@ -12,6 +12,9 @@ export type StatTileTone = 'surface' | 'low' | 'lowest' | Exclude<MuTone, 'neutr
  * - `size="m"`: value 22px medium (6.1 Accantonati / Al mese / In linea)
  * - `tone` colours the tile (6.1: `primary`, `surface`, `success`); label/value then use the
  *   tone's on-container colour. `valueTone` colours only the value (`success` → "+2,9%").
+ *   Tone rule (docs/layout.md "Tones"): `success` / `error` only for a real good / bad state; an estimate or a
+ *   plain change ("Ogni mese € 1.000, era € 900") is neutral: `surface` or, to stand out, `high`. Colour a signed
+ *   value with `signTone()` / `| signTone` (zero stays neutral).
  * - Project extra content (mini chart, progress) in the default slot, it goes under the text.
  *
  * @example
@@ -94,7 +97,7 @@ export class StatTile {
   readonly sub = input('');
   /** Optional icon above the label (20px, primary). */
   readonly icon = input<string | undefined>(undefined);
-  /** Tile background tone. Default `surface` (#F3EDF7). */
+  /** Tile background tone. Default `surface` (#F3EDF7); `high` is the neutral tile that stands out (#ECE6F0). */
   readonly tone = input<StatTileTone>('surface');
   /** Value colour. Default follows the tile. */
   readonly valueTone = input<MuTextTone | undefined>(undefined);
@@ -105,8 +108,13 @@ export class StatTile {
 
   protected readonly colors = computed(() => {
     const tone = this.tone();
-    if (tone === 'surface' || tone === 'low' || tone === 'lowest') {
-      const bg = { surface: 'var(--mu-surface-container)', low: 'var(--mu-surface-container-low)', lowest: 'var(--mu-surface-container-lowest)' }[tone];
+    if (tone === 'surface' || tone === 'low' || tone === 'lowest' || tone === 'high') {
+      const bg = {
+        surface: 'var(--mu-surface-container)',
+        low: 'var(--mu-surface-container-low)',
+        lowest: 'var(--mu-surface-container-lowest)',
+        high: 'var(--mu-surface-container-high)',
+      }[tone];
       return { bg, fg: 'var(--mu-on-surface)', label: 'var(--mu-on-surface-variant)', icon: 'var(--mu-primary)' };
     }
     const t = MU_TONES[tone];

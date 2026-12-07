@@ -85,6 +85,30 @@ the full value. Don't put `.mu-selectable` on interactive rows or cards: their s
 `MuTextTone` (for values / supporting text): `default` (#1D1B20), `variant` (#49454F), `primary`,
 `success`, `warning`, `error`, `tertiary`, `inherit`.
 
+### Tone rule: colour means something
+
+A colour tells the user how to feel about a number, so use each one for one meaning only:
+
+| Content | Tone | Examples |
+| --- | --- | --- |
+| Estimates, projections, plain facts and changes that are neither good nor bad | **neutral**: card `surface` / `high`, stat tile `surface` / `high`, text `default` / `variant` | "Se vendessi tutto oggi ≈ € 237", "Ogni mese € 1.000, era € 900", a target moved from 30 % to 35 % |
+| The agent speaking (reports, briefings, its suggestions) | **tertiary** (`stars` icon) | "Report del mattino pronto", the Briefing hero |
+| Brand / the main object of the screen | **primary** | wealth hero, the plan amount card |
+| A real good state | **success** | a gain, "In linea", a goal reached |
+| A real bad state or a failure | **error** | a loss, an overdue payment, a failed load |
+| Needs attention soon, not yet bad | **warning** | over target, a source not synced for 30 days |
+
+- Zero is not good: a 0 % change stays neutral. Colour signed values with `signTone(v)` or `v | signTone`
+  (`ui/tone/tone.ts`): `+` → success, `−` → error, 0 / null → variant; `{ invert: true }` for costs, where up is bad.
+- Don't use red or pink containers for neutral information, and don't use green tiles for "no change".
+- Never rely on colour alone: keep the sign (`+` / `−`) or a word ("in perdita") next to it.
+
+```html
+<mu-stat-tile label="Settimana" [value]="r.week | pct: { signed: true }" [valueTone]="r.week | signTone" />
+<mu-stat-tile tone="high" label="Ogni mese" [value]="after | euro" [sub]="'era ' + (before | euro)" />
+<mu-card tone="high">…an estimate…</mu-card>
+```
+
 ### Light and dark theme
 
 `src/styles.scss` defines every `--mu-*` colour twice: the light set on `:root` and the M3 dark set in the
@@ -628,7 +652,7 @@ Tile = mockup "Metric": 16px padding, 24px radius, 4px gap, 12px semibold label.
 | `value` | string | | or project `[value]` |
 | `sub` | string | | 12px supporting |
 | `icon` | string | – | 20px primary icon above the label (7.1) |
-| `tone` | `'surface' \| 'low' \| 'lowest' \| 'primary' \| 'secondary' \| 'tertiary' \| 'success' \| 'warning' \| 'error'` | `'surface'` | colour tones switch label/value to on-container |
+| `tone` | `'surface' \| 'low' \| 'lowest' \| 'high' \| 'primary' \| 'secondary' \| 'tertiary' \| 'success' \| 'warning' \| 'error'` | `'surface'` | colour tones switch label/value to on-container. `high` = neutral tile that stands out (estimates). Follow the [tone rule](#tone-rule-colour-means-something) |
 | `valueTone` / `subTone` | `MuTextTone` | follows tile | `success` for "+2,9%", `error` for "−8,1%" |
 | `size` | `'l' \| 'm'` | `'l'` | 24px semibold / 22px medium (6.1) |
 
