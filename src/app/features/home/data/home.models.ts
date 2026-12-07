@@ -18,12 +18,20 @@ export interface HomePlanSummary {
   daysLeft: number;
 }
 
-export type PlanAction = 'open' | 'done' | 'edit' | 'skip';
+export type PlanAction = 'open' | 'targets' | 'rebalance' | 'plans';
+
+/** Where each plan action goes; every entry says exactly what it opens (no fake "skip" or "edit"). */
+export const PLAN_ACTION_LINK: Record<PlanAction, string> = {
+  open: '/plans/monthly',
+  targets: '/plans/targets',
+  rebalance: '/plans/rebalance',
+  plans: '/plans',
+};
 
 export const HOME_PLAN_ACTIONS: MenuItem<PlanAction>[] = [
-  { value: 'done', label: 'Segna voci come fatte', icon: 'task_alt' },
-  { value: 'edit', label: 'Modifica il piano', icon: 'edit' },
-  { value: 'skip', label: 'Salta questo mese', icon: 'event_busy' },
+  { value: 'targets', label: 'Modifica target', icon: 'tune' },
+  { value: 'rebalance', label: 'Ribilancia', icon: 'balance' },
+  { value: 'plans', label: 'I miei piani', icon: 'list_alt' },
 ];
 
 /** Morning report teaser card. */
@@ -40,11 +48,14 @@ export interface QuickLink {
   link: string;
 }
 
+/** Two rows of three: money in and out first, then the insights. */
 export const HOME_QUICK_LINKS: QuickLink[] = [
+  { label: 'Budget', icon: 'account_balance_wallet', shape: 'cookie', link: '/budget' },
+  { label: 'Costi fissi', icon: 'event_repeat', shape: 'flower', link: '/budget/recurring' },
+  { label: 'Tasse', icon: 'receipt_long', shape: 'cookie4', link: '/taxes' },
   { label: 'Statistiche', icon: 'monitoring', shape: 'square', link: '/stats' },
   { label: 'Rischio', icon: 'shield', shape: 'gem', link: '/risk' },
   { label: 'Mercati', icon: 'public', shape: 'circle', link: '/markets' },
-  { label: 'Tasse', icon: 'receipt_long', shape: 'cookie4', link: '/taxes' },
 ];
 
 /** Accounts shown in the "I tuoi conti" row, in order, with their avatar shape and target screen. */

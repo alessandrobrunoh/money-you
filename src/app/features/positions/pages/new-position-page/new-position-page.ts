@@ -11,6 +11,7 @@ import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { Button } from '../../../../shared/ui/button/button';
 import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
+import { ActionHint } from '../../../../shared/ui/action-hint/action-hint';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { CategorySheet } from '../../../../shared/ui/category-sheet/category-sheet';
@@ -24,12 +25,13 @@ import { Page } from '../../../../shared/ui/page/page';
 import { RadioCard } from '../../../../shared/ui/radio/radio-card';
 import { RadioGroup } from '../../../../shared/ui/radio/radio-group';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 import { StepIndicator } from '../../../../shared/ui/step-indicator/step-indicator';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
 import { PlatformSheet } from '../../components/platform-sheet/platform-sheet';
-import { fieldDate, isoDay, parseFieldDate } from '../../data/dates';
+import { isoDay } from '../../data/dates';
 import { HOLDING_KINDS, MANUAL_HOLDING_KINDS, ManualHoldingKind } from '../../data/holdings';
 import { TYPE_LABELS, instrumentInitials, instrumentNote, instrumentType } from '../../data/instruments';
 import { parseItNumber, toFieldText } from '../../data/parse-number';
@@ -73,6 +75,23 @@ const NO_VENUE: Venue = {
 /** Italian financial transaction tax on Italian shares (not modelled by the backend's `domain/tax.rs`). */
 const TOBIN_TAX = 0.001;
 
+/** Snackbar after recording on a position you already hold. */
+const OPERATION_DONE: Record<Operation, string> = {
+  buy: 'Acquisto registrato',
+  sell: 'Vendita registrata',
+  pac: 'Rata PAC registrata',
+  gift: 'Regalo registrato',
+};
+/** Snackbar once "Annulla" has reversed it. */
+const OPERATION_UNDONE: Record<Operation, string> = {
+  buy: 'Acquisto annullato',
+  sell: 'Vendita annullata',
+  pac: 'Rata PAC annullata',
+  gift: 'Regalo annullato',
+};
+/** Title of the form on a position you already hold. */
+const OPERATION_TITLE: Record<Operation, string> = { buy: 'Nuovo acquisto', sell: 'Vendita', pac: 'Rata PAC', gift: 'Regalo' };
+
 /** Menu value of "Nuova categoria…". */
 const NEW_CATEGORY = '__new__';
 /** Menu value of "Aggiungi piattaforma…". */
@@ -100,6 +119,7 @@ const NEW_PLATFORM = '__new_platform__';
     KeyValue,
     BottomActions,
     Button,
+    ActionHint,
     CategorySheet,
     PlatformSheet,
     RadioGroup,
@@ -114,11 +134,14 @@ export class NewPositionPage {
   private readonly positions = inject(PositionsApi);
   private readonly store = inject(PortfolioStore);
   private readonly categoriesStore = inject(CategoriesStore);
+  private readonly snackbar = inject(Snackbar);
 
   /** Query param `?instrument=<uuid>` from 3.5 / 3.4; without it the position is added by hand. */
   readonly instrumentId = input<string | undefined>(undefined, { alias: 'instrument' });
   /** Query param `?platform=<uuid>` from 3.4: the platform of the position being topped up. */
   readonly platformId = input<string | undefined>(undefined, { alias: 'platform' });
+  /** Query param `?kind=cash|deposit|manual` from the "Aggiungi" chooser: what is added by hand. */
+  readonly kindParam = input<string | undefined>(undefined, { alias: 'kind' });
 
   private readonly instrumentRes = httpResource<InstrumentDto>(() => {
     const id = this.instrumentId();
@@ -186,15 +209,13 @@ export class NewPositionPage {
   private defaultVenue(venues: Venue[]): string {
     const wanted = this.platformId();
     if (wanted && venues.some((v) => v.id === wanted)) return wanted;
+    // An account, a deposit or a house is not "on" any platform unless the user says so: never guess one.
+    if (this.manual()) return NO_VENUE.id;
     const i = this.instrument();
     const owned = i && this.store.holdings().find((h) => h.instrument?.id === i.id && h.platform);
     if (owned?.platform) return owned.platform.id;
     const connected = venues.filter((v) => v.connectionId);
-    const preferred: PlatformDto['kind'][] = this.manual()
-      ? ['bank']
-      : i?.kind === 'crypto'
-        ? ['exchange', 'wallet']
-        : ['broker'];
+    const preferred: PlatformDto['kind'][] = i?.kind === 'crypto' ? ['exchange', 'wallet'] : ['broker'];
     return (
       connected.find((v) => v.kind && preferred.includes(v.kind))?.id ??
       venues.find((v) => v.kind && preferred.includes(v.kind))?.id ??
@@ -313,7 +334,9 @@ export class NewPositionPage {
     const p = this.instrument()?.quote?.price;
     return p === undefined ? '' : toFieldText(p, p < 1 ? 4 : 2);
   });
-  protected readonly date = signal(fieldDate());
+  /** `YYYY-MM-DD` from the native date picker. */
+  protected readonly date = signal(isoDay(new Date()));
+  protected readonly today = isoDay(new Date());
   protected readonly commission = signal('');
 
   private readonly qty = computed(() => parseItNumber(this.quantity()));
@@ -322,7 +345,7 @@ export class NewPositionPage {
     const v = parseItNumber(this.commission());
     return Number.isNaN(v) ? 0 : v;
   });
-  private readonly tradeDate = computed(() => parseFieldDate(this.date()));
+  private readonly tradeDate = computed(() => (/^\d{4}-\d{2}-\d{2}$/.test(this.date()) ? this.date() : null));
 
   protected readonly qtyError = computed(() => {
     if (this.quantity() && !(this.qty() > 0)) return 'Quantità non valida';
@@ -335,7 +358,7 @@ export class NewPositionPage {
   );
   protected readonly dateError = computed(() => {
     const day = this.tradeDate();
-    if (!day) return 'Usa il formato gg/mm/aaaa';
+    if (!day) return 'Scegli una data';
     return day > isoDay(new Date()) ?'La data non può essere futura' : null;
   });
 
@@ -402,7 +425,10 @@ export class NewPositionPage {
   });
 
   /* ───────── manual position fields ───────── */
-  protected readonly manualKind = signal<ManualKind>('cash');
+  protected readonly manualKind = linkedSignal<ManualKind>(() => {
+    const k = this.kindParam();
+    return k === 'deposit' || k === 'manual' ? k : 'cash';
+  });
   /** "Conto corrente" / "Conto deposito" / "Altro bene", each with what it is and an example. */
   protected readonly manualOptions = MANUAL_HOLDING_KINDS.map((value) => ({ value, ...HOLDING_KINDS[value] }));
   protected readonly name = signal('');
@@ -478,6 +504,32 @@ export class NewPositionPage {
     );
   });
 
+  /** Why "Salva" can't run yet: the first thing still missing, said in words (empty = ready). */
+  protected readonly missing = computed(() => {
+    if (!this.canWrite()) return 'Puoi solo consultare questo conto';
+    if (this.manual()) {
+      if (!this.name().trim()) return 'Dai un nome alla posizione';
+      if (this.amountText() === '' || this.amountError()) return `Scrivi il ${this.amountLabel().toLowerCase()}`;
+      if (this.rateError()) return this.rateError()!;
+      if (!this.categoryId()) return 'Scegli una categoria';
+      return this.dateError() ?? '';
+    }
+    if (!this.instrument()) return 'Strumento non trovato';
+    if (this.sellError()) return 'Non c’è niente da vendere su questa piattaforma';
+    if (!(this.qty() > 0) || this.qtyError()) return this.qtyError() ?? 'Scrivi la quantità';
+    if (!(this.unitPrice() > 0)) return 'Scrivi il prezzo';
+    if (this.feeError()) return 'Controlla le commissioni';
+    if (this.needsCategory() && !this.categoryId()) return 'Scegli una categoria';
+    return this.dateError() ?? '';
+  });
+
+  /** "Nuovo acquisto · VWCE" on a position you already hold, "Nuova posizione" otherwise. */
+  protected readonly title = computed(() => {
+    const held = this.existing();
+    if (!held) return 'Nuova posizione';
+    return `${OPERATION_TITLE[this.operation()]} · ${held.instrument?.ticker ?? held.name}`;
+  });
+
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
 
@@ -486,8 +538,9 @@ export class NewPositionPage {
     this.saving.set(true);
     this.error.set(null);
     try {
-      const id = this.manual() ? await this.saveManual() : await this.saveSecurity();
+      const { id, txId } = this.manual() ? { id: await this.saveManual(), txId: null } : await this.saveSecurity();
       this.router.navigate(['/positions', id]);
+      this.confirmSaved(txId);
     } catch (err) {
       this.error.set(errorMessage(err));
     } finally {
@@ -495,16 +548,34 @@ export class NewPositionPage {
     }
   }
 
-  /** Records the operation on the open position, or opens a new one. Returns the holding id. */
-  private async saveSecurity(): Promise<string> {
+  /** Snackbar after saving; an operation on an open position can be undone (reversed) from it. */
+  private confirmSaved(txId: string | null): void {
+    const name = this.manual() ? this.name().trim() : (this.instrument()?.name ?? '');
+    if (!txId) {
+      this.snackbar.show(`${name} aggiunta alle posizioni`);
+      return;
+    }
+    const what = OPERATION_DONE[this.operation()];
+    this.snackbar.show(`${what} · ${name}`, {
+      action: 'Annulla',
+      onAction: () =>
+        void this.positions
+          .reverseTransaction(txId, 'Annullato subito dopo l’inserimento')
+          .then(() => this.snackbar.show(OPERATION_UNDONE[this.operation()]))
+          .catch((err) => this.snackbar.show(errorMessage(err))),
+    });
+  }
+
+  /** Records the operation on the open position, or opens a new one. Returns the holding id (and the operation's). */
+  private async saveSecurity(): Promise<{ id: string; txId: string | null }> {
     const i = this.instrument()!;
     const venue = this.venue();
     const tradeDate = this.tradeDate()!;
     const trade = { quantity: this.qty(), unitPrice: this.unitPrice(), fees: this.fee() };
     const existing = this.existing();
     if (existing) {
-      await this.positions.createTransaction({ holdingId: existing.id, kind: this.operation(), tradeDate, ...trade });
-      return existing.id;
+      const r = await this.positions.createTransaction({ holdingId: existing.id, kind: this.operation(), tradeDate, ...trade });
+      return { id: existing.id, txId: r.transaction.id };
     }
     const base = {
       kind: 'security' as const,
@@ -516,7 +587,7 @@ export class NewPositionPage {
     // a plain purchase without fees is the holding's opening entry
     if (this.operation() === 'buy' && trade.fees === 0) {
       const h = await this.positions.createHolding({ ...base, quantity: trade.quantity, avgPrice: trade.unitPrice, openedOn: tradeDate });
-      return h.id;
+      return { id: h.id, txId: null };
     }
     const h = await this.positions.createHolding(base);
     try {
@@ -526,7 +597,7 @@ export class NewPositionPage {
       await this.positions.closeHolding(h.id).catch(() => undefined);
       throw err;
     }
-    return h.id;
+    return { id: h.id, txId: null };
   }
 
   private async saveManual(): Promise<string> {

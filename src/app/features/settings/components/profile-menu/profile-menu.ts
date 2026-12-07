@@ -184,6 +184,12 @@ export class ProfileMenu {
         icon: 'manage_accounts',
         url: `/accounts/${account.id}/members`,
       });
+      links.push({
+        headline: 'Collegamenti',
+        supporting: 'Banche, broker ed exchange da cui arrivano i dati',
+        icon: 'link',
+        url: '/connections',
+      });
     }
     links.push(
       { headline: 'Budget del mese', supporting: 'Spese, costi fissi e prestiti', icon: 'account_balance_wallet', url: '/budget' },

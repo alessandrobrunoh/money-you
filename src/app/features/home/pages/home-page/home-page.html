@@ -26,7 +26,7 @@
 
   <mu-wealth-hero
     [total]="portfolio.totalValue()"
-    [delta]="portfolio.monthDelta()"
+    [month]="portfolio.month()"
     [adherence]="portfolio.adherenceScore()"
     [history]="portfolio.history()"
     [hidden]="hidden()"
@@ -35,6 +35,8 @@
   @if (home.plan(); as plan) {
     <mu-plan-card [plan]="plan" [hidden]="hidden()" [canEdit]="session.can('plan.edit')" (action)="onPlanAction($event)" />
   }
+
+  <mu-budget-card />
 
   @if (home.morningReport(); as report) {
     <a mu-card tone="tertiary" direction="row" align="center" [routerLink]="report.link">
@@ -45,7 +47,7 @@
     </a>
   }
 
-  <mu-section-header title="Allocazione" action="Dettaglio" [actionLink]="allocationLink()" />
+  <mu-section-header title="Allocazione" action="Vedi tutto" actionLink="/home/categories" />
   <mu-allocation-card
     [categories]="portfolio.categories()"
     [outOfTarget]="portfolio.outOfTarget()"
@@ -63,13 +65,15 @@
     [layout]="accountCards()"
     [activeId]="household.activeAccountId()"
     [hidden]="hidden()"
+    (switchTo)="household.switchTo($event)"
   />
 
   <mu-quick-links [links]="quickLinks" />
 </mu-page>
 
 @if (session.can('portfolio.write')) {
-  <a mu-fab icon="add" float="above-nav" routerLink="/positions/new" aria-label="Nuova posizione"></a>
+  <button mu-fab type="button" icon="add" float="above-nav" aria-label="Aggiungi" (click)="addOpen.set(true)"></button>
+  <mu-add-sheet [(open)]="addOpen" />
 }
 
 <mu-strong-auth-sheet />

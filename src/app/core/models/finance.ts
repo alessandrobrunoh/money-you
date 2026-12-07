@@ -14,11 +14,17 @@ export interface AssetCategory {
   label: string;
   /** CSS colour (see `core/data/category-colors.ts`). */
   color: string;
+  /** What the category holds (`cash`, `equity`, `crypto`…), see `core/data/category-roles.ts`. */
+  role?: string;
   value: number;
   /** Current share of the portfolio, in percent. */
   actualPct: number;
   /** Target share from the active plan, in percent. */
   targetPct: number;
+  /** The active plan gives this category a target (`targetPct` is 0 otherwise). */
+  hasTarget?: boolean;
+  /** `actualPct − targetPct` as the server computes it (one decimal); `null` without a target. */
+  deviationPts?: number | null;
   positions: number;
 }
 

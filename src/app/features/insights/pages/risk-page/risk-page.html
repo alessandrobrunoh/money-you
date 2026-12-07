@@ -32,7 +32,7 @@
     <p class="summary mu-body-m">{{ g.summary }}</p>
   </mu-card>
 
-  <mu-section-header title="Le tue regole" [count]="rulesOk() + ' di ' + rules().length + ' ok'" />
+  <mu-section-header title="Regole consigliate" [count]="rulesOk() + ' di ' + rules().length + ' rispettate'" />
   <mu-list>
     @for (r of rules(); track r.id) {
       @if (r.link) {
@@ -55,6 +55,7 @@
 
   <mu-card [gap]="12">
     <h2 class="mu-title-m">Esposizione</h2>
+    <span class="mu-body-s mu-text-variant">per tipo di categoria</span>
     <mu-bar-list layout="stacked" [thickness]="12" [max]="100" trackColor="var(--mu-surface-container-lowest)" stop
                  [items]="exposure()" ariaLabel="Esposizione del portafoglio" />
   </mu-card>
@@ -65,7 +66,7 @@
       <mu-list-item [headline]="s.title" [supporting]="s.detail" [value]="s.value"
                     [valueTone]="s.bad ? 'error' : 'success'">
         <mu-list-icon leading [icon]="s.icon" [shape]="s.shape" [tone]="s.bad ? 'error' : 'success'" />
-        @if (s.bad) {
+        @if (s.isLoss) {
           <mu-progress-bar class="stress-bar" [value]="s.progress" color="var(--mu-error)" [stop]="false"
                            [ariaLabel]="'Perdita relativa: ' + s.title" />
         }
@@ -74,6 +75,6 @@
   </mu-list>
 
   @if (goalsNote()) {
-    <mu-callout tone="success" icon="flag">{{ goalsNote() }}</mu-callout>
+    <mu-callout tone="secondary" icon="flag">{{ goalsNote() }}</mu-callout>
   }
 </mu-page>

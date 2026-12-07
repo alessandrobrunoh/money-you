@@ -11,7 +11,18 @@ export interface MonthlyRunSummaryDto {
   month: string;
   status: 'open' | 'closed';
   totalAmount: number;
-  progress: { planned: number; done: number; itemsDone: number; itemsTotal: number };
+  progress: {
+    planned: number;
+    done: number;
+    itemsDone: number;
+    itemsTotal: number;
+    /** Every item of the month is done. */
+    completed: boolean;
+    /** The month is over (or closed) and not completed: "sotto il piano". */
+    underPlan: boolean;
+    /** Amount of the skipped items. */
+    skipped: number;
+  };
 }
 
 /** `GET /accounts/{a}/budget/{YYYY-MM}`. */
@@ -19,7 +30,10 @@ export interface BudgetMonthDto {
   month: string;
   expectedIncome: number;
   variableBudget: number;
+  /** Fixed costs falling due this month. */
   fixedCostsTotal: number;
+  /** Monthly average of the active fixed costs (the "Costi ricorrenti" total). */
+  fixedCostsMonthlyAverage?: number;
   planMonthlyAmount: number | null;
 }
 

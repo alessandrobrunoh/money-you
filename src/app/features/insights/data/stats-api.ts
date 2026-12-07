@@ -5,10 +5,10 @@ import { SessionService } from '../../../core/auth/session';
 import { PortfolioStore } from '../../../core/data/portfolio-store';
 import { HistoryDto, HistoryPointDto } from '../../../core/data/portfolio.models';
 import type { BarDatum, BarListItem, HeatTile } from '../../../shared/charts';
-import { formatEuro, formatNumber, formatPercent } from '../../../shared/format';
+import { formatDay, formatEuro, formatNumber, formatPercent } from '../../../shared/format';
 import { dayMonth, fullDay, monthInitial, monthLong, monthShort, monthsAgo, monthYear } from './dates';
 import { BudgetMonthDto, MonthlyRunSummaryDto, TaxReportDto, TransactionDto, TransactionPageDto } from './insights.dto';
-import { annualizedPct, maxDrawdown, monthlyReturns, periodGain, spanDays, twrPct, volatilityPct } from './performance';
+import { annualizedPct, maxDrawdown, monthlyReturns, spanDays, twrPct, volatilityPct } from './performance';
 import { STATS_PERIOD_TITLE, StatsKpi, StatsPeriod, StatsPeriodData } from './stats.models';
 
 const EMPTY_HISTORY: HistoryPointDto[] = [];
@@ -57,8 +57,16 @@ export class StatsApi {
   }
 
   private readonly h1m = this.history('1m');
+  private readonly h3m = this.history('3m');
   private readonly h1y = this.history('1y');
   private readonly hAll = this.history('all');
+
+  private readonly byPeriod: Record<StatsPeriod, ReturnType<StatsApi['history']>> = {
+    '1m': this.h1m,
+    '3m': this.h3m,
+    '1a': this.h1y,
+    tutto: this.hAll,
+  };
 
   private readonly runsRes = httpResource<MonthlyRunSummaryDto[]>(() => {
     const id = this.accountId();
@@ -99,14 +107,12 @@ export class StatsApi {
     return res.hasValue() ? res.value().points : EMPTY_HISTORY;
   }
 
-  private readonly series = computed<Record<StatsPeriod, HistoryPointDto[]>>(() => {
-    const year = this.points(this.h1y);
-    const cutoff = monthsAgo(6);
-    // Keep the last point before the cutoff as the base of the period.
-    const firstIn = year.findIndex((p) => p.day >= cutoff);
-    const six = firstIn < 0 ? year.slice(-1) : year.slice(Math.max(0, firstIn - 1));
-    return { '1m': this.points(this.h1m), '6m': six, '1a': year, tutto: this.points(this.hAll) };
-  });
+  private readonly series = computed<Record<StatsPeriod, HistoryPointDto[]>>(() => ({
+    '1m': this.points(this.h1m),
+    '3m': this.points(this.h3m),
+    '1a': this.points(this.h1y),
+    tutto: this.points(this.hAll),
+  }));
 
   private readonly budget = computed(() => (this.budgetRes.hasValue() ? this.budgetRes.value() : null));
   private readonly taxes = computed(() => (this.taxesRes.hasValue() ? this.taxesRes.value() : null));
@@ -119,27 +125,33 @@ export class StatsApi {
   });
 
   period(p: StatsPeriod): StatsPeriodData {
+    const res = this.byPeriod[p];
+    const h = res.hasValue() ? res.value() : null;
     const pts = this.series()[p];
-    const { gain, pct, paidIn } = periodGain(pts);
-    const annual = p === '1m' ? null : annualizedPct(pts);
-    const ret = p === '1m' ? twrPct(pts) : annual;
+    // Gain, return and paid-in are the server's (`domain/performance.rs`), never recomputed here.
+    const gain = h?.gain ?? 0;
+    const pct = h?.returnPct ?? 0;
+    const paidIn = h?.contributions ?? 0;
+    const startValue = h?.startValue ?? 0;
+    const start = pts[0]?.day;
+    // The hero's % is on the starting value; the tile weighs every stretch of time equally (TWR), so new money in the
+    // middle of the period doesn't inflate it. Over the whole history it is shown per year.
+    const ret = !pts.length ? null : p === 'tutto' ? annualizedPct(pts) : twrPct(pts);
     const vol = volatilityPct(pts);
     const dd = maxDrawdown(pts);
     const savings = this.savingsRate();
-    const start = pts[0]?.day;
     const kpis: [StatsKpi, StatsKpi, StatsKpi, StatsKpi] = [
       {
         icon: 'trending_up',
-        // 6M shows half a year's TWR projected over 12 months: call it annualized, not yearly.
-        label: p === '1m' ? 'Rendimento mese' : p === '6m' ? 'Rendimento annualizzato' : 'Rendimento annuo',
+        label: p === 'tutto' ? 'Rendimento medio annuo' : 'Rendimento ponderato',
         value: pctText(ret === null ? null : Math.round(ret * 10) / 10, true),
-        sub: p === 'tutto' && start ? `CAGR da ${monthLong(start)} ${start.slice(0, 4)}` : 'TWR, al netto dei versamenti',
+        sub: p === 'tutto' && start ? `da ${monthLong(start)} ${start.slice(0, 4)}` : 'nel tempo, versamenti esclusi',
         valueTone: toneOf(ret),
       },
-      { icon: 'ssid_chart', label: 'Volatilità', value: pctText(vol), sub: 'annualizzata' },
+      { icon: 'ssid_chart', label: 'Volatilità', value: pctText(vol), sub: 'su base annua' },
       {
         icon: 'trending_down',
-        label: 'Max drawdown',
+        label: 'Calo massimo',
         value: formatPercent(dd.pct),
         sub: dd.day ? (p === '1m' ? fullDay(dd.day) : monthYear(dd.day)) : 'nessun calo',
         valueTone: dd.pct < 0 ? 'error' : undefined,
@@ -151,11 +163,13 @@ export class StatsApi {
         sub: 'del reddito netto',
       },
     ];
+    const since = start ? `dal ${formatDay(start, { year: p === 'tutto' ? 'always' : 'auto' })}` : '';
     return {
       title: STATS_PERIOD_TITLE[p],
-      gain: Math.round(gain * 100) / 100,
-      pct: Math.round(pct * 10) / 10,
-      paidIn: Math.round(paidIn),
+      gain,
+      pct,
+      sub: startValue > 0 ? `Solo mercato · ${since} · su ${formatEuro(startValue)} iniziali` : `Solo mercato · ${since}`,
+      paidLine: `Versati nel periodo ${formatEuro(paidIn, { signed: paidIn < 0 })}`,
       value: pts.map((x) => x.totalValue),
       paid: pts.map((x) => x.netContributions),
       axis: axisLabels(pts, p),
@@ -169,7 +183,8 @@ export class StatsApi {
   readonly deposits = computed(() => {
     const runs = this.runs();
     const plan = runs.length ? runs[runs.length - 1].totalAmount : 0;
-    const under = runs.filter((r) => r.status === 'closed' && r.progress.done < r.totalAmount);
+    // `underPlan` is the server's single definition of a month "sotto il piano" (same as the monthly plan's count).
+    const under = runs.filter((r) => r.progress.underPlan);
     const bars: BarDatum[] = runs.map((r) => ({
       label: monthInitial(r.month),
       value: r.progress.done,
@@ -190,13 +205,12 @@ export class StatsApi {
     };
   });
 
-  // ----- Rischio e rendimento (whole history) -----
+  // ----- Rischio e rendimento (whole history; the period tiles above already show return, volatility and fall) -----
   readonly riskKpis = computed<StatsKpi[]>(() => {
     const pts = this.series().tutto;
     const start = pts[0]?.day;
     const cagr = annualizedPct(pts);
     const vol = volatilityPct(pts);
-    const dd = maxDrawdown(pts);
     const months = [...monthlyReturns(pts).entries()];
     const positive = months.filter(([, r]) => r > 0).length;
     const best = months.reduce<[string, number] | null>((b, m) => (!b || m[1] > b[1] ? m : b), null);
@@ -204,17 +218,12 @@ export class StatsApi {
     const sharpe = cagr !== null && vol ? cagr / vol : null;
     const since = start ? `da ${monthLong(start)} ${start.slice(0, 4)}` : '';
     return [
-      { icon: '', label: 'Sharpe ratio', value: sharpe === null ? '—' : formatNumber(sharpe, { decimals: 2 }), sub: 'rischio/rendimento' },
       {
         icon: '',
-        label: 'Max drawdown',
-        value: formatPercent(dd.pct),
-        sub: dd.day
-          ? `${monthYear(dd.day)} · ${dd.recoveredInDays === null ? 'non ancora recuperato' : `recuperato in ${dd.recoveredInDays} g`}`
-          : 'nessun calo',
-        valueTone: dd.pct < 0 ? 'error' : undefined,
+        label: 'Rendimento per rischio',
+        value: sharpe === null ? '—' : formatNumber(sharpe, { decimals: 2 }),
+        sub: `indice di Sharpe ${since}`.trim(),
       },
-      { icon: '', label: "CAGR dall'inizio", value: pctText(cagr, true), sub: since, valueTone: toneOf(cagr) },
       {
         icon: '',
         label: 'Mesi positivi',
@@ -239,13 +248,22 @@ export class StatsApi {
   });
 
   // ----- Rendimenti mensili -----
+  /** Twelve tiles per year: months without data (before the first one, or still to come) are empty, never skipped. */
   readonly monthlyByYear = computed(() => {
+    const returns = monthlyReturns(this.series().tutto);
+    const years = new Set([...returns.keys()].map((m) => m.slice(0, 4)));
     const byYear = new Map<string, HeatTile[]>();
-    for (const [month, r] of monthlyReturns(this.series().tutto)) {
-      const year = month.slice(0, 4);
-      const tiles = byYear.get(year) ?? [];
-      tiles.push({ label: monthShort(month), value: Math.round(r * 10) / 10, display: heatText(r) });
-      byYear.set(year, tiles);
+    for (const year of years) {
+      byYear.set(
+        year,
+        Array.from({ length: 12 }, (_, i) => {
+          const month = `${year}-${String(i + 1).padStart(2, '0')}`;
+          const r = returns.get(month);
+          return r === undefined
+            ? { label: monthShort(month), value: Number.NaN, display: '—' }
+            : { label: monthShort(month), value: Math.round(r * 10) / 10, display: heatText(r) };
+        }),
+      );
     }
     return byYear;
   });

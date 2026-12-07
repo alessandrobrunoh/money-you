@@ -7,6 +7,7 @@ import { HouseholdStore } from '../../../core/data/household-store';
 import { PortfolioStore } from '../../../core/data/portfolio-store';
 import {
   ConnectionDto,
+  ConnectionMethod,
   CreateHoldingBody,
   CreatePlatformBody,
   CreateTransactionBody,
@@ -105,10 +106,15 @@ export class PositionsApi {
 
   /* ───────── connections ───────── */
 
-  /** Connects a catalogue platform with its first integration method, or reactivates a disconnected one. */
-  async connect(platform: PlatformDto): Promise<ConnectionDto> {
-    const old = this.connections().find((c) => c.platformId === platform.id && c.status === 'disconnected');
-    const method = old?.method ?? platform.integrationMethods?.[0] ?? 'manual';
+  /**
+   * Connects a catalogue platform with the chosen integration method (its first one by default), or reactivates a
+   * disconnected connection that used the same method.
+   */
+  async connect(platform: PlatformDto, chosen?: ConnectionMethod): Promise<ConnectionDto> {
+    const method = chosen ?? platform.integrationMethods?.[0] ?? 'manual';
+    const old = this.connections().find(
+      (c) => c.platformId === platform.id && c.status === 'disconnected' && c.method === method,
+    );
     const consentExpiresAt = method === 'psd2' ? consentExpiry() : undefined;
     const result = old
       ? await this.client.patch<ConnectionDto>(this.path(`/connections/${old.id}`), {
@@ -172,6 +178,17 @@ export class PositionsApi {
 
   async createTransaction(body: CreateTransactionBody): Promise<RecordedDto> {
     const recorded = await this.client.post<RecordedDto>(this.path('/transactions'), body);
+    this.store.reload();
+    return recorded;
+  }
+
+  /**
+   * Cancels a recorded operation with the opposite entry dated today (`POST …/transactions/{id}/reverse`): nothing
+   * is deleted, both stay in the history and stop counting. 409 when it was already reversed, is itself a reversal,
+   * the position is closed or a sale would leave fewer units than zero.
+   */
+  async reverseTransaction(id: string, note?: string): Promise<RecordedDto> {
+    const recorded = await this.client.post<RecordedDto>(this.path(`/transactions/${id}/reverse`), note ? { note } : {});
     this.store.reload();
     return recorded;
   }

@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
@@ -5,7 +6,11 @@ import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { ChartSegment, Legend, LegendItem, StackedBar } from '../../../../shared/charts';
-import { EuroPipe } from '../../../../shared/format';
+import { HoldingDto } from '../../../../core/data/portfolio.models';
+import { EuroPipe, formatEuro, formatPercent } from '../../../../shared/format';
+import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
+import { ListIcon } from '../../../../shared/ui/list/list-icon';
+import { MuTextTone, signTone } from '../../../../shared/ui/tone/tone';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { Card } from '../../../../shared/ui/card/card';
 import { ChipOption, ChipSet } from '../../../../shared/ui/chip/chip-set';
@@ -16,11 +21,14 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { AddSheet } from '../../components/add-sheet/add-sheet';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
 import { relativeTime } from '../../data/dates';
 import { holdingGlyph, holdingSupporting } from '../../data/holdings';
 import { NO_PLATFORM, PlatformMark, platformColor, platformMark } from '../../data/platforms';
 import { PositionsApi } from '../../data/positions-api';
+
+type GroupBy = 'platform' | 'category';
 
 interface PositionRow {
   id: string;
@@ -28,6 +36,9 @@ interface PositionRow {
   glyph: string;
   supporting: string;
   value: number;
+  /** "+€ 532 · +10,9%" since purchase (securities only). */
+  gainText: string;
+  gainTone: MuTextTone;
 }
 
 interface PlatformGroup {
@@ -37,12 +48,15 @@ interface PlatformGroup {
   mark: PlatformMark;
   total: number;
   positions: PositionRow[];
+  /** The platform has an active connection (the header links to Collegamenti). */
+  connected?: boolean;
 }
 
-/** 3.3 Posizioni — every position grouped by platform. */
+/** 3.3 Posizioni — every position with its gain, grouped by platform or by category. */
 @Component({
   selector: 'mu-positions-page',
   imports: [
+    NgTemplateOutlet,
     RouterLink,
     EuroPipe,
     TopAppBar,
@@ -60,6 +74,9 @@ interface PlatformGroup {
     PlatformAvatar,
     Button,
     Callout,
+    AddSheet,
+    ButtonGroup,
+    ListIcon,
   ],
   templateUrl: './positions-page.html',
   styleUrl: './positions-page.scss',
@@ -71,6 +88,29 @@ export class PositionsPage {
 
   protected readonly canWrite = this.positions.canWrite;
   protected readonly syncing = signal(false);
+  /** "Cosa vuoi aggiungere?" behind the FAB. */
+  protected readonly addOpen = signal(false);
+
+  /** "Raggruppa per": platform (where the money is) or category (what it is). */
+  protected readonly groupBy = signal<GroupBy>('platform');
+  protected readonly groupOptions: ButtonGroupOption<GroupBy>[] = [
+    { value: 'platform', label: 'Piattaforma' },
+    { value: 'category', label: 'Categoria' },
+  ];
+
+  private row(h: HoldingDto): PositionRow {
+    const gain = h.gain !== null && h.kind === 'security' ? h.gain : null;
+    return {
+      id: h.id,
+      name: h.name,
+      glyph: holdingGlyph(h),
+      supporting: holdingSupporting(h),
+      value: h.value,
+      gainText:
+        gain === null ? '' : `${formatEuro(gain, { signed: true })} · ${formatPercent(h.gainPct ?? 0, { signed: true })}`,
+      gainTone: signTone(gain),
+    };
+  }
 
   /** Groups by platform, biggest first; holdings keep the server order (by value). */
   private readonly groups = computed<PlatformGroup[]>(() => {
@@ -83,11 +123,36 @@ export class PositionsPage {
         byId.set(p.id, g);
       }
       g.total += h.value;
-      g.positions.push({ id: h.id, name: h.name, glyph: holdingGlyph(h), supporting: holdingSupporting(h), value: h.value });
+      g.positions.push(this.row(h));
     }
+    const connected = new Set(this.positions.activeConnections().map((c) => c.platformId));
     return [...byId.values()]
-      .map((g) => ({ ...g, total: Math.round(g.total * 100) / 100 }))
+      .map((g) => ({ ...g, total: Math.round(g.total * 100) / 100, connected: connected.has(g.id) }))
       .sort((a, b) => b.total - a.total);
+  });
+
+  /** Groups by category, in the order of the allocation. */
+  protected readonly categoryGroups = computed(() =>
+    this.store
+      .categories()
+      .map((c) => {
+        const rows = this.store
+          .holdings()
+          .filter((h) => h.categoryId === c.categoryId)
+          .map((h) => this.row(h));
+        return { id: c.id, name: c.label, color: c.color, share: formatPercent(c.actualPct), total: c.value, positions: rows };
+      })
+      .filter((g) => g.positions.length > 0),
+  );
+
+  /** Unrealized gain of the securities ("+€ 922 · +13,3%"), from the summary. */
+  protected readonly totalGain = computed(() => {
+    const s = this.store.summary();
+    if (!s || !s.costBasis) return null;
+    return {
+      text: `${formatEuro(s.unrealizedGain, { signed: true })} · ${formatPercent(s.unrealizedGainPct, { signed: true })}`,
+      up: s.unrealizedGain >= 0,
+    };
   });
 
   protected readonly total = computed(() =>

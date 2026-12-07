@@ -7,7 +7,7 @@ import { SplitButton } from '../../../../shared/ui/split-button/split-button';
 import { HOME_PLAN_ACTIONS, HomePlanSummary, PlanAction } from '../../data/home.models';
 
 /** Menu for people who can't edit the plan (viewer, beneficiary). */
-const READ_ONLY_ACTIONS: MenuItem<PlanAction>[] = [{ value: 'open', label: 'Vedi le voci del mese', icon: 'visibility' }];
+const READ_ONLY_ACTIONS: MenuItem<PlanAction>[] = [{ value: 'plans', label: 'I miei piani', icon: 'list_alt' }];
 import { maskAmount } from '../mask';
 
 /** 2.1 "Plan Card": what is left of this month's plan, wavy progress and the "Apri il piano" split button. */

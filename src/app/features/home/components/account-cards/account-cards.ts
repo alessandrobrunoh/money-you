@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Account } from '../../../../core/models/finance';
 import { formatEuro } from '../../../../shared/format';
@@ -26,19 +27,30 @@ interface AccountCardView {
  */
 @Component({
   selector: 'mu-account-cards',
-  imports: [Avatar, RouterLink],
+  imports: [Avatar, NgTemplateOutlet, RouterLink],
   template: `
     @for (a of cards(); track a.id) {
-      <a class="card" [class.active]="a.active" [routerLink]="a.link"
-         [attr.aria-label]="a.name + ', ' + a.value + ', ' + a.caption + (a.active ? ', conto attivo' : '')">
-        <mu-avatar [initials]="a.initials" [shape]="a.shape" [tone]="a.tone" [filled]="a.active" [size]="40" />
-        <span class="text">
-          <span class="mu-body-s mu-text-variant">{{ a.name }}</span>
-          <span class="value">{{ a.value }}</span>
-          <span class="mu-body-s mu-text-variant">{{ a.caption }}</span>
-        </span>
-      </a>
+      @if (a.link) {
+        <a class="card" [class.active]="a.active" [routerLink]="a.link"
+           [attr.aria-label]="a.name + ', ' + a.value + ', ' + a.caption + (a.active ? ', conto attivo' : '')">
+          <ng-container *ngTemplateOutlet="body; context: { $implicit: a }" />
+        </a>
+      } @else {
+        <!-- another account: one tap switches to it -->
+        <button type="button" class="card" (click)="switchTo.emit(a.id)"
+                [attr.aria-label]="a.name + ', ' + a.value + ', ' + a.caption + ', passa a questo conto'">
+          <ng-container *ngTemplateOutlet="body; context: { $implicit: a }" />
+        </button>
+      }
     }
+    <ng-template #body let-a>
+      <mu-avatar [initials]="a.initials" [shape]="a.shape" [tone]="a.tone" [filled]="a.active" [size]="40" />
+      <span class="text">
+        <span class="mu-body-s mu-text-variant">{{ a.name }}</span>
+        <span class="value">{{ a.value }}</span>
+        <span class="mu-body-s mu-text-variant">{{ a.caption }}</span>
+      </span>
+    </ng-template>
   `,
   styles: `
     :host {
@@ -59,6 +71,10 @@ interface AccountCardView {
       background: var(--mu-surface-container);
       color: var(--mu-on-surface);
       text-decoration: none;
+      text-align: start;
+      font: inherit;
+      border: 0;
+      cursor: pointer;
       overflow: hidden;
       outline: none;
       transition: border-radius var(--mu-dur-short) var(--mu-ease-standard);
@@ -111,6 +127,8 @@ export class AccountCards {
   readonly layout = input.required<HomeAccountCard[]>();
   readonly activeId = input.required<string>();
   readonly hidden = input(false);
+  /** A card without a link was tapped: switch to that account. */
+  readonly switchTo = output<string>();
 
   protected readonly cards = computed<AccountCardView[]>(() =>
     this.layout().flatMap((l) => {

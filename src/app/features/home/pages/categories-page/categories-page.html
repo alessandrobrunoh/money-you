@@ -3,7 +3,11 @@
 <mu-page [gap]="12" [fab]="canWrite()">
   <p class="intro mu-body-m mu-text-variant">
     Le categorie raggruppano le tue posizioni nell'allocazione, nei target del piano e nel ribilanciamento. Dai loro i
-    nomi che preferisci, cambia i colori o aggiungine di nuove.
+    nomi che preferisci, cambia i colori o aggiungine di nuove. Il tipo dice cosa contengono e serve per rischio e
+    report.
+    @if (accountName(); as account) {
+      Valgono solo per il conto {{ account }}: ogni conto ha le sue.
+    }
   </p>
 
   @if (loadError(); as err) {
@@ -28,6 +32,11 @@
   @if (rows().length) {
     <mu-list aria-label="Categorie del conto">
       @for (r of rows(); track r.category.id) {
+        @if (!canWrite()) {
+          <a mu-list-item [routerLink]="['/home/allocation', r.category.key]" [headline]="r.category.label" [supporting]="r.supporting" chevron>
+            <mu-list-icon leading shape="bar" [color]="r.color" />
+          </a>
+        } @else {
         <mu-list-item [headline]="r.category.label" [supporting]="r.supporting">
           <mu-list-icon leading shape="bar" [color]="r.color" />
           @if (canWrite()) {
@@ -68,6 +77,7 @@
             </span>
           }
         </mu-list-item>
+        }
       }
     </mu-list>
   } @else if (store.loaded()) {
@@ -113,8 +123,8 @@
       </div>
     } @else {
       <p class="sheet-text mu-body-m mu-text-variant">
-        {{ d.category.label }} non ha posizioni aperte: sparisce dall'allocazione e dai target. Le posizioni chiuse con
-        questa categoria restano nello storico: in quel caso non si può eliminare.
+        {{ d.category.label }} non ha posizioni aperte: sparisce dall'allocazione e dai target. Se in passato ci hai
+        tenuto posizioni ora chiuse, resta per lo storico delle tasse e potrai solo rinominarla.
       </p>
     }
 

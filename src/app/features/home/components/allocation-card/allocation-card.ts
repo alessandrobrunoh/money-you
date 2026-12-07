@@ -29,7 +29,7 @@ interface DriftRow {
     <mu-card [gap]="16">
       <div class="top">
         <mu-donut-chart [size]="124" [thickness]="18.6" [gap]="3" [segments]="segments()">
-          <span class="mu-headline-s">{{ categories().length }}</span>
+          <span class="mu-headline-s">{{ count() }}</span>
           <span class="mu-body-s mu-text-variant">categorie</span>
         </mu-donut-chart>
         <mu-legend class="legend" [items]="legend()" />
@@ -67,7 +67,6 @@ interface DriftRow {
           Nessuna posizione ancora: quando ne aggiungi una, qui vedi come si divide il patrimonio tra le categorie.
         </p>
       }
-      <a mu-button="text" size="s" icon="category" class="manage" routerLink="/home/categories">Gestisci categorie</a>
     </mu-card>
   `,
   styles: `
@@ -91,10 +90,6 @@ interface DriftRow {
     }
     .hint {
       margin: 0;
-    }
-    .manage {
-      align-self: flex-start;
-      margin: -8px 0 -8px -12px;
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -120,13 +115,18 @@ export class AllocationCard {
     () => this.categories().length > 0 && this.categories().every((c) => !(c.actualPct > 0)),
   );
 
+  /** Empty categories without a target say nothing ("Obbligazioni 0,0%"): left out of the donut and the legend. */
+  private readonly shown = computed(() => this.categories().filter((c) => c.actualPct > 0 || c.hasTarget !== false));
+
+  protected readonly count = computed(() => this.shown().length);
+
   protected readonly segments = computed<ChartSegment[]>(() =>
-    this.categories().map((c) => ({ value: c.actualPct, color: c.color, label: c.label })),
+    this.shown().map((c) => ({ value: c.actualPct, color: c.color, label: c.label })),
   );
 
   protected readonly legend = computed<LegendItem[]>(() => {
     const off = new Set(this.outOfTarget().map((c) => c.id));
-    return this.categories().map((c) => ({
+    return this.shown().map((c) => ({
       color: c.color,
       label: c.label,
       value: formatPercent(c.actualPct),
@@ -136,7 +136,8 @@ export class AllocationCard {
 
   protected readonly drift = computed<DriftRow[]>(() =>
     this.outOfTarget().map((c) => {
-      const d = c.actualPct - c.targetPct;
+      // the server's drift, so Home, Rischio and the agent say the same number
+      const d = c.deviationPts ?? Math.round((c.actualPct - c.targetPct) * 10) / 10;
       return {
         id: c.id,
         headline: `${c.label} ${d > 0 ? 'sopra' : 'sotto'} il target`,

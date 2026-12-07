@@ -35,6 +35,8 @@ import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
+import { KeyValue } from '../../../../shared/ui/key-value/key-value';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { MuTone } from '../../../../shared/ui/tone/tone';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
@@ -57,6 +59,11 @@ interface PositionEvent {
   detail: string;
   /** `null` = no money involved (shown as "—"). */
   amount: number | null;
+  tx: TransactionDto;
+  /** Annulled by a later reversal, or the reversal itself: shown struck through, no longer counted. */
+  cancelled: boolean;
+  /** Can be cancelled with an opposite entry (not a value update, not already cancelled, not a reversal). */
+  reversible: boolean;
 }
 
 interface PositionMetric {
@@ -94,6 +101,11 @@ const TX_VIEW: Record<TxKind, { kind: EventKind; title: string; sign: 1 | -1 }> 
   fee: { kind: 'withdraw', title: 'Commissione', sign: -1 },
   tax: { kind: 'withdraw', title: 'Imposta', sign: -1 },
 };
+
+/** "Storno acquisto": the entry that cancels `original` (unknown when it is older than the last 20). */
+function reversalTitle(original: TransactionDto | undefined): string {
+  return original ? `Storno ${TX_VIEW[original.kind].title.toLowerCase()}` : 'Storno';
+}
 
 /** Menu value of "Nuova categoria…". */
 const NEW_CATEGORY = '__new__';
@@ -140,6 +152,7 @@ const RANGE_LABELS: Record<ChartRange, string> = {
     Button,
     BottomSheet,
     TextField,
+    KeyValue,
     CategorySheet,
     PlatformAvatar,
     PlatformSheet,
@@ -153,6 +166,7 @@ export class PositionDetailPage {
   private readonly store = inject(PortfolioStore);
   private readonly categoriesStore = inject(CategoriesStore);
   private readonly router = inject(Router);
+  private readonly snackbar = inject(Snackbar);
 
   /** Route param `:id` (holding UUID). */
   readonly id = input<string>();
@@ -385,11 +399,71 @@ export class PositionDetailPage {
         t.quantity !== null && p.kind === 'security'
           ? `${sign}${formatQty(t.quantity)} ${unit}`.trim()
           : (t.note && !t.note.startsWith('Piano') ? t.note : SOURCE_LABEL[t.source] ?? t.source);
-      const cancelled = t.reversedBy || t.reversalOf ? ' · annullato' : '';
+      const cancelled = !!(t.reversedBy || t.reversalOf);
+      const status = t.reversalOf ? ' · storno' : t.reversedBy ? ' · annullato' : '';
       const amount = t.kind === 'transfer_in' || t.kind === 'transfer_out' ? null : t.amount * view.sign;
-      return { id: t.id, kind: view.kind, title, detail: `${shortDate(t.tradeDate)} · ${what}${cancelled}`, amount };
+      return {
+        id: t.id,
+        kind: view.kind,
+        // a reversal carries the opposite kind (a sale for a purchase): name it after what it cancels
+        title: t.reversalOf ? reversalTitle(p.recentTransactions.find((o) => o.id === t.reversalOf)) : title,
+        detail: `${shortDate(t.tradeDate)} · ${what}${status}`,
+        amount,
+        tx: t,
+        cancelled,
+        reversible: !cancelled && t.kind !== 'value_update' && !p.closedAt,
+      };
     });
   });
+
+  /* ───────── one operation: details and "Annulla operazione" ───────── */
+  protected readonly picked = signal<PositionEvent | null>(null);
+  protected readonly txOpen = signal(false);
+  protected readonly txError = signal<string | null>(null);
+
+  /** Rows of the operation sheet: what was recorded, by whom and how. */
+  protected readonly pickedRows = computed<PositionMetric[]>(() => {
+    const e = this.picked();
+    const p = this.position();
+    if (!e || !p) return [];
+    const t = e.tx;
+    const rows: PositionMetric[] = [{ label: 'Data', value: shortDate(t.tradeDate) }];
+    if (t.quantity !== null && p.kind === 'security') rows.push({ label: 'Quantità', value: formatQty(t.quantity) });
+    if (t.unitPrice !== null) rows.push({ label: 'Prezzo', value: unitPriceText(t.unitPrice, p) });
+    rows.push({ label: 'Importo', value: e.amount === null ? '—' : formatEuro(e.amount, { decimals: 2 }) });
+    if (t.fees) rows.push({ label: 'Commissioni', value: formatEuro(t.fees, { decimals: 2 }) });
+    if (t.taxes) rows.push({ label: 'Tasse', value: formatEuro(t.taxes, { decimals: 2 }) });
+    rows.push({ label: 'Inserito', value: SOURCE_LABEL[t.source] ?? t.source });
+    if (t.note) rows.push({ label: 'Nota', value: t.note });
+    return rows;
+  });
+
+  protected openTx(e: PositionEvent): void {
+    this.picked.set(e);
+    this.txError.set(null);
+    this.txOpen.set(true);
+  }
+
+  /**
+   * Cancels the operation with an opposite entry dated today (both stay in the history). The sheet is the
+   * confirmation: it says what happens before the button is pressed.
+   */
+  protected async reverse(): Promise<void> {
+    const e = this.picked();
+    if (!e?.reversible || this.busy()) return;
+    this.busy.set(true);
+    this.txError.set(null);
+    try {
+      await this.positions.reverseTransaction(e.id);
+      this.txOpen.set(false);
+      this.reload();
+      this.snackbar.show(`Operazione annullata · ${e.title.toLowerCase()} del ${shortDate(e.tx.tradeDate)}`);
+    } catch (err) {
+      this.txError.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
 
   protected readonly newPurchaseQuery = computed(() => {
     const p = this.position();

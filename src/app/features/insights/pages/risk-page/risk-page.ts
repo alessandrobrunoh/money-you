@@ -14,7 +14,7 @@ import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { RiskApi } from '../../data/risk-api';
 
 const RISK_INFO =
-  'Il punteggio va da 0 (tutto in liquidità) a 10 (tutto in asset molto volatili). È la media, pesata sul valore, della volatilità tipica di ogni posizione: liquidità 0, obbligazioni 3, ETF 6, azioni 8, crypto 10.';
+  'Il punteggio va da 0 (tutto in liquidità) a 10 (tutto in asset molto volatili). È la media, pesata sul valore, della volatilità tipica del tipo di categoria di ogni posizione: liquidità 0, obbligazioni 3, immobili 4, materie prime 5, azioni ed ETF 6, tematici 7, trading 8, crypto 10. Il tipo si sceglie in Categorie. Le regole sono quelle consigliate: non si possono ancora modificare.';
 
 /** 2.4 Rischio — risk gauge, the user's rules, exposure and stress tests. */
 @Component({
@@ -56,7 +56,9 @@ export class RiskPage {
     const worstLoss = Math.max(0, ...list.map((s) => s.loss ?? 0));
     return list.map((s) => ({
       ...s,
-      bad: s.loss !== undefined,
+      // a loss is always bad; an outcome ("1,7 mesi") follows its rule, so the page never says both red and green
+      bad: s.loss !== undefined || s.ok === false,
+      isLoss: s.loss !== undefined,
       // mockup writes losses as "− € 1.508" (spaced minus)
       value: s.loss !== undefined ? `${MINUS}${NBSP}${formatEuro(s.loss)}` : (s.outcome ?? ''),
       progress: s.loss !== undefined && worstLoss > 0 ? (s.loss / worstLoss) * 100 : 0,

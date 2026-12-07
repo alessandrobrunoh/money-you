@@ -45,6 +45,20 @@
   margin: 0;
 }
 
+/* an annulled operation and its reversal: still listed, visibly out of the totals */
+.cancelled {
+  opacity: 0.6;
+}
+
+.tx-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--mu-surface-container-low);
+}
+
 .overline {
   font-size: 11px;
   line-height: 1.3;

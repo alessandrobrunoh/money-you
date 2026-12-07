@@ -1,4 +1,9 @@
-<mu-top-app-bar variant="large" titleSize="m" title="Da dove arrivano?" subtitle="Scegli dal catalogo o aggiungi la tua" />
+<mu-top-app-bar
+  variant="large"
+  titleSize="m"
+  title="Scegli la piattaforma"
+  subtitle="Poi scegli come collegarla: niente parte finché non confermi"
+/>
 
 <mu-page [gap]="12">
   <mu-search-bar placeholder="Cerca banca, broker, exchange…" [(value)]="query" />
@@ -20,19 +25,16 @@
       @for (p of connected(); track p.id) {
         <a mu-list-item routerLink="/connections" [headline]="p.name" [supporting]="p.detail">
           <mu-platform-avatar leading [mark]="p.mark" [label]="p.name" />
-          <mu-badge trailing tone="success">Attivo</mu-badge>
+          @if (p.status; as s) {
+            <mu-badge trailing [tone]="s.tone" [icon]="s.icon">{{ s.label }}</mu-badge>
+          }
         </a>
       }
     </mu-list>
   }
 
   @if (custom().length || (canManage() && !hasCustom() && !query())) {
-    <mu-section-header
-      title="Le tue piattaforme"
-      [count]="custom().length || undefined"
-      [action]="canManage() ? 'Aggiungi' : ''"
-      (actionClick)="add()"
-    />
+    <mu-section-header title="Le tue piattaforme" [count]="custom().length || undefined" />
     <mu-list>
       @for (p of custom(); track p.id) {
         <mu-list-item [headline]="p.name" [supporting]="p.detail">
@@ -46,7 +48,7 @@
                   type="button"
                   [disabled]="busy() !== null"
                   [attr.aria-busy]="busy() === p.id"
-                  (click)="connect(p)"
+                  (click)="openConnect(p)"
                 >
                   Collega
                 </button>
@@ -92,7 +94,7 @@
             chevron
             [disabled]="busy() !== null"
             [attr.aria-busy]="busy() === p.id"
-            (click)="connect(p)"
+            (click)="openConnect(p)"
           >
             <mu-platform-avatar leading [mark]="p.mark" [label]="p.name" />
           </button>
@@ -121,6 +123,28 @@
 </mu-page>
 
 <mu-platform-sheet [(open)]="sheetOpen" [platform]="editing()" (saved)="onSaved($event)" />
+
+<mu-bottom-sheet [(open)]="connectOpen" [title]="'Come vuoi collegare ' + (picking()?.name ?? '') + '?'">
+  <p class="sheet-text mu-body-m mu-text-variant">
+    Scegli da dove arrivano i dati. Puoi scollegare quando vuoi: le posizioni restano.
+  </p>
+  <mu-radio-group label="Metodo di collegamento" appearance="connected" [(value)]="method">
+    @for (m of methodOptions(); track m.value) {
+      <mu-radio-card [option]="m.value" [headline]="m.label" [description]="m.text">
+        <mu-list-icon leading [icon]="m.icon" shape="cookie" [size]="40" />
+      </mu-radio-card>
+    }
+  </mu-radio-group>
+  @if (connectError(); as message) {
+    <mu-callout tone="error" variant="plain" icon="error" role="alert">{{ message }}</mu-callout>
+  }
+  <ng-container actions>
+    <button mu-button="outlined" size="m" type="button" (click)="connectOpen.set(false)">Annulla</button>
+    <button mu-button size="m" type="button" icon="link" [disabled]="busy() !== null" (click)="connect()">
+      {{ busy() ? 'Collego…' : 'Collega' }}
+    </button>
+  </ng-container>
+</mu-bottom-sheet>
 
 <mu-bottom-sheet [(open)]="deleteOpen" [title]="'Eliminare ' + (deleting()?.name ?? '') + '?'">
   <p class="sheet-text mu-body-m mu-text-variant">
