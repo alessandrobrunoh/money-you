@@ -28,7 +28,8 @@ export const appConfig: ApplicationConfig = {
       routes,
       withComponentInputBinding(),
       withViewTransitions(),
-      withInMemoryScrolling({ scrollPositionRestoration: 'top', anchorScrolling: 'enabled' }),
+      // Back/forward restore the previous scroll position (list → detail → back); new navigations start at the top.
+      withInMemoryScrolling({ scrollPositionRestoration: 'enabled', anchorScrolling: 'enabled' }),
     ),
     { provide: LOCALE_ID, useValue: 'it-IT' },
     // PWA: app shell, assets and fonts work offline; API calls are never cached (financial data stays on the server).
