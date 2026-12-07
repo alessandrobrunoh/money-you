@@ -77,6 +77,11 @@
         <mu-progress-bar class="mini-bar" [value]="p.weightPct" [color]="p.color" [stop]="false"
                          [ariaLabel]="'Peso di ' + p.name" />
       </mu-list-item>
+    } @empty {
+      <a mu-list-item routerLink="/positions/new" headline="Nessuna posizione qui"
+         supporting="Aggiungi una posizione e scegli questa categoria" chevron>
+        <mu-list-icon leading icon="add" tone="primary" />
+      </a>
     }
   </mu-list>
 

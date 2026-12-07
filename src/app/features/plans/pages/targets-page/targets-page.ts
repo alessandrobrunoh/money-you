@@ -65,6 +65,10 @@ export class TargetsPage {
   private readonly summary = computed(() => this.store.summary());
   private readonly activePlanId = computed(() => this.summary()?.activePlan?.id ?? null);
   protected readonly canEdit = computed(() => this.session.can('plan.edit'));
+  protected readonly loading = computed(() => !this.summary() && !this.store.error());
+  protected readonly loadError = computed(() => (this.store.error() && !this.summary() ? errorMessage(this.store.error()) : null));
+  /** Targets live on a plan: without an active one there is nothing to save them on. */
+  protected readonly noPlan = computed(() => !!this.summary() && !this.activePlanId());
 
   /** One card per portfolio category, with its slider. */
   protected readonly groups = computed(() =>
@@ -114,6 +118,10 @@ export class TargetsPage {
 
   protected setValue(id: string, value: number): void {
     this.values.update((v) => ({ ...v, [id]: value }));
+  }
+
+  protected retry(): void {
+    this.store.reload();
   }
 
   protected reset(): void {

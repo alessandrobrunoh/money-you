@@ -11,6 +11,18 @@
     <mu-plan-legend class="legend" [items]="legend()" [gap]="6" />
   </mu-card>
 
+  @if (loadError(); as err) {
+    <mu-callout tone="error" icon="error" role="alert">
+      {{ err }}
+      <ng-container actions><button mu-button="text" type="button" (click)="retry()">Riprova</button></ng-container>
+    </mu-callout>
+  } @else if (noPlan()) {
+    <mu-callout tone="secondary" icon="info" title="Nessun piano attivo">
+      I target si salvano su un piano: creane uno, poi torna qui per regolarli.
+      <ng-container actions><a mu-button="text" routerLink="/plans">Vai ai piani</a></ng-container>
+    </mu-callout>
+  }
+
   <a mu-button="tonal" size="m" full icon="stars" routerLink="/agent/chat">Chiedi all'agente di rivedere i target</a>
 
   @for (g of groups(); track g.id) {
@@ -40,6 +52,10 @@
         />
       </div>
     </mu-card>
+  } @empty {
+    @if (loading()) {
+      <p class="status mu-body-m mu-text-variant" role="status">Caricamento delle categorie…</p>
+    }
   }
 
   <mu-list>
@@ -80,8 +96,10 @@
     @if (error(); as err) {
       <mu-callout tone="error" variant="plain" icon="error">{{ err }}</mu-callout>
     }
-    <button mu-button size="l" full [disabled]="!balanced() || busy()" (click)="save()">
-      @if (balanced()) {
+    <button mu-button size="l" full [disabled]="!balanced() || busy() || noPlan()" (click)="save()">
+      @if (busy()) {
+        Salvataggio…
+      } @else if (balanced()) {
         Salva target
       } @else {
         Totale {{ pctLabel(total()) }} · porta a 100%

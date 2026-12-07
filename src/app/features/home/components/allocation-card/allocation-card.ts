@@ -62,6 +62,11 @@ interface DriftRow {
       @if (error()) {
         <p class="mu-body-s error" role="alert">{{ error() }}</p>
       }
+      @if (empty()) {
+        <p class="mu-body-s mu-text-variant hint">
+          Nessuna posizione ancora: quando ne aggiungi una, qui vedi come si divide il patrimonio tra le categorie.
+        </p>
+      }
       <a mu-button="text" size="s" icon="category" class="manage" routerLink="/home/categories">Gestisci categorie</a>
     </mu-card>
   `,
@@ -83,6 +88,9 @@ interface DriftRow {
     .error {
       margin: 0;
       color: var(--mu-error);
+    }
+    .hint {
+      margin: 0;
     }
     .manage {
       align-self: flex-start;
@@ -106,6 +114,11 @@ export class AllocationCard {
   /** Error from the last suggestion action. */
   readonly error = input('');
   readonly dismiss = output<'ignore' | 'apply'>();
+
+  /** Nothing to split yet: every category is at 0%. */
+  protected readonly empty = computed(
+    () => this.categories().length > 0 && this.categories().every((c) => !(c.actualPct > 0)),
+  );
 
   protected readonly segments = computed<ChartSegment[]>(() =>
     this.categories().map((c) => ({ value: c.actualPct, color: c.color, label: c.label })),

@@ -36,10 +36,21 @@
     </mu-list>
   }
 
-  @if (empty()) {
-    <p class="empty mu-body-m mu-text-variant" role="status">
-      Nessuna posizione ancora: aggiungi la prima o collega una piattaforma.
-    </p>
+  @if (loadError(); as err) {
+    <mu-callout tone="error" icon="error" role="alert">
+      {{ err }}
+      <ng-container actions><button mu-button="text" type="button" (click)="retry()">Riprova</button></ng-container>
+    </mu-callout>
+  } @else if (empty()) {
+    <mu-callout tone="secondary" icon="account_balance_wallet" title="Nessuna posizione ancora">
+      Aggiungi un conto, un ETF o un bene a mano, oppure collega una piattaforma per importarle.
+      @if (canWrite()) {
+        <ng-container actions>
+          <a mu-button="text" routerLink="/connections/new">Collega</a>
+          <a mu-button routerLink="/positions/new">Aggiungi</a>
+        </ng-container>
+      }
+    </mu-callout>
   }
 </mu-page>
 

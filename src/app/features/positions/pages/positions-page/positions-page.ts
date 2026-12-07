@@ -1,6 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { errorMessage } from '../../../../core/api/api-error';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
+import { Button } from '../../../../shared/ui/button/button';
+import { Callout } from '../../../../shared/ui/callout/callout';
 import { ChartSegment, Legend, LegendItem, StackedBar } from '../../../../shared/charts';
 import { EuroPipe } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
@@ -55,6 +58,8 @@ interface PlatformGroup {
     Avatar,
     Fab,
     PlatformAvatar,
+    Button,
+    Callout,
   ],
   templateUrl: './positions-page.html',
   styleUrl: './positions-page.scss',
@@ -118,7 +123,15 @@ export class PositionsPage {
 
   protected readonly legend = computed<LegendItem[]>(() => this.groups().map((g) => ({ color: g.color, label: g.name })));
 
-  protected readonly empty = computed(() => !this.store.loading() && this.groups().length === 0);
+  protected readonly empty = computed(() => !this.store.loading() && !this.store.error() && this.groups().length === 0);
+  protected readonly loadError = computed(() => {
+    const err = this.store.error();
+    return err && !this.store.summary() ? errorMessage(err) : null;
+  });
+
+  protected retry(): void {
+    this.store.reload();
+  }
 
   /** Refreshes every active connection and reloads the portfolio. */
   protected async sync(): Promise<void> {
