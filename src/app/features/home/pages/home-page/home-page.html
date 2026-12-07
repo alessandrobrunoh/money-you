@@ -33,7 +33,7 @@
   />
 
   @if (approvals.count()) {
-    <mu-section-header [title]="approvalsTitle()" subtitle="aspettano la tua firma" />
+    <mu-section-header [title]="approvalsTitle()" subtitle="in attesa della tua firma" />
     <mu-list>
       @for (item of approvals.items(); track item.id) {
         <button

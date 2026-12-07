@@ -18,20 +18,22 @@ export interface HomePlanSummary {
   daysLeft: number;
 }
 
-export type PlanAction = 'open' | 'targets' | 'rebalance' | 'plans';
+export type PlanAction = 'open' | 'edit' | 'skip' | 'rebalance' | 'plans';
 
-/** Where each plan action goes; every entry says exactly what it opens (no fake "skip" or "edit"). */
+/** Where each plan action goes; every entry says exactly what it opens. */
 export const PLAN_ACTION_LINK: Record<PlanAction, string> = {
   open: '/plans/monthly',
-  targets: '/plans/targets',
+  edit: '/plans',
+  // the monthly plan opens its "Salta il resto del mese" confirmation: nothing is skipped from Home itself
+  skip: '/plans/monthly?skip=1',
   rebalance: '/plans/rebalance',
   plans: '/plans',
 };
 
 export const HOME_PLAN_ACTIONS: MenuItem<PlanAction>[] = [
-  { value: 'targets', label: 'Modifica target', icon: 'tune' },
+  { value: 'edit', label: 'Modifica il piano', icon: 'edit' },
+  { value: 'skip', label: 'Salta questo mese', icon: 'event_busy' },
   { value: 'rebalance', label: 'Ribilancia', icon: 'balance' },
-  { value: 'plans', label: 'I miei piani', icon: 'list_alt' },
 ];
 
 /** Morning report teaser card. */

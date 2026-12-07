@@ -78,7 +78,12 @@ export class PlanCard {
   readonly canEdit = input(true);
   readonly action = output<PlanAction>();
 
-  protected readonly actions = computed(() => (this.canEdit() ? HOME_PLAN_ACTIONS : READ_ONLY_ACTIONS));
+  /** "Salta questo mese" only while something is still to do. */
+  protected readonly actions = computed(() => {
+    if (!this.canEdit()) return READ_ONLY_ACTIONS;
+    const open = this.plan().doneItems < this.plan().totalItems;
+    return HOME_PLAN_ACTIONS.filter((a) => a.value !== 'skip' || open);
+  });
   protected readonly pct = computed(() => Math.round(this.plan().pct));
   protected readonly missingText = computed(() => {
     const left = Math.max(0, this.plan().amount - this.plan().paid);
