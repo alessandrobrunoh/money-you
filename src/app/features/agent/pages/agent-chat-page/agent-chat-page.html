@@ -1,6 +1,14 @@
 <mu-top-app-bar title="Agente" backLink="/agent">
-  <a mu-icon-button icon="history" label="Esecuzioni passate" routerLink="/agent/activity"></a>
-  <a mu-icon-button icon="more_vert" label="Memoria dell'agente" routerLink="/agent/memory"></a>
+  <button
+    type="button"
+    mu-icon-button
+    icon="more_vert"
+    label="Altre azioni"
+    aria-haspopup="menu"
+    [attr.aria-expanded]="menuOpen()"
+    (click)="menu.toggle()"
+  ></button>
+  <mu-menu #menu label="Altre azioni" align="end" [items]="menuItems" [(open)]="menuOpen" (itemSelect)="onMenu($event.value)" />
 </mu-top-app-bar>
 
 <div class="privacy">
