@@ -1,4 +1,4 @@
-<mu-top-app-bar variant="large" titleSize="m" eyebrow="PASSO 3 DI 3" title="Approva il nuovo piano" />
+<mu-top-app-bar variant="large" titleSize="m" [eyebrow]="inWizard ? 'PASSO 2 DI 2' : ''" title="Approva il nuovo piano" />
 
 <mu-page>
   @if (loadError(); as err) {
@@ -121,7 +121,9 @@
       <button mu-button size="l" full type="button" icon="verified_user"[disabled]="busy()" (click)="submit()">
         {{ canSelfSign() ? 'Firma e invia' : 'Invia per approvazione' }}
       </button>
-      <a mu-button="text" size="m" full routerLink="/plans/new" [queryParams]="{ id: plan()?.id }">Torna alla bozza</a>
+      <a mu-button="text" size="m" full routerLink="/plans/new" [queryParams]="{ id: plan()?.id }" [state]="wizard">
+        Torna alla bozza
+      </a>
     }
     @case ('sign') {
       <button mu-button size="l" full type="button" icon="verified_user"[disabled]="busy()" (click)="approve()">

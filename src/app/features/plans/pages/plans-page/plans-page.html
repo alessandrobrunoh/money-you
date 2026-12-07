@@ -85,7 +85,7 @@
           Rivedi e approva
         </a>
       } @else if (canEdit()) {
-        <a mu-button size="m" full icon="edit" routerLink="/plans/new" [queryParams]="{ id: draft.id }">
+        <a mu-button size="m" full icon="edit" routerLink="/plans/new" [queryParams]="{ id: draft.id }" [state]="wizard">
           Continua la bozza
         </a>
       }
@@ -141,5 +141,5 @@
 </mu-page>
 
 @if (canEdit()) {
-  <a mu-fab icon="add" label="Nuovo piano" float="above-nav" routerLink="/plans/new"></a>
+  <a mu-fab icon="add" label="Nuovo piano" float="above-nav" routerLink="/plans/new" [state]="wizard"></a>
 }

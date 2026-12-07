@@ -20,6 +20,7 @@ import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { ScrollRow } from '../../../../shared/ui/scroll-row/scroll-row';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { wizardState } from '../../../../shared/ui/step-indicator/wizard';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlanLegend, PlanLegendItem } from '../../components/plan-legend/plan-legend';
 import {
@@ -109,6 +110,8 @@ function diffBadges(diff: PlanDiffDto): { label: string; tone: 'success' | 'erro
 })
 export class PlansPage {
   private readonly router = inject(Router);
+  /** "Nuovo piano" / "Continua la bozza" start the plan wizard (builder, then approval). */
+  protected readonly wizard = wizardState('plan');
   private readonly session = inject(SessionService);
   private readonly household = inject(HouseholdStore);
   private readonly api = inject(PlansApi);

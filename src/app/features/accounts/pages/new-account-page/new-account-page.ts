@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, sig
 import { Router } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { HouseholdStore } from '../../../../core/data/household-store';
-import { ProgressBar } from '../../../../shared/charts';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { Button } from '../../../../shared/ui/button/button';
@@ -10,6 +9,7 @@ import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { Page } from '../../../../shared/ui/page/page';
 import { RadioCard } from '../../../../shared/ui/radio/radio-card';
 import { RadioGroup } from '../../../../shared/ui/radio/radio-group';
+import { StepIndicator } from '../../../../shared/ui/step-indicator/step-indicator';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
@@ -30,7 +30,7 @@ const NEW_CHILD = 'new';
 @Component({
   selector: 'mu-new-account-page',
   imports: [
-    TopAppBar, Page, ProgressBar, RadioGroup, RadioCard, ListIcon, Avatar, SectionHeader, TextField, BottomActions,
+    TopAppBar, Page, StepIndicator, RadioGroup, RadioCard, ListIcon, Avatar, SectionHeader, TextField, BottomActions,
     Button, StrongAuthSheet,
   ],
   templateUrl: './new-account-page.html',

@@ -6,7 +6,6 @@ import { errorMessage } from '../../../../core/api/api-error';
 import { CategoriesStore, CategoryDto } from '../../../../core/data/categories-store';
 import { HoldingDto } from '../../../../core/data/portfolio.models';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
-import { ProgressBar } from '../../../../shared/charts';
 import { formatEuro, formatPercent } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
@@ -25,6 +24,7 @@ import { Page } from '../../../../shared/ui/page/page';
 import { RadioCard } from '../../../../shared/ui/radio/radio-card';
 import { RadioGroup } from '../../../../shared/ui/radio/radio-group';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { StepIndicator } from '../../../../shared/ui/step-indicator/step-indicator';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
@@ -84,7 +84,7 @@ const NEW_PLATFORM = '__new_platform__';
   imports: [
     TopAppBar,
     Page,
-    ProgressBar,
+    StepIndicator,
     Card,
     Media,
     Avatar,

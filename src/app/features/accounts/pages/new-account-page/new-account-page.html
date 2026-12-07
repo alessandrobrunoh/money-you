@@ -1,10 +1,7 @@
 <mu-top-app-bar backLink="/family" />
 
 <mu-page [gap]="16">
-  <div class="step">
-    <span class="mu-label-m mu-text-primary">Passo 1 di 2</span>
-    <mu-progress-bar wavy [value]="50" ariaLabel="Passo 1 di 2" valueText="Passo 1 di 2" />
-  </div>
+  <mu-step-indicator [step]="1" [total]="2" />
 
   <h1 class="mu-headline-m">Per chi è questo conto?</h1>
 

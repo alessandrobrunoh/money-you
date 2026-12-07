@@ -17,6 +17,8 @@ import { List } from '../../../../shared/ui/list/list';
 import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
+import { StepIndicator } from '../../../../shared/ui/step-indicator/step-indicator';
+import { wizardState } from '../../../../shared/ui/step-indicator/wizard';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PLAN_TEMPLATE_OPTIONS, PRESET_ROWS, PlanTemplateId } from '../../data/plan-templates';
 import { currentMonth, itemCatalog, itemDetail, itemPct, rowColor, targetsSumming100 } from '../../data/plan-view';
@@ -89,6 +91,7 @@ function targetsFromRows(categoryIds: string[], rows: BuilderRow[]): { categoryI
     ListItem,
     Menu,
     Page,
+    StepIndicator,
     TopAppBar,
   ],
   templateUrl: './plan-builder-page.html',
@@ -244,7 +247,7 @@ export class PlanBuilderPage {
         if (targets) draft = await this.api.putTargets(account, draft.id, targets);
       }
       this.plansRes.reload();
-      void this.router.navigate(['/plans/approve'], { queryParams: { id: draft.id } });
+      void this.router.navigate(['/plans/approve'], { queryParams: { id: draft.id }, state: wizardState('plan') });
     } catch (err) {
       this.error.set(errorMessage(err));
     } finally {

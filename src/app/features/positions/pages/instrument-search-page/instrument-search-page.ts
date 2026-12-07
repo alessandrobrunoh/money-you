@@ -19,6 +19,7 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
 import { SearchBar } from '../../../../shared/ui/search-bar/search-bar';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { wizardState } from '../../../../shared/ui/step-indicator/wizard';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { CategoryTile, CategoryTiles } from '../../components/category-tiles/category-tiles';
 import {
@@ -77,6 +78,8 @@ interface ResultSection {
 })
 export class InstrumentSearchPage {
   private readonly searchBar = viewChild.required(SearchBar);
+  /** Opening the form from here makes it step 2 of the "new position" wizard. */
+  protected readonly wizard = wizardState('position');
 
   constructor() {
     // the screen opens ready to type, as in the mockup (focused search field)

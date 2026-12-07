@@ -11,6 +11,7 @@ Paths below are relative to `src/app/shared/`.
 - [Screen skeleton](#screen-skeleton)
 - [Tones](#tones) (shared colour vocabulary)
 - [mu-top-app-bar](#mu-top-app-bar) · [mu-tabs](#mu-tabs) · [mu-page](#mu-page) · [mu-bottom-actions](#mu-bottom-actions)
+  · [mu-step-indicator](#mu-step-indicator-wizards)
 - [mu-section-header](#mu-section-header)
 - [mu-card](#mu-card) · [mu-media](#mu-media) · [mu-callout](#mu-callout)
 - [mu-list / mu-list-item](#mu-list--mu-list-item) · [mu-list-icon](#mu-list-icon)
@@ -218,6 +219,44 @@ in an element with the `row` attribute.
   <button mu-button size="m" icon="add">Nuovo acquisto</button>
 </mu-bottom-actions>
 ```
+
+---
+
+## mu-step-indicator (wizards)
+
+`import { StepIndicator } from '…/shared/ui/step-indicator/step-indicator';`
+`import { wizardState, injectInWizard } from '…/shared/ui/step-indicator/wizard';`
+
+"Passo N di M" + wavy progress bar above a wizard step. **Rule: show a step count only when every earlier
+step was actually shown.** A screen that is also reachable directly (a FAB, a list row, a deep link) must not
+say "Passo 3 di 3". So the wizard marks its own navigations with router state, and the screen checks it:
+
+| API | Type | Notes |
+| --- | --- | --- |
+| `step`, `total` | number (required) | 1-based |
+| `label` | string | after the count: "Passo 1 di 2 · cosa compri ogni mese" |
+| `flow` | string | render only when the screen was reached with `wizardState(flow)`. Omit on wizard-only screens (onboarding, "Nuovo conto") |
+| `wizardState(flow)` | `{ muWizard: flow }` | pass as `[state]` on links / `state` in `navigate()` that move *inside* the wizard |
+| `injectInWizard(flow)` | boolean | same check for other markup, e.g. a top-app-bar `eyebrow`. Call in a field initialiser |
+
+The state lives in the history entry, so back / forward and reload keep the answer.
+
+```html
+<!-- plans list: the FAB starts the wizard -->
+<a mu-fab icon="add" label="Nuovo piano" routerLink="/plans/new" [state]="wizard"></a>  <!-- wizard = wizardState('plan') -->
+<!-- builder: step 1, shown only when the wizard opened it -->
+<mu-step-indicator flow="plan" [step]="1" [total]="2" label="cosa compri ogni mese" />
+<!-- approval: step 2 as an eyebrow -->
+<mu-top-app-bar variant="large" [eyebrow]="inWizard ? 'PASSO 2 DI 2' : ''" title="Approva il nuovo piano" />
+```
+
+```ts
+this.router.navigate(['/plans/approve'], { queryParams: { id }, state: wizardState('plan') });
+protected readonly inWizard = injectInWizard('plan');
+```
+
+Wizards today: `position` (instrument search → new position form), `plan` (builder → approval). Onboarding and
+"Nuovo conto" are wizard-only screens and use the indicator / eyebrow without `flow`.
 
 ---
 

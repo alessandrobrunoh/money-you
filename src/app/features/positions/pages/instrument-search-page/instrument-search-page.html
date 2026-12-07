@@ -13,6 +13,7 @@
           mu-list-item
           routerLink="/positions/new"
           [queryParams]="{ instrument: r.instrument.id }"
+          [state]="wizard"
           [headline]="r.instrument.name"
           [supporting]="r.caption"
           [value]="r.price === null ? '' : (r.price | euro: { decimals: 2 })"
@@ -30,7 +31,7 @@
       <span class="mu-title-m">Nessun risultato</span>
       <span class="mu-body-m mu-text-variant">
         Prova con l'ISIN o il ticker, togli qualche filtro oppure
-        <a routerLink="/positions/new">aggiungilo a mano</a>.
+        <a routerLink="/positions/new" [state]="wizard">aggiungilo a mano</a>.
       </span>
     </div>
     }

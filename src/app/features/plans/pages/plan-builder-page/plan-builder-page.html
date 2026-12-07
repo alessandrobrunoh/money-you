@@ -4,10 +4,7 @@
 </mu-top-app-bar>
 
 <mu-page>
-  <div class="stepper">
-    <span class="mu-label-m mu-text-primary">Passo 2 di 3 · cosa compri ogni mese</span>
-    <mu-progress-bar [value]="66.5" wavy ariaLabel="Passo 2 di 3" valueText="Passo 2 di 3" />
-  </div>
+  <mu-step-indicator flow="plan" [step]="1" [total]="2" label="cosa compri ogni mese" />
 
   @if (notDraft(); as v) {
     <mu-callout tone="secondary" icon="info">

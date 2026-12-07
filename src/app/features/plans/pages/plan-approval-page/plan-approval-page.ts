@@ -16,6 +16,7 @@ import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { StatGrid } from '../../../../shared/ui/stat-tile/stat-grid';
 import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
+import { injectInWizard, wizardState } from '../../../../shared/ui/step-indicator/wizard';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { StrongAuthSheet, withStrongAuth } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
 import { currentMonth, itemPct, longDate, monthName, shortDate } from '../../data/plan-view';
@@ -64,6 +65,9 @@ const APPROVER_LOOK = [
 })
 export class PlanApprovalPage {
   private readonly router = inject(Router);
+  /** "Passo 2 di 2" only when the builder sent us here; not from "Rivedi e approva" or for the second approver. */
+  protected readonly inWizard = injectInWizard('plan');
+  protected readonly wizard = wizardState('plan');
   private readonly session = inject(SessionService);
   private readonly portfolio = inject(PortfolioStore);
   private readonly api = inject(PlansApi);

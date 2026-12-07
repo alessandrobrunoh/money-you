@@ -1,10 +1,7 @@
 <mu-top-app-bar title="Nuova posizione" leading="close" backLink="/positions" />
 
 <mu-page [gap]="14">
-  <div class="stepper">
-    <span class="mu-label-m mu-text-primary">{{ manual() ? 'Passo 2 di 2' : 'Passo 3 di 3' }}</span>
-    <mu-progress-bar [value]="100" wavy ariaLabel="Avanzamento" [valueText]="manual() ? 'Passo 2 di 2' : 'Passo 3 di 3'" />
-  </div>
+  <mu-step-indicator flow="position" [step]="2" [total]="2" />
 
   @if (manual()) {
     <mu-card tone="primary" [radius]="32" [gap]="12">
