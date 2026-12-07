@@ -232,6 +232,7 @@ async fn goals_routes_are_documented() {
             ("/accounts/{account_id}/goals", "post"),
             ("/accounts/{account_id}/goals/{goal_id}", "get"),
             ("/accounts/{account_id}/goals/{goal_id}", "patch"),
+            ("/accounts/{account_id}/goals/{goal_id}", "delete"),
             ("/accounts/{account_id}/goals/{goal_id}/archive", "post"),
             ("/accounts/{account_id}/goals/{goal_id}/funding", "put"),
             ("/accounts/{account_id}/goals/{goal_id}/contributions", "get"),

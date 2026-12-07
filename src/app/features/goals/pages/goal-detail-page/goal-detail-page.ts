@@ -141,12 +141,14 @@ export class GoalDetailPage {
       })),
   );
 
-  protected readonly menuItems: MenuItem<'archive'>[] = [
+  protected readonly menuItems: MenuItem<'archive' | 'delete'>[] = [
     { value: 'archive', label: 'Archivia obiettivo', icon: 'archive', danger: true },
+    { value: 'delete', label: 'Elimina obiettivo', icon: 'delete', danger: true },
   ];
 
   protected readonly addOpen = signal(false);
   protected readonly archiveOpen = signal(false);
+  protected readonly deleteOpen = signal(false);
   protected readonly addAmount = signal(100);
   protected readonly addOptions: ChipOption<number>[] = [50, 100, 180, 500].map((v) => ({ value: v, label: formatEuro(v) }));
 
@@ -177,10 +179,25 @@ export class GoalDetailPage {
     }
   }
 
-  protected onMenu(action: 'archive'): void {
-    if (action === 'archive') {
-      this.actionError.set(null);
-      this.archiveOpen.set(true);
+  protected onMenu(action: 'archive' | 'delete'): void {
+    this.actionError.set(null);
+    if (action === 'archive') this.archiveOpen.set(true);
+    else this.deleteOpen.set(true);
+  }
+
+  protected async confirmDelete(): Promise<void> {
+    const g = this.goal();
+    if (!g || this.busy()) return;
+    this.busy.set(true);
+    this.actionError.set(null);
+    try {
+      await this.store.remove(g.accountId, g.id);
+      this.deleteOpen.set(false);
+      void this.router.navigate(['/goals']);
+    } catch (err) {
+      this.actionError.set(errorMessage(err));
+    } finally {
+      this.busy.set(false);
     }
   }
 

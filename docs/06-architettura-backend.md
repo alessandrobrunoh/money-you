@@ -347,7 +347,7 @@ Non c'è un endpoint inverso: una voce saltata non ha transazioni né accrediti,
 | Path | Metodi |
 |---|---|
 | `/goals` (tutta la famiglia) | GET |
-| `/accounts/{a}/goals`, `/accounts/{a}/goals/{id}` | GET POST, GET PATCH |
+| `/accounts/{a}/goals`, `/accounts/{a}/goals/{id}` | GET POST, GET PATCH DELETE |
 | `/accounts/{a}/goals/{id}/archive`, `.../funding`, `.../contributions` | POST, PUT, GET POST |
 
 `PUT .../funding` accetta solo voci del piano attivo o in bozza del conto e rifiuta con 422 una fonte che, sommata a
@@ -356,6 +356,11 @@ quelle degli altri obiettivi attivi, prenoterebbe più dell'importo mensile dell
 monthlyAmount }]`) e salva obiettivo e fonti in un'unica transazione: con una fonte non valida o già impegnata
 (422 `exceeds_item` su `monthlyAmount`, con `params.free`) non viene creato nulla.
 I versamenti nati dal piano del mese portano il riferimento alla voce.
+`DELETE /accounts/{a}/goals/{id}` (204) elimina un obiettivo attivo o archiviato, senza archiviarlo prima: la conferma
+spetta al client. Le fonti spariscono con l'obiettivo, quindi le voci del piano che impegnavano tornano libere; i
+versamenti vengono cancellati (i soldi restano nelle posizioni) e le voci del piano del mese che lo avevano accreditato
+restano come sono, senza collegamento. L'evento di audit `goal.deleted` conserva l'obiettivo, le fonti rilasciate
+(`funding`, `releasedMonthly`) e quanti versamenti aveva.
 
 ### Budget (`/accounts/{a}/…`)
 | Path | Metodi |

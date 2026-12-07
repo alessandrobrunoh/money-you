@@ -113,6 +113,12 @@ export class GoalsStore {
     return res;
   }
 
+  /** 6.3 menu: deletes the goal for good (`DELETE`); its funding stops earmarking the plan. */
+  async remove(accountId: string, goalId: string): Promise<void> {
+    await this.client.delete(`/accounts/${accountId}/goals/${goalId}`);
+    this.reload();
+  }
+
   /** 6.3 menu: archives the goal (the API keeps it, it leaves the list). */
   async archive(accountId: string, goalId: string): Promise<GoalWrite<GoalDetailDto>> {
     const res = outcome(

@@ -19,8 +19,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use entity::{goal_contributions, goal_funding_sources, goals, plan_items, plan_versions};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
-    Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
@@ -47,7 +47,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/goals", get(household_goals))
         .route("/accounts/{account_id}/goals", get(list).post(create))
-        .route("/accounts/{account_id}/goals/{goal_id}", get(detail).patch(update))
+        .route("/accounts/{account_id}/goals/{goal_id}", get(detail).patch(update).delete(remove))
         .route("/accounts/{account_id}/goals/{goal_id}/archive", post(archive))
         .route("/accounts/{account_id}/goals/{goal_id}/funding", put(put_funding))
         .route("/accounts/{account_id}/goals/{goal_id}/contributions", get(list_contributions).post(contribute))
@@ -616,6 +616,66 @@ async fn archive(
     Ok(Json(goal_detail(&state, goal).await?))
 }
 
+/// Delete a goal, active or archived (the client asks for confirmation). Its funding sources go with it, so the plan
+/// items they earmarked are free again; its contributions go too, while the money stays in the holdings, and the
+/// monthly items that credited it keep their state without the link. The deleted goal and what it released are
+/// recorded in the audit log.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{account_id}/goals/{goal_id}",
+    operation_id = "deleteGoal",
+    tag = "goals",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("goal_id" = Uuid, Path, description = "Obiettivo"),
+    ),
+    responses(
+        (status = 204, description = "Obiettivo eliminato"),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o obiettivo non trovato", body = crate::openapi::ErrorResponse),
+    )
+)]
+async fn remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, goal_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::GoalsEdit)?;
+    ctx.require_writable()?;
+    let txn = state.db.begin().await?;
+    // Lock the goal so a concurrent contribution or funding change cannot land on a row being deleted.
+    let goal = goals::Entity::find_by_id(goal_id)
+        .filter(goals::Column::AccountId.eq(account_id))
+        .lock_exclusive()
+        .one(&txn)
+        .await?
+        .ok_or(ApiError::NotFound("goal"))?;
+    let released = funding_of(&txn, vec![goal.id]).await?.remove(&goal.id).unwrap_or_default();
+    let released_total: Decimal = released.iter().map(|s| s.monthly_amount).sum();
+    let contributions =
+        goal_contributions::Entity::find().filter(goal_contributions::Column::GoalId.eq(goal.id)).count(&txn).await?;
+    goal_funding_sources::Entity::delete_many()
+        .filter(goal_funding_sources::Column::GoalId.eq(goal.id))
+        .exec(&txn)
+        .await?;
+    // Contributions cascade; monthly run items keep their state and lose the link (`ON DELETE SET NULL`).
+    goals::Entity::delete_by_id(goal.id).exec(&txn).await?;
+    audit::Event::on(&ctx, "goal.deleted", Some(goal.id))
+        .before(json!({
+            "goal": &goal,
+            "funding": released,
+            "releasedMonthly": released_total,
+            "contributions": contributions,
+        }))
+        .record(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Replace the funding sources. A linked plan item must belong to the account's active or draft plan, and the
 /// sources of all the account's active goals together cannot earmark more than the item's monthly amount: over-booking
 /// is a 422 on `monthlyAmount` (code `exceeds_item`) saying how much of the item is still free.
@@ -1145,7 +1205,18 @@ pub async fn coherence(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult
 pub fn openapi() -> utoipa::openapi::OpenApi {
     #[derive(OpenApi)]
     #[openapi(
-        paths(household_goals, list, create, detail, update, archive, put_funding, list_contributions, contribute,),
+        paths(
+            household_goals,
+            list,
+            create,
+            detail,
+            update,
+            remove,
+            archive,
+            put_funding,
+            list_contributions,
+            contribute,
+        ),
         components(schemas(
             FundingDto,
             GoalDto,

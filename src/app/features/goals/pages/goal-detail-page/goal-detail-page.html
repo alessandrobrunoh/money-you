@@ -119,6 +119,20 @@
       <button mu-button="danger" size="m" icon="archive" [disabled]="busy()" (click)="confirmArchive()">Archivia</button>
     </ng-container>
   </mu-bottom-sheet>
+
+  <mu-bottom-sheet [(open)]="deleteOpen" title="Eliminare l'obiettivo?">
+    <p class="mu-body-m mu-text-variant sheet-text">
+      {{ g.name }} viene eliminato con i suoi versamenti e le sue fonti liberano il piano. I soldi restano nelle tue
+      posizioni. Non si può annullare: per tenerne lo storico, archivialo.
+    </p>
+    @if (actionError(); as err) {
+      <p class="mu-body-s sheet-error" role="alert">{{ err }}</p>
+    }
+    <ng-container actions>
+      <button mu-button="outlined" size="m" (click)="deleteOpen.set(false)">Annulla</button>
+      <button mu-button="danger" size="m" icon="delete" [disabled]="busy()" (click)="confirmDelete()">Elimina</button>
+    </ng-container>
+  </mu-bottom-sheet>
 } @else if (!store.loaded()) {
   <mu-top-app-bar title="" backLink="/goals" />
   <mu-page />
