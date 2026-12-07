@@ -17,7 +17,7 @@ Paths below are relative to `src/app/shared/`.
 - [mu-avatar](#mu-avatar) · [mu-shape](#mu-shape) · [mu-badge](#mu-badge)
 - [mu-stat-tile / mu-stat-grid](#mu-stat-tile--mu-stat-grid) · [mu-amount](#mu-amount)
 - [mu-key-value](#mu-key-value) · [mu-divider](#mu-divider) · [mu-scroll-row](#mu-scroll-row)
-- [mu-bottom-sheet](#mu-bottom-sheet)
+- [mu-bottom-sheet](#mu-bottom-sheet) · [Snackbar](#snackbar)
 - [format (functions + pipes)](#format)
 - [Mockup → component cheat sheet](#mockup--component-cheat-sheet)
 
@@ -43,6 +43,26 @@ The shell already draws the bottom navigation bar; never draw the phone status b
 
 Your page component's `:host` should be `display: flex; flex-direction: column;` so that
 `mu-bottom-actions` (which has `margin-top: auto`) sits at the bottom on short screens.
+
+### Text selection (`.mu-selectable`)
+
+The app behaves like a native one: `body` sets `user-select: none`, `-webkit-touch-callout: none` and a transparent
+tap highlight (`src/styles.scss`), so double taps, long presses and click-drags on cards, buttons, chips, lists,
+sliders, charts and the nav bar never highlight text. Links and images can't be dragged, and controls have
+`touch-action: manipulation` (no double-tap zoom on the PIN pad).
+
+Inputs, textareas and `[contenteditable]` stay selectable. Anything else a person would reasonably copy (a chat
+message, an email address, an IBAN, an ISIN) opts back in with the `.mu-selectable` class; it also applies to the
+element's children:
+
+```html
+<p class="bubble mu-selectable">{{ message.text }}</p>
+<mu-list-item class="mu-selectable" [headline]="user.email" />
+<span class="mu-selectable">{{ position.isin }}</span>
+```
+
+Codes that must be copied whole (recovery codes, the TOTP secret) use `user-select: all` instead, so one tap selects
+the full value. Don't put `.mu-selectable` on interactive rows or cards: their state layers set `user-select: none`.
 
 ---
 
@@ -78,7 +98,7 @@ Your page component's `:host` should be `display: flex; flex-direction: column;`
 | `eyebrow` | string | `''` | large only, 12px semibold above title ("PASSO 1 DI 3") |
 | `eyebrowTone` | `'primary' \| 'tertiary'` | `'primary'` | tertiary = 1.5 "NUOVO DISPOSITIVO RILEVATO" |
 | `subtitle` | string | `''` | large only, 14px variant |
-| `leading` | `'back' \| 'close' \| 'none'` | `'back'` | `none` leaves a 12px spacer (tab roots: Posizioni, Obiettivi, Agente, Home) |
+| `leading` | `'back' \| 'close' \| 'none'` | `'back'` | `none` leaves a 12px spacer (tab roots: Home, Posizioni, Piani, Obiettivi, Agente) |
 | `backLink` | string | – | leading becomes a `routerLink` to this URL |
 | `leadingLabel` | string | "Indietro"/"Chiudi" | aria-label |
 | `handleLeading` | boolean | `true` | `false` = do nothing by default, just emit `(leadingClick)` |
@@ -633,6 +653,28 @@ Closes on scrim click / Escape / drag / `open = false`.
 
 8.1 shows the sheet open over the home screen: render the page content normally and open the
 sheet on init (`signal(true)`), closing it navigates back or just hides it.
+
+---
+
+## Snackbar
+
+`import { Snackbar } from '…/shared/ui/snackbar/snackbar';`
+
+Short confirmation after an action that has no other visible result, or that leaves the screen ("Conto chiuso",
+"Richiesta inviata"). The shell renders `<mu-snackbar-host>` once (above the nav bar when it is shown); pages inject
+the `Snackbar` service. One message at a time, 4 s (6 s with an action); it survives navigation.
+
+| method | notes |
+|---|---|
+| `show(text, { action?, onAction?, duration? })` | replaces the current message |
+| `dismiss(id?)` | hides it now |
+
+```ts
+private readonly snackbar = inject(Snackbar);
+this.snackbar.show('Conto chiuso');
+```
+
+Errors the person must act on stay inline (a `mu-callout` or the field error), not in a snackbar.
 
 ---
 

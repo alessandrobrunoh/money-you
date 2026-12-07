@@ -180,8 +180,12 @@ export class SecurityPage {
     });
   }
 
+  protected readonly signingOut = signal(false);
+
   protected logout(): void {
-    void this.session.logout();
+    if (this.signingOut()) return;
+    this.signingOut.set(true);
+    void this.session.logout().finally(() => this.signingOut.set(false));
   }
 
   private async act(key: string, work: () => Promise<void>): Promise<void> {

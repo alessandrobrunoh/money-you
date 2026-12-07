@@ -137,6 +137,40 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-variant-numeric: tabular-nums;
+
+  /*
+   * Native-feeling chrome: double taps, long presses and click-drags on cards, buttons, lists, charts and the nav bar
+   * must not select text or open the iOS callout, and taps get no grey flash (state layers give the feedback).
+   * Text people need to copy opts back in with `.mu-selectable`; form fields are selectable below.
+   */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* No double-tap zoom on controls (pin pad, steppers, chips): taps register at once. Pinch zoom still works. */
+html,
+a,
+button,
+label,
+[role='button'] {
+  touch-action: manipulation;
+}
+
+/* Dragging a link or an image would show a ghost copy of it instead of scrolling or doing nothing. */
+a,
+img {
+  -webkit-user-drag: none;
+}
+
+input,
+textarea,
+[contenteditable]:not([contenteditable='false']),
+.mu-selectable {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 button,

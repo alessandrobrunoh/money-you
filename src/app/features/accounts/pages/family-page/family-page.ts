@@ -7,6 +7,7 @@ import { ChartSegment, DonutChart, Legend, LegendItem, ProgressRing, StackedBar 
 import { formatEuro, formatPercent } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { Badge } from '../../../../shared/ui/badge/badge';
+import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
@@ -54,7 +55,7 @@ function plural(n: number, one: string, many: string): string {
   selector: 'mu-family-page',
   imports: [
     RouterLink, TopAppBar, Page, Card, DonutChart, Badge, SectionHeader, List, ListItem, Avatar, StackedBar, Legend,
-    ProgressRing, Callout, IconButton, Menu,
+    ProgressRing, Callout, IconButton, Menu, Button,
   ],
   templateUrl: './family-page.html',
   styleUrl: './family-page.scss',
@@ -229,10 +230,17 @@ export class FamilyPage {
       }));
   });
 
-  protected readonly menuItems: MenuItem<string>[] = [
-    { value: '/accounts/new', label: 'Nuovo conto', icon: 'add' },
-    { value: '/accounts/switch', label: 'Cambia conto', icon: 'swap_horiz' },
-  ];
+  /** Personal accounts open Home from their row, so their management screen (8.4) is reached from here. */
+  protected readonly menuItems = computed<MenuItem<string>[]>(() => {
+    const active = this.household.activeAccount();
+    return [
+      { value: '/accounts/new', label: 'Nuovo conto', icon: 'add' },
+      { value: '/accounts/switch', label: 'Cambia conto', icon: 'swap_horiz' },
+      ...(active.id
+        ? [{ value: `/accounts/${active.id}/members`, label: `Gestisci ${active.name}`, icon: 'manage_accounts' }]
+        : []),
+    ];
+  });
 
   protected openRow(row: FamilyRow): void {
     if (row.switchTo) this.household.switchTo(row.accountId);

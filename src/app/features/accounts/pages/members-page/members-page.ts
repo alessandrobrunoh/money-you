@@ -40,6 +40,8 @@ import {
   toneOf,
 } from '../../data/accounts.config';
 import { StrongAuthSheet } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
+import { Callout } from '../../../../shared/ui/callout/callout';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 
 interface MemberView {
   dto: MemberDto;
@@ -66,6 +68,8 @@ interface PermissionView {
 /** A change sent from this screen that now waits for the other holders (202). */
 interface PendingNotice {
   id: string;
+  /** Approval action, e.g. `account.close`. */
+  action: string;
   title: string;
   detail: string;
 }
@@ -75,12 +79,15 @@ interface PendingNotice {
  * member (grant overrides), ownership shares (`/shares`) and closing the account. Tapping a member opens a sheet to
  * change their role or remove them. Writes that restrict another holder, change shares or close a shared account
  * need strong auth and may come back as an approval request (202): the screen then shows it as waiting.
+ *
+ * This is the account's management screen for every kind of account: Home's profile menu, the account switcher's
+ * "Gestisci" and the family view link here. Back goes where the person came from.
  */
 @Component({
   selector: 'mu-members-page',
   imports: [
     RouterLink, TopAppBar, Page, Card, Avatar, Badge, Icon, Button, IconButton, SectionHeader, List, ListItem, ListIcon,
-    Switch, StackedBar, Slider, BottomSheet, RadioGroup, RadioCard, StrongAuthSheet,
+    Switch, StackedBar, Slider, BottomSheet, RadioGroup, RadioCard, StrongAuthSheet, Callout,
   ],
   templateUrl: './members-page.html',
   styleUrl: './members-page.scss',
@@ -91,6 +98,7 @@ export class MembersPage {
   private readonly session = inject(SessionService);
   private readonly api = inject(AccountsApi);
   private readonly router = inject(Router);
+  private readonly snackbar = inject(Snackbar);
   private readonly auth = viewChild.required(StrongAuthSheet);
 
   /** Route param `:id` (account UUID). */
@@ -98,6 +106,12 @@ export class MembersPage {
 
   private readonly account = computed(() => this.household.accountRows().find((a) => a.id === this.id()));
   protected readonly title = computed(() => this.account()?.name ?? '');
+  protected readonly subtitle = computed(() => {
+    const n = this.members().length;
+    if (!n) return '';
+    const people = n === 1 ? '1 persona' : `${n} persone`;
+    return this.closed() ? `${people} · conto chiuso` : people;
+  });
   private readonly myRole = computed<Role | undefined>(() => this.account()?.role);
   private readonly isHolder = computed(() => this.myRole() === 'owner' || this.myRole() === 'co_owner');
   protected readonly canManage = computed(() => !!this.id() && this.session.can('members.manage', this.id()));
@@ -110,6 +124,16 @@ export class MembersPage {
   private readonly invitationsRes = this.api.invitationsResource(() => this.id());
   /** Requests waiting for the caller's signature and the ones the caller opened (still waiting for others). */
   private readonly approvalsRes = this.api.approvalsResource(() => !!this.id(), 'all');
+
+  protected readonly loading = computed(() => this.membersRes.isLoading() && !this.membersRes.hasValue());
+  protected readonly loadError = computed(() => (this.membersRes.error() ? errorMessage(this.membersRes.error()) : null));
+
+  protected reload(): void {
+    this.membersRes.reload();
+    this.sharesRes.reload();
+    this.invitationsRes.reload();
+    this.approvalsRes.reload();
+  }
 
   protected readonly members = computed<MemberView[]>(() =>
     (this.membersRes.hasValue() ? this.membersRes.value() : []).map((m, i) => ({
@@ -270,6 +294,21 @@ export class MembersPage {
 
   protected readonly closeOpen = signal(false);
   protected readonly closing = signal(false);
+  protected readonly closeError = signal<string | null>(null);
+  protected readonly closed = computed(() => this.account()?.status === 'closed');
+  /** A close request on this account already waits for signatures (the caller's or someone else's). */
+  protected readonly closePending = computed(
+    () =>
+      this.notices().some((n) => n.action === 'account.close') || this.toDecide().some((a) => a.action === 'account.close'),
+  );
+  /** Holders other than the caller: with any, closing becomes a request they must sign. */
+  protected readonly otherHolders = computed(() => this.members().filter((m) => m.dto.isHolder && !m.dto.isMe));
+  protected readonly cosignNote = computed(() => {
+    const names = this.otherHolders().map((m) => m.dto.displayName);
+    if (!names.length) return '';
+    const who = names.length === 1 ? `${names[0]} deve` : `${names.slice(0, -1).join(', ')} e ${names.at(-1)} devono`;
+    return `${who} confermare entro 14 giorni: fino ad allora il conto resta aperto.`;
+  });
 
   protected readonly error = signal<string | null>(null);
 
@@ -403,8 +442,9 @@ export class MembersPage {
       this.membersRes.reload();
       this.sharesRes.reload();
       if (result.status === 'approved' && approval.action === 'account.close') {
-        this.household.reload();
-        void this.router.navigateByUrl('/family');
+        this.afterClosed();
+      } else {
+        this.snackbar.show(decision === 'approved' ? 'Hai approvato la richiesta' : 'Hai rifiutato la richiesta');
       }
     } catch (err) {
       this.error.set(errorMessage(err));
@@ -446,24 +486,33 @@ export class MembersPage {
     }
   }
 
+  protected openClose(): void {
+    this.closeError.set(null);
+    this.closeOpen.set(true);
+  }
+
+  /**
+   * One holder: the account closes at once. Several: the server opens an approval request (202) and the account stays
+   * open until every other holder signs. Errors stay in the sheet, next to the button that caused them.
+   */
   protected async closeAccount(): Promise<void> {
     const id = this.id();
     if (!id || this.closing()) return;
     this.closing.set(true);
-    this.error.set(null);
+    this.closeError.set(null);
     try {
       const result = await this.auth().run(() => this.api.closeAccount(id));
       if (result === undefined) return;
       this.closeOpen.set(false);
       if (result.applied) {
-        this.household.reload();
-        void this.router.navigateByUrl('/family');
+        this.afterClosed();
       } else {
-        this.addNotice(result.approval, 'Gli altri titolari devono confermare');
+        const who = waitingFor(result.approval);
+        this.addNotice(result.approval, who);
+        this.snackbar.show('Richiesta di chiusura inviata agli altri titolari');
       }
     } catch (err) {
-      this.closeOpen.set(false);
-      this.error.set(errorMessage(err));
+      this.closeError.set(errorMessage(err));
     } finally {
       this.closing.set(false);
     }
@@ -483,7 +532,37 @@ export class MembersPage {
   }
 
   private noticeOf(approval: ApprovalDto, who: string): PendingNotice {
-    return { id: approval.id, title: `${approvalTitle(approval.action)} in attesa di approvazione`, detail: who };
+    return {
+      id: approval.id,
+      action: approval.action,
+      title: `${approvalTitle(approval.action)} in attesa di approvazione`,
+      detail: who,
+    };
+  }
+
+  /**
+   * The account is closed: confirm it, move the app to another open account when this one was active, and leave for
+   * the family view (closed accounts are not listed there). With no open account left, offer to create one.
+   */
+  private afterClosed(): void {
+    const id = this.id();
+    const name = this.title();
+    const rows = this.household.accountRows().filter((a) => a.id !== id && a.status === 'active');
+    let target = '/family';
+    let message = `Conto ${name} chiuso`;
+    if (id && this.household.activeAccountId() === id) {
+      const next = rows.find((a) => a.kind === 'personal' && a.role === 'owner' && !a.isSimulated) ?? rows[0];
+      if (next) {
+        this.household.switchTo(next.id);
+        message += `. Ora sei su ${next.name}`;
+      } else {
+        target = '/accounts/new';
+        message += ': crea un nuovo conto per continuare';
+      }
+    }
+    this.household.reload();
+    this.snackbar.show(message);
+    void this.router.navigateByUrl(target);
   }
 }
 

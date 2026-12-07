@@ -9,6 +9,7 @@ import { EuroPipe, PercentPipe } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
+import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
@@ -38,13 +39,14 @@ interface SwitcherGroup {
  * 8.1 Cambia conto — bottom sheet open over a dimmed copy of Home. The accounts are the ones the API lets the user
  * see (`/accounts`), split into their own (personal, simulations) and shared ones (joint, children, read-only).
  * Picking a row switches the active account (persisted in `/me/preferences`); "Cambia conto" goes to Home,
- * "Gestisci" to the family view, closing the sheet goes back.
+ * "Gestisci" to the selected account's management screen (8.4: people, permissions, closing), the "Vista famiglia"
+ * card to the family view; closing the sheet goes back.
  */
 @Component({
   selector: 'mu-account-switcher-page',
   imports: [
     TopAppBar, Page, Card, ProgressBar, StatGrid, StatTile, IconButton, BottomSheet, ListIcon,
-    SectionHeader, List, ListItem, Avatar, Icon, Button, EuroPipe, PercentPipe,
+    SectionHeader, List, ListItem, Avatar, Icon, Button, EuroPipe, PercentPipe, Callout,
   ],
   templateUrl: './account-switcher-page.html',
   styleUrl: './account-switcher-page.scss',
@@ -80,6 +82,12 @@ export class AccountSwitcherPage {
     this.household.switchTo(id);
   }
 
+  /** "Gestisci": people, permissions and closing of the selected account (the family view has its own card). */
+  protected manage(): void {
+    const id = this.household.activeAccountId();
+    this.go(id ? `/accounts/${id}/members` : '/family');
+  }
+
   /**
    * Close the sheet first (it restores the document scroll it locked), then navigate.
    */
@@ -90,7 +98,8 @@ export class AccountSwitcherPage {
 
   protected onClosed(): void {
     if (this.pendingUrl) {
-      void this.router.navigateByUrl(this.pendingUrl);
+      // Replace the sheet's entry: back from the destination returns to the screen that opened the sheet.
+      void this.router.navigateByUrl(this.pendingUrl, { replaceUrl: true });
       return;
     }
     const state = this.location.getState() as { navigationId?: number } | null;

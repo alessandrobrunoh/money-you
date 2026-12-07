@@ -119,6 +119,8 @@ export class BottomSheet {
   }
 
   protected onDragStart(start: PointerEvent): void {
+    // No text selection or native drag while the handle is pulled with a mouse.
+    start.preventDefault();
     const startY = start.clientY;
     const view = this.document.defaultView!;
     this.dragging.set(true);

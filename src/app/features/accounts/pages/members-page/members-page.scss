@@ -16,6 +16,8 @@ h2,
   > .member {
     flex: 1 1 0;
     min-width: 0;
+    /* A personal account has one member: keep the card the size it has next to a co-holder. */
+    max-width: calc(50% - 5px);
     padding-inline: 8px;
   }
 }

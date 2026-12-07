@@ -6,6 +6,7 @@
 .account-chip {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
   gap: 8px;
   padding: 4px 12px 4px 4px;
   border-radius: 20px;
@@ -24,13 +25,23 @@
   }
 }
 
+/* Long account names shrink the chip instead of pushing the top bar actions off screen at 360px. */
+.account-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .greeting {
   margin: 0;
   font-size: 32px;
   line-height: 1.2;
   font-weight: 700;
   letter-spacing: -0.5px;
-  white-space: nowrap;
+  /* Long names wrap instead of running off the right edge at 360px. */
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .bell {

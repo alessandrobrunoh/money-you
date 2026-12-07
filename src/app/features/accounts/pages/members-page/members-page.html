@@ -1,10 +1,25 @@
-<mu-top-app-bar variant="large" titleSize="m" [title]="title()" [subtitle]="members().length + ' persone'" backLink="/family">
-  @if (canManage()) {
+<mu-top-app-bar variant="large" titleSize="m" [title]="title()" [subtitle]="subtitle()">
+  @if (canManage() && !closed()) {
     <a mu-icon-button icon="person_add" label="Invita una persona" [routerLink]="['/accounts', id(), 'invite']"></a>
   }
 </mu-top-app-bar>
 
 <mu-page>
+  @if (loadError(); as e) {
+    <mu-callout tone="error" icon="error">
+      {{ e }}
+      <ng-container actions>
+        <button mu-button="text" type="button" (click)="reload()">Riprova</button>
+      </ng-container>
+    </mu-callout>
+  } @else if (loading()) {
+    <p class="mu-body-m mu-text-variant" role="status">Caricamento…</p>
+  }
+
+  @if (closed()) {
+    <mu-callout tone="secondary" icon="lock">Conto chiuso: puoi consultarlo, ma non si può più modificare.</mu-callout>
+  }
+
   <div class="members">
     @for (m of members(); track m.dto.grantId) {
       <button
@@ -128,7 +143,26 @@
   }
 
   @if (canClose()) {
-    <button mu-button="tonal" size="m" full icon="call_split" (click)="closeOpen.set(true)">Chiudi o dividi il conto</button>
+    <mu-section-header title="Gestione del conto" />
+    <mu-list>
+      @if (closePending()) {
+        <mu-list-item headline="Chiusura in attesa" supporting="Il conto si chiude quando tutti i titolari hanno confermato">
+          <mu-list-icon leading icon="hourglass_top" tone="warning" />
+        </mu-list-item>
+      } @else {
+        <button
+          mu-list-item
+          type="button"
+          headline="Chiudi il conto"
+          [supporting]="otherHolders().length ? 'Diventa di sola lettura, dopo la conferma degli altri titolari' : 'Diventa di sola lettura'"
+          chevron
+          aria-haspopup="dialog"
+          (click)="openClose()"
+        >
+          <mu-list-icon leading icon="block" shape="cookie" tone="error" />
+        </button>
+      }
+    </mu-list>
   }
 </mu-page>
 
@@ -144,14 +178,29 @@
   </ng-container>
 </mu-bottom-sheet>
 
-<mu-bottom-sheet [(open)]="closeOpen" title="Chiudere il conto?">
-  <p class="mu-body-m mu-text-variant sheet-text">
-    Il conto {{ title() }} diventa di sola lettura e gli inviti in attesa vengono annullati. Se ci sono altri
-    titolari, devono confermare anche loro.
-  </p>
+<mu-bottom-sheet [(open)]="closeOpen" [title]="'Chiudere ' + title() + '?'">
+  <mu-list surface="lowest">
+    <mu-list-item headlineStyle="dense" headline="Diventa di sola lettura" supporting="Posizioni, movimenti e storico restano consultabili, ma nessuno può più modificarli">
+      <mu-list-icon leading icon="visibility" [size]="36" [iconSize]="20" />
+    </mu-list-item>
+    <mu-list-item headlineStyle="dense" headline="Gli inviti in attesa vengono annullati" supporting="Chi ha già accesso continua a vedere il conto">
+      <mu-list-icon leading icon="cancel_schedule_send" [size]="36" [iconSize]="20" />
+    </mu-list-item>
+    <mu-list-item headlineStyle="dense" headline="Esce dai totali e dall'elenco dei conti" supporting="Non si può riaprire">
+      <mu-list-icon leading icon="lock" tone="error" [size]="36" [iconSize]="20" />
+    </mu-list-item>
+  </mu-list>
+  @if (cosignNote(); as note) {
+    <mu-callout tone="warning" size="s" icon="group">{{ note }}</mu-callout>
+  }
+  @if (closeError(); as e) {
+    <mu-callout tone="error" size="s" icon="error" role="alert">{{ e }}</mu-callout>
+  }
   <ng-container actions>
-    <button mu-button="outlined" size="m" (click)="closeOpen.set(false)">Annulla</button>
-    <button mu-button="danger" size="m" [disabled]="closing()" (click)="closeAccount()">Chiudi il conto</button>
+    <button mu-button="outlined" size="m" type="button" (click)="closeOpen.set(false)">Annulla</button>
+    <button mu-button="danger" size="m" type="button" [disabled]="closing()" (click)="closeAccount()">
+      {{ closing() ? 'Attendi…' : otherHolders().length ? 'Chiedi la chiusura' : 'Chiudi il conto' }}
+    </button>
   </ng-container>
 </mu-bottom-sheet>
 

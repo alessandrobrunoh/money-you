@@ -60,6 +60,7 @@
   <mu-section-header title="Email" />
   <mu-list>
     <mu-list-item
+      class="mu-selectable"
       [headline]="user()?.email ?? ''"
       [supporting]="emailVerified() ? 'Confermata' : 'Da confermare: controlla la posta'"
       [supportingTone]="emailVerified() ? 'success' : 'warning'"
@@ -109,7 +110,9 @@
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button="outlined" size="m" full icon="logout" type="button" (click)="logout()">Esci</button>
+  <button mu-button="outlined" size="m" full icon="logout" type="button" [disabled]="signingOut()" (click)="logout()">
+    {{ signingOut() ? 'Uscita…' : 'Esci' }}
+  </button>
 </mu-bottom-actions>
 
 <mu-strong-auth-sheet message="Per cambiare la sicurezza dell'account serve la tua password." />
