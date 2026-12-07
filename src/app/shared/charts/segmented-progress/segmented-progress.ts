@@ -6,7 +6,7 @@ import { injectChartEntrance } from '../core/entrance';
  * pills). Outer ends fully rounded, inner corners slightly rounded. Fills the width.
  *
  * @example
- * <mu-segmented-progress [segments]="30" [filled]="11" trackColor="rgb(255 255 255 / 60%)"
+ * <mu-segmented-progress [segments]="30" [filled]="11" trackColor="var(--mu-tint-glass)"
  *   ariaLabel="Rate pagate" valueText="22 rate pagate su 60" />
  */
 @Component({

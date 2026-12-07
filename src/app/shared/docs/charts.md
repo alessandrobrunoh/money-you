@@ -12,8 +12,9 @@ import { DonutChart, Legend, ProgressBar } from '../../../../shared/charts';
 
 Shared conventions
 
-- **Colours** are any CSS colour. Use tokens: `'var(--mu-cat-etf)'`, `'var(--mu-success)'`, `'#fff'` only for
-  white tracks on tinted cards (the mockups do that), `'rgb(255 255 255 / 60%)'` for 60% white.
+- **Colours** are any CSS colour. Use tokens: `'var(--mu-cat-etf)'`, `'var(--mu-success)'`. Tracks on tinted cards
+  use `'var(--mu-tint-track)'` (white in light mode) or `'var(--mu-tint-glass)'` (60% white): never hard-code `#fff`
+  or `rgb(255 255 255 / …)`, they glare in dark mode.
   Category palette: `--mu-cat-cash` (Liquidità), `--mu-cat-etf` (ETF core), `--mu-cat-thematic` (Tematici),
   `--mu-cat-crypto` (Crypto), `--mu-cat-trading` (Trading).
 - **Width**: line / bar / waterfall / stacked / progress-bar / heatmap / lists fill their container (100%).
@@ -89,7 +90,7 @@ options: `wavy`, `rounded`, `gap`. Projected content is centred.
 | `size` | `number` | `48` | px |
 | `thickness` | `number` | 8% of size (min 3) | mockups: 96→7.68, 72→5.76, 128→12.8, 52→5.2, 44→4.4, 22→3.3 |
 | `color` | `string` | `var(--mu-primary)` | |
-| `trackColor` | `string` | `var(--mu-secondary-container)` | `#fff` on tinted cards (2.3, 4.4, 5.1, 6.3) |
+| `trackColor` | `string` | `var(--mu-secondary-container)` | `var(--mu-tint-track)` on tinted cards (2.3, 4.4, 5.1, 6.3) |
 | `hideTrack` | `boolean` | `false` | |
 | `gap` | `number` | `0` | px between indicator ends and track (expressive ≈ 4–6) |
 | `rounded` | `boolean` | `false` | round caps |
@@ -102,7 +103,7 @@ options: `wavy`, `rounded`, `gap`. Projected content is centred.
 
 ```html
 <!-- 2.3 Aderenza al piano -->
-<mu-progress-ring [value]="94" [size]="96" [thickness]="7.68" trackColor="#fff" ariaLabel="Aderenza al piano">
+<mu-progress-ring [value]="94" [size]="96" [thickness]="7.68" trackColor="var(--mu-tint-track)" ariaLabel="Aderenza al piano">
   <span class="mu-headline-s">94</span>
   <span class="mu-body-s mu-text-variant">/ 100</span>
 </mu-progress-ring>
@@ -118,7 +119,7 @@ options: `wavy`, `rounded`, `gap`. Projected content is centred.
 </mu-progress-ring>
 
 <!-- 6.3 big goal ring, expressive -->
-<mu-progress-ring [value]="62" [size]="200" [thickness]="10" wavy rounded [gap]="6" trackColor="#fff">…shape/icon…</mu-progress-ring>
+<mu-progress-ring [value]="62" [size]="200" [thickness]="10" wavy rounded [gap]="6" trackColor="var(--mu-tint-track)">…shape/icon…</mu-progress-ring>
 ```
 
 Screens: 1.5, 2.3, 3.4 (4,3%), 3.7, 4.4 (89%), 4.6 (94 → 99), 5.1 (26 giorni), 5.3 (37%), 6.3, 7.3 (87%), 7.6 (94), 7.13 (2,7%), 8.2 goals (72px), 8.6 (18%).
@@ -138,7 +139,7 @@ Host height = `thickness` (+ 2 × `amplitude` when wavy: 12 px for the standard 
 | `max` | `number` | `100` | |
 | `thickness` | `number` | `4` | 4 / 6 / 8 / 10 / 12 in the mockups |
 | `color` | `string` | `var(--mu-primary)` | |
-| `trackColor` | `string` | `var(--mu-secondary-container)` | `#fff`, `rgb(255 255 255 / 60%)` on tinted cards |
+| `trackColor` | `string` | `var(--mu-secondary-container)` | `var(--mu-tint-track)`, `var(--mu-tint-glass)` on tinted cards |
 | `hideTrack` | `boolean` | `false` | only the indicator (2.3 contributions) |
 | `gap` | `number` | `4` | |
 | `stop` | `boolean` | `true` | stop dot at the end of the track (4 px, indicator colour) |
@@ -158,11 +159,11 @@ A value > 0 always shows at least a dot (`thickness` wide). `value = 100` hides 
 <mu-progress-bar [value]="89" wavy ariaLabel="Piano di dicembre" />
 <!-- 6.1 goals: reached / in late (track 67% white on tinted card) -->
 <mu-progress-bar [value]="100" wavy color="var(--mu-success)" />
-<mu-progress-bar [value]="41" wavy color="var(--mu-warning)" trackColor="rgb(255 255 255 / 67%)" />
+<mu-progress-bar [value]="41" wavy color="var(--mu-warning)" trackColor="var(--mu-tint-glass)" />
 <!-- 1.4 password strength / 3.6 step: full wave, no track -->
 <mu-progress-bar [value]="100" wavy color="var(--mu-success)" />
 <!-- 2.2 Attuale vs target -->
-<mu-progress-bar [value]="82.4" [target]="83.3" [thickness]="12" trackColor="rgb(255 255 255 / 60%)" />
+<mu-progress-bar [value]="82.4" [target]="83.3" [thickness]="12" trackColor="var(--mu-tint-glass)" />
 <!-- mini bar under a list row (2.2 positions, 2.4 rules, 2.4 stress test) -->
 <mu-progress-bar [value]="65" [stop]="false" style="width: 170px" />
 <mu-progress-bar [value]="96" color="var(--mu-success)" [stop]="false" />
@@ -191,7 +192,7 @@ Discrete pills (5.3 "22 rate pagate su 60", drawn as 30 pills). Fills the width.
 | `ariaLabel` / `valueText` | `string` | – |
 
 ```html
-<mu-segmented-progress [segments]="30" [filled]="11" trackColor="rgb(255 255 255 / 60%)"
+<mu-segmented-progress [segments]="30" [filled]="11" trackColor="var(--mu-tint-glass)"
   ariaLabel="Rate pagate" valueText="22 rate pagate su 60" />
 ```
 
@@ -359,7 +360,7 @@ Projected content sits centred on the arc baseline.
 | `size` | `number` | `240` |
 | `thickness` | `number` | 11% of size (26.4) |
 | `color` | `string` | primary |
-| `trackColor` | `string` | `rgb(255 255 255 / 60%)` |
+| `trackColor` | `string` | `var(--mu-tint-glass)` |
 | `band` | `{ from, to, color? }` | – (color default `--mu-primary-fixed-dim`) |
 | `rounded` | `boolean` | `false` |
 | `ariaLabel` / `valueText` | `string` | – / "5,2 su 10" |
@@ -455,9 +456,9 @@ and red value by default.
   { label: 'ETF core', value: 820, valueLabel: '+€ 820', color: 'var(--mu-cat-etf)' },
   { label: 'Trading', value: -37, valueLabel: '−€ 37' } ]" />
 <!-- 2.3 Dal lordo al netto -->
-<mu-bar-list layout="stacked" [thickness]="8" trackColor="#fff" [gap]="10" [items]="grossToNet" />
+<mu-bar-list layout="stacked" [thickness]="8" trackColor="var(--mu-tint-track)" [gap]="10" [items]="grossToNet" />
 <!-- 2.4 Esposizione -->
-<mu-bar-list layout="stacked" [thickness]="12" [max]="100" trackColor="#fff" stop [items]="exposure" />
+<mu-bar-list layout="stacked" [thickness]="12" [max]="100" trackColor="var(--mu-tint-track)" stop [items]="exposure" />
 <!-- 7.13 NVIDIA: hint after label, 0% rows muted -->
 <mu-bar-list layout="stacked" [thickness]="6" [max]="20" [items]="[
   { label: 'Semiconduttori', hint: 'SMH · 18,4%', value: 18.4, valueLabel: '€ 88' },

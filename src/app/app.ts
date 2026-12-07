@@ -6,6 +6,7 @@ import { NavigationBar, NavigationBarItem } from './shared/ui/navigation-bar/nav
 import { SnackbarHost } from './shared/ui/snackbar/snackbar';
 import { NavTab } from './core/navigation/screens';
 import { HouseholdStore } from './core/data/household-store';
+import { ThemeService } from './core/theme/theme';
 import { bindAmountMask } from './shared/format/privacy';
 
 interface ShellState {
@@ -27,6 +28,8 @@ export class App {
   constructor() {
     // "Nascondi importi" masks every amount printed through the shared format layer, on every screen.
     bindAmountMask(inject(HouseholdStore).hideAmounts);
+    // Light / dark preference of this device (also follows the system while it is "Sistema").
+    inject(ThemeService);
   }
 
   protected readonly tabs: NavigationBarItem[] = [

@@ -46,7 +46,7 @@ export class Gauge {
   /** Active arc colour. */
   readonly color = input('var(--mu-primary)');
   /** Track colour (mockup: white 60% on a primary-container card). */
-  readonly trackColor = input('rgb(255 255 255 / 60%)');
+  readonly trackColor = input('var(--mu-tint-glass)');
   /** Highlighted range drawn on the track, under the active arc. */
   readonly band = input<GaugeBand | undefined>(undefined);
   /** Rounded arc ends (M3 Expressive). The mockup uses flat ends. */

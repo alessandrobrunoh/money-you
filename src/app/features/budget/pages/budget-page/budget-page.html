@@ -20,7 +20,7 @@
         [value]="spentPct()"
         [size]="96"
         [thickness]="7.68"
-        trackColor="#fff"
+        trackColor="var(--mu-tint-track)"
         ariaLabel="Budget variabile speso"
         [valueText]="(spent() | euro) + ' su ' + (variableBudget() | euro) + ', ' + daysPassed() + ' giorni passati'"
       >
@@ -31,7 +31,7 @@
     <mu-progress-bar
       [value]="spentPct()"
       wavy
-      trackColor="#fff"
+      trackColor="var(--mu-tint-track)"
       ariaLabel="Budget variabile speso"
     />
     <span class="mu-body-s">Speso {{ spent() | euro }} · {{ daysPassed() }} giorni passati su {{ daysInMonth() }}</span>

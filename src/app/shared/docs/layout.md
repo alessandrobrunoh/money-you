@@ -84,6 +84,22 @@ the full value. Don't put `.mu-selectable` on interactive rows or cards: their s
 `MuTextTone` (for values / supporting text): `default` (#1D1B20), `variant` (#49454F), `primary`,
 `success`, `warning`, `error`, `tertiary`, `inherit`.
 
+### Light and dark theme
+
+`src/styles.scss` defines every `--mu-*` colour twice: the light set on `:root` and the M3 dark set in the
+`dark-tokens` mixin. The dark set applies when the device prefers dark and the person kept "Sistema", or when they
+chose "Scuro"; "Chiaro" forces light. The choice lives on the profile sheet ("Aspetto") and is stored per device by
+`ThemeService` (`core/theme/theme.ts`: `preference()`, `scheme()`, `set('system' | 'light' | 'dark')`), which sets
+`<html data-theme>` and the `theme-color` metas; an inline script in `index.html` applies it before the first paint.
+
+Rules so screens work in both themes:
+
+- Use tokens only. No `#fff`, `white`, `black` or `rgb(255 255 255 / …)` in components or templates.
+- Tracks and glass controls on a tinted card: `var(--mu-tint-track)` (opaque white in light) and
+  `var(--mu-tint-glass)` (60% white in light); both become faint white in dark.
+- Category colours: `var(--mu-cat-*)` or `categoryColor(token)`; both have dark variants.
+- Check a new screen with DevTools → Rendering → `prefers-color-scheme: dark`, or pick "Scuro" in the profile sheet.
+
 ---
 
 ## mu-top-app-bar

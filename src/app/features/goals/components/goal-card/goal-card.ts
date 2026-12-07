@@ -38,7 +38,7 @@ import { GOAL_TONE_COLOR, formatGoalPct, goalCardTone, goalProgress } from '../.
         wavy
         [value]="progress()"
         [color]="color()"
-        trackColor="rgb(255 255 255 / 67%)"
+        trackColor="var(--mu-tint-glass)"
         [ariaLabel]="'Avanzamento ' + g.name"
       />
       <div class="amounts">

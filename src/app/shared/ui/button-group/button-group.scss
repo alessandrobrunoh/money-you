@@ -78,7 +78,7 @@
 }
 
 :host(.mu-bgroup--glass) .seg:not(.selected) {
-  background: rgb(255 255 255 / 60%);
+  background: var(--mu-tint-glass);
 }
 
 /* Long labels may eat into the 4px side padding (as in 3.6 "✓ Acquisto") rather than truncate. */

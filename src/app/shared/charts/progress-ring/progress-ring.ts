@@ -9,7 +9,7 @@ import { arcPath, clamp, pxToDeg, wavyArcPath } from '../core/geometry';
  * Anything projected inside is centred in the ring.
  *
  * @example
- * <mu-progress-ring [value]="94" [size]="96" [thickness]="7.68" trackColor="#fff">
+ * <mu-progress-ring [value]="94" [size]="96" [thickness]="7.68" trackColor="var(--mu-tint-track)">
  *   <span class="mu-headline-s">94</span>
  *   <span class="mu-body-s mu-text-variant">/ 100</span>
  * </mu-progress-ring>
@@ -41,7 +41,7 @@ export class ProgressRing {
   readonly thickness = input<number | undefined>(undefined);
   /** Indicator colour. */
   readonly color = input('var(--mu-primary)');
-  /** Track colour (use `#fff` / `rgb(255 255 255 / 60%)` on tinted cards). */
+  /** Track colour (on tinted cards `var(--mu-tint-track)` / `var(--mu-tint-glass)`, which adapt to dark mode). */
   readonly trackColor = input('var(--mu-secondary-container)');
   /** Hide the track entirely. */
   readonly hideTrack = input(false, { transform: booleanAttribute });

@@ -20,13 +20,13 @@ import { injectHostWidth, prefersReducedMotion } from '../core/host-width';
  * - hero wave (2.1 "Mancano 110 €", 6.1 goals): `wavy` (thickness 4, height 12)
  * - full wave, no track (1.4 password strength, 3.6 step): `wavy [value]="100"`
  * - thick bar with target (2.2 "Attuale vs target"): `[thickness]="12" [target]="82"`
- * - exposure bars (2.4): `[thickness]="12" trackColor="#fff"`
+ * - exposure bars (2.4): `[thickness]="12" trackColor="var(--mu-tint-track)"`
  * - mini bars under list rows (2.2, 2.4, 5.1): `[thickness]="4"` or `6`, `[stop]="false"`
  * - bare bar, no track (2.3 "Chi ha fatto il rendimento"): `hideTrack`
  *
  * @example
  * <mu-progress-bar [value]="89" wavy ariaLabel="Piano di dicembre" />
- * <mu-progress-bar [value]="82" [target]="83" [thickness]="12" trackColor="rgb(255 255 255 / 60%)" />
+ * <mu-progress-bar [value]="82" [target]="83" [thickness]="12" trackColor="var(--mu-tint-glass)" />
  * <mu-progress-bar [value]="65" [thickness]="4" color="var(--mu-success)" [stop]="false" />
  */
 @Component({
@@ -56,7 +56,7 @@ export class ProgressBar {
   readonly thickness = input(4);
   /** Indicator colour. */
   readonly color = input('var(--mu-primary)');
-  /** Track colour. Use `#fff` or `rgb(255 255 255 / 60%)` on tinted cards. */
+  /** Track colour. On tinted cards use `var(--mu-tint-track)` or `var(--mu-tint-glass)` (they adapt to dark mode). */
   readonly trackColor = input('var(--mu-secondary-container)');
   /** Hide the track (and stop dot): only the indicator is drawn. */
   readonly hideTrack = input(false, { transform: booleanAttribute });

@@ -15,7 +15,7 @@ import { injectChartEntrance } from '../core/entrance';
  * ]" />
  *
  * <!-- partially filled: remainder shown as track -->
- * <mu-stacked-bar [height]="16" [max]="100" trackColor="rgb(255 255 255 / 60%)" [segments]="…" />
+ * <mu-stacked-bar [height]="16" [max]="100" trackColor="var(--mu-tint-glass)" [segments]="…" />
  */
 @Component({
   selector: 'mu-stacked-bar',

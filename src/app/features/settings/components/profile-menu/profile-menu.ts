@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Router } from '@angular/router';
 import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
+import { THEME_OPTIONS, ThemePreference, ThemeService } from '../../../../core/theme/theme';
+import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
@@ -31,7 +33,7 @@ interface ProfileLink {
  */
 @Component({
   selector: 'mu-profile-menu',
-  imports: [Avatar, BottomSheet, Button, List, ListIcon, ListItem, SectionHeader],
+  imports: [Avatar, BottomSheet, Button, ButtonGroup, List, ListIcon, ListItem, SectionHeader],
   template: `
     @let me = household.me();
     <button
@@ -73,6 +75,15 @@ interface ProfileLink {
           </button>
         }
       </mu-list>
+
+      <mu-section-header variant="label" title="ASPETTO" />
+      <mu-button-group
+        size="m"
+        label="Tema dell'app su questo dispositivo"
+        [options]="themeOptions"
+        [value]="theme.preference()"
+        (valueChange)="theme.set($event)"
+      />
 
       <ng-container actions>
         <button mu-button="outlined" size="m" full icon="logout" type="button" [disabled]="signingOut()" (click)="logout()">
@@ -124,6 +135,8 @@ export class ProfileMenu {
   protected readonly household = inject(HouseholdStore);
   private readonly session = inject(SessionService);
   private readonly router = inject(Router);
+  protected readonly theme = inject(ThemeService);
+  protected readonly themeOptions: ButtonGroupOption<ThemePreference>[] = [...THEME_OPTIONS];
 
   protected readonly open = signal(false);
   protected readonly signingOut = signal(false);

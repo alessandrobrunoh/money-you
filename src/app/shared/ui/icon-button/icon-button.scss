@@ -74,7 +74,7 @@ mu-icon {
 
 /* glass: translucent white, for icon buttons sitting on tinted cards */
 :host(.mu-ibtn--glass) {
-  background: rgb(255 255 255 / 60%);
+  background: var(--mu-tint-glass);
   color: inherit;
 }
 

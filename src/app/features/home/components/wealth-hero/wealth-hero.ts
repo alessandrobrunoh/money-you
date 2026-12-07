@@ -68,7 +68,7 @@ import { MASK, maskAmount } from '../mask';
       gap: 4px;
       padding: 6px 12px 6px 8px;
       border-radius: 12px;
-      background: rgb(255 255 255 / 60%);
+      background: var(--mu-tint-glass);
       font-size: 12px;
       line-height: 16px;
       font-weight: 600;

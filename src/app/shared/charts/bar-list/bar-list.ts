@@ -31,7 +31,7 @@ export interface BarListItem {
  *   { label: 'Trading', value: -37, valueLabel: '−€ 37' },
  * ]" />
  *
- * <mu-bar-list layout="stacked" [thickness]="12" [max]="100" trackColor="#fff" [items]="[
+ * <mu-bar-list layout="stacked" [thickness]="12" [max]="100" trackColor="var(--mu-tint-track)" [items]="[
  *   { label: 'Azioni', value: 60.4, valueLabel: '60,4%' },
  *   { label: 'Crypto', value: 6.3, valueLabel: '6,3%', color: 'var(--mu-cat-crypto)' },
  * ]" />

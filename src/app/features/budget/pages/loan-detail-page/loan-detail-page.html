@@ -16,7 +16,7 @@
         <mu-amount [value]="l.residual" size="xl" />
         <span class="mu-body-s">di {{ l.principal | euro }}</span>
       </div>
-      <mu-progress-ring [value]="l.paidPct" [size]="100" [thickness]="8" trackColor="#fff" ariaLabel="Prestito estinto">
+      <mu-progress-ring [value]="l.paidPct" [size]="100" [thickness]="8" trackColor="var(--mu-tint-track)" ariaLabel="Prestito estinto">
         <span class="ring-value">{{ l.paidPct | pct: { decimals: 0 } }}</span>
         <span class="mu-body-s mu-text-variant">estinto</span>
       </mu-progress-ring>
@@ -24,7 +24,7 @@
     <mu-segmented-progress
       [segments]="pills"
       [filled]="filledPills()"
-      trackColor="rgb(255 255 255 / 60%)"
+      trackColor="var(--mu-tint-glass)"
       ariaLabel="Rate pagate"
       [valueText]="l.paidInstalments + ' rate pagate su ' + l.totalInstalments"
     />

@@ -113,6 +113,99 @@
   --mu-frame-width: 430px;
   --mu-nav-height: 80px;
 
+  /* ---------- Surfaces on tinted cards ----------
+   * Tracks and translucent controls drawn on a coloured container (hero cards, tinted tiles).
+   * Never hard-code `#fff` or `rgb(255 255 255 / 60%)`: they glare in dark mode.
+   */
+  --mu-tint-track: #ffffff; /* progress ring / bar track on a tinted card */
+  --mu-tint-glass: rgb(255 255 255 / 60%); /* glass chips, icon buttons and softer tracks on a tinted card */
+
+  color-scheme: light dark;
+}
+
+/*
+ * Dark theme (M3 baseline purple, dark roles). Applied when the device prefers dark and the person kept "Sistema",
+ * or when they picked "Scuro" (`<html data-theme="dark">`, set by ThemeService). "Chiaro" sets data-theme="light".
+ */
+@mixin dark-tokens {
+  --mu-primary: #d0bcff;
+  --mu-on-primary: #381e72;
+  --mu-primary-container: #4f378b;
+  --mu-on-primary-container: #eaddff;
+  --mu-primary-fixed-dim: #d0bcff;
+  --mu-primary-light: #8e76d0;
+
+  --mu-secondary: #ccc2dc;
+  --mu-on-secondary: #332d41;
+  --mu-secondary-container: #4a4458;
+  --mu-on-secondary-container: #e8def8;
+
+  --mu-tertiary: #efb8c8;
+  --mu-on-tertiary: #492532;
+  --mu-tertiary-container: #633b48;
+  --mu-on-tertiary-container: #ffd8e4;
+
+  --mu-error: #f2b8b5;
+  --mu-on-error: #601410;
+  --mu-error-container: #8c1d18;
+  --mu-on-error-container: #f9dedc;
+
+  --mu-success: #94d78f;
+  --mu-on-success: #00390a;
+  --mu-success-container: #1e5121;
+  --mu-on-success-container: #b8f1b2;
+  --mu-success-light: #3f7d3f;
+
+  --mu-warning: #ffb869;
+  --mu-on-warning: #4a2800;
+  --mu-warning-container: #6a3c00;
+  --mu-on-warning-container: #ffddb8;
+  --mu-amber: #f0b45c;
+  --mu-gold: #d9b744;
+
+  --mu-surface: #141218;
+  --mu-on-surface: #e6e0e9;
+  --mu-on-surface-variant: #cac4d0;
+  --mu-surface-container-lowest: #0f0d13;
+  --mu-surface-container-low: #1d1b20;
+  --mu-surface-container: #211f26;
+  --mu-surface-container-high: #2b2930;
+  --mu-surface-container-highest: #36343b;
+  --mu-outline: #938f99;
+  --mu-outline-variant: #49454f;
+  --mu-inverse-surface: #e6e0e9;
+  --mu-inverse-on-surface: #322f35;
+  --mu-inverse-primary: #6750a4;
+  --mu-scrim: rgb(0 0 0 / 50%);
+  --mu-neutral-chart: #a49cb4;
+
+  --mu-cat-cash: #8e76d0;
+  --mu-cat-etf: #d0bcff;
+  --mu-cat-thematic: #d29bae;
+  --mu-cat-crypto: #f0b45c;
+  --mu-cat-trading: #a49cb4;
+
+  --mu-elevation-1: 0 1px 2px rgb(0 0 0 / 60%), 0 1px 3px 1px rgb(0 0 0 / 30%);
+  --mu-elevation-2: 0 1px 2px rgb(0 0 0 / 60%), 0 2px 6px 2px rgb(0 0 0 / 30%);
+  --mu-elevation-3: 0 4px 8px 3px rgb(0 0 0 / 30%), 0 1px 3px rgb(0 0 0 / 60%);
+
+  --mu-tint-track: rgb(255 255 255 / 16%);
+  --mu-tint-glass: rgb(255 255 255 / 10%);
+
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    @include dark-tokens;
+  }
+}
+
+:root[data-theme='dark'] {
+  @include dark-tokens;
+}
+
+:root[data-theme='light'] {
   color-scheme: light;
 }
 

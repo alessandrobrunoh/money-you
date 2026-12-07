@@ -28,7 +28,7 @@
 
   <!-- Aderenza al piano -->
   <mu-card tone="secondary" [radius]="32" [gap]="16" direction="row" align="center">
-    <mu-progress-ring [value]="adherence()" [size]="96" [thickness]="7.68" trackColor="#fff" ariaLabel="Aderenza al piano">
+    <mu-progress-ring [value]="adherence()" [size]="96" [thickness]="7.68" trackColor="var(--mu-tint-track)" ariaLabel="Aderenza al piano">
       <span class="ring-value">{{ adherenceValue() }}</span>
       <span class="mu-body-s mu-text-variant">/ 100</span>
     </mu-progress-ring>
@@ -61,7 +61,7 @@
   <mu-card [gap]="10">
     <h2 class="mu-title-m">Dal lordo al netto</h2>
     <span class="mu-body-s mu-text-variant">ultimi 12 mesi</span>
-    <mu-bar-list layout="stacked" [thickness]="8" trackColor="#fff" [gap]="10" [items]="grossToNet().items" ariaLabel="Dal lordo al netto" />
+    <mu-bar-list layout="stacked" [thickness]="8" trackColor="var(--mu-tint-track)" [gap]="10" [items]="grossToNet().items" ariaLabel="Dal lordo al netto" />
     <mu-callout tone="warning" icon="warning">{{ grossToNet().callout }}</mu-callout>
   </mu-card>
 
