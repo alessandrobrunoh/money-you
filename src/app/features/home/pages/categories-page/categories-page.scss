@@ -1,0 +1,34 @@
+:host {
+  display: flex;
+  flex-direction: column;
+}
+
+.intro,
+.status,
+.sheet-text {
+  margin: 0;
+}
+
+.status {
+  padding: 8px 4px;
+}
+
+.actions {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: -8px;
+}
+
+.link {
+  align-self: flex-start;
+  padding: 4px;
+  color: var(--mu-primary);
+  font-weight: 600;
+}
+
+.move-to {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}

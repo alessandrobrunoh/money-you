@@ -19,8 +19,7 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import type { MuTone } from '../../../../shared/ui/tone/tone';
-import { categoryShape, currentMonth, monthName, pctLabel } from '../../data/plan-view';
+import { categoryColor, categoryShape, currentMonth, monthName, pctLabel } from '../../data/plan-view';
 import {
   PlansApi,
   currentRunResource,
@@ -31,8 +30,6 @@ import {
 import { RebalanceMoveDto, RebalancePreviewDto, RunDto, RunItemDto } from '../../data/plans.dto';
 
 type RebalanceMode = 'buy' | 'sell';
-
-const TONES: MuTone[] = ['primary', 'inverse', 'tertiary', 'secondary'];
 
 interface RebalanceAction {
   id: string;
@@ -144,9 +141,9 @@ export class RebalancePage {
   protected readonly platforms = computed(() => {
     const p = this.preview();
     if (!p) return [];
-    const keys = new Map(p.categories.map((c, i) => [c.categoryId, { key: c.key, index: i }]));
+    const cats = new Map(p.categories.map((c, i) => [c.categoryId, { color: c.color, index: i }]));
     return p.moves.map((m, i) => {
-      const cat = keys.get(m.categoryId);
+      const cat = cats.get(m.categoryId);
       const amount = m.side === 'buy' ? m.amount : -m.amount;
       const action: RebalanceAction = {
         id: `${m.categoryId}:${m.side}`,
@@ -158,8 +155,9 @@ export class RebalancePage {
         id: action.id,
         name: m.label,
         initials: m.label.charAt(0).toUpperCase(),
-        shape: categoryShape(cat?.key ?? '', cat?.index ?? i),
-        tone: TONES[i % TONES.length],
+        shape: categoryShape(cat?.index ?? i),
+        // soft category colour: readable initials whatever colour the user picked
+        color: `color-mix(in srgb, ${categoryColor(cat?.color)} 35%, var(--mu-surface-container-lowest))`,
         total: amount,
         actions: [action],
       };

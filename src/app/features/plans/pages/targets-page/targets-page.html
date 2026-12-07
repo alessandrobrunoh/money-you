@@ -15,7 +15,7 @@
 
   @for (g of groups(); track g.id) {
     @let value = values()[g.id] ?? 0;
-    <mu-card [radius]="28" [gap]="6" [class.secondary-slider]="g.key === 'trading'">
+    <mu-card [radius]="28" [gap]="6">
       <div class="group-head">
         <mu-shape [shape]="g.shape" [size]="28" [color]="g.color" aria-hidden="true" />
         <h2 class="mu-title-m">{{ g.label }}</h2>
@@ -41,6 +41,18 @@
       </div>
     </mu-card>
   }
+
+  <mu-list>
+    <a
+      mu-list-item
+      routerLink="/home/categories"
+      headline="Gestisci categorie"
+      supporting="Aggiungi, rinomina o cambia colore alle categorie"
+      chevron
+    >
+      <mu-list-icon leading icon="category" shape="square" />
+    </a>
+  </mu-list>
 
   <mu-card tone="secondary" [radius]="28" [gap]="6">
     <div class="tolerance-head">

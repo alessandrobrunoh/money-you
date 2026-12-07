@@ -38,22 +38,13 @@ export function pctLabel(v: number): string {
 }
 
 /** Category colour token from the API (`etf`) → CSS colour, as in `PortfolioStore`. */
-export function categoryColor(token: string | null | undefined): string {
-  return token ? `var(--mu-cat-${token})` : 'var(--mu-outline-variant)';
-}
+export { categoryColor } from '../../../core/data/category-colors';
 
-/** Shape drawn next to each portfolio category (4.5, 4.6). */
-const CATEGORY_SHAPE: Record<string, ShapeName> = {
-  liquidita: 'cookie',
-  'etf-core': 'square',
-  tematici: 'circle',
-  crypto: 'gem',
-  trading: 'leaf',
-};
 const SHAPES: ShapeName[] = ['cookie', 'square', 'circle', 'gem', 'leaf', 'flower'];
 
-export function categoryShape(key: string, index: number): ShapeName {
-  return CATEGORY_SHAPE[key] ?? SHAPES[index % SHAPES.length];
+/** Shape drawn next to each portfolio category (4.5, 4.6), by its place in the account's category order. */
+export function categoryShape(index: number): ShapeName {
+  return SHAPES[index % SHAPES.length];
 }
 
 export const KIND_LABEL: Record<PlanItemKind, string> = {

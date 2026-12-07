@@ -13,6 +13,8 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { api } from '../../../../core/api/api-client';
 import { errorMessage } from '../../../../core/api/api-error';
+import { CategoriesStore } from '../../../../core/data/categories-store';
+import { categoryColor } from '../../../../core/data/category-colors';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { Legend, LegendItem, LineChart, LineSeries, ProgressRing } from '../../../../shared/charts';
 import { EuroPipe, formatEuro, formatPercent } from '../../../../shared/format';
@@ -24,6 +26,7 @@ import { Button } from '../../../../shared/ui/button/button';
 import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
+import { CategorySheet } from '../../../../shared/ui/category-sheet/category-sheet';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
@@ -89,6 +92,9 @@ const TX_VIEW: Record<TxKind, { kind: EventKind; title: string; sign: 1 | -1 }> 
   tax: { kind: 'withdraw', title: 'Imposta', sign: -1 },
 };
 
+/** Menu value of "Nuova categoria…". */
+const NEW_CATEGORY = '__new__';
+
 const SOURCE_LABEL: Record<string, string> = {
   manual: 'manuale',
   sync: 'sincronizzato',
@@ -129,6 +135,7 @@ const RANGE_LABELS: Record<ChartRange, string> = {
     Button,
     BottomSheet,
     TextField,
+    CategorySheet,
   ],
   templateUrl: './position-detail-page.html',
   styleUrl: './position-detail-page.scss',
@@ -137,6 +144,7 @@ const RANGE_LABELS: Record<ChartRange, string> = {
 export class PositionDetailPage {
   private readonly positions = inject(PositionsApi);
   private readonly store = inject(PortfolioStore);
+  private readonly categoriesStore = inject(CategoriesStore);
   private readonly router = inject(Router);
 
   /** Route param `:id` (holding UUID). */
@@ -396,6 +404,31 @@ export class PositionDetailPage {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /* ───────── category ───────── */
+  private readonly categories = this.categoriesStore.categories;
+  protected readonly categoryItems = computed<MenuItem<string>[]>(() => [
+    ...this.categories().map((c) => ({ value: c.id, label: c.label })),
+    { value: NEW_CATEGORY, label: 'Nuova categoria…', icon: 'add' },
+  ]);
+  private readonly category = computed(() => {
+    const p = this.position();
+    return p ? (this.categories().find((c) => c.id === p.categoryId) ?? p.category) : null;
+  });
+  protected readonly categoryLabel = computed(() => this.category()?.label ?? 'Nessuna categoria');
+  protected readonly categoryCss = computed(() => categoryColor(this.category()?.color));
+  protected readonly newCategoryOpen = signal(false);
+
+  /** Moves the position to another category (a new one from the inline sheet included). */
+  protected async setCategory(id: string): Promise<void> {
+    if (id === NEW_CATEGORY) {
+      this.newCategoryOpen.set(true);
+      return;
+    }
+    const p = this.position();
+    if (!p || id === p.categoryId) return;
+    if (await this.run(() => this.positions.updateHolding(p.id, { categoryId: id }))) this.reload();
   }
 
   /* ───────── more menu ───────── */

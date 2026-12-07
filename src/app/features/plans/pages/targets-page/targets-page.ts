@@ -10,6 +10,9 @@ import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
+import { List } from '../../../../shared/ui/list/list';
+import { ListIcon } from '../../../../shared/ui/list/list-icon';
+import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Page } from '../../../../shared/ui/page/page';
 import { Shape } from '../../../../shared/ui/shape/shape';
 import { Slider } from '../../../../shared/ui/slider/slider';
@@ -38,6 +41,9 @@ const TOLERANCE = { max: 5, step: 0.5 };
     Callout,
     Card,
     IconButton,
+    List,
+    ListIcon,
+    ListItem,
     Page,
     Shape,
     Slider,
@@ -66,7 +72,7 @@ export class TargetsPage {
       id: c.categoryId,
       key: c.key,
       label: c.label,
-      shape: categoryShape(c.key, i),
+      shape: categoryShape(i),
       color: categoryColor(c.color),
       sliderLabel: `Oggi ${pctLabel(c.weightPct)} del patrimonio`,
     })),

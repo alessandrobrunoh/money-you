@@ -60,7 +60,7 @@
     [label]="manual() ? 'Si trova su' : 'Comprato su'"
     (itemSelect)="venueId.set($event.value)"
   />
-  <mu-menu #categoryMenu [items]="categoryItems()" [selected]="categoryId()" label="Categoria" (itemSelect)="categoryId.set($event.value)" />
+  <mu-menu #categoryMenu [items]="categoryItems()" [selected]="categoryId()" label="Categoria" (itemSelect)="pickCategory($event.value)" />
 
   @if (manual()) {
     <mu-button-group label="Tipo di posizione" [options]="manualOptions" [(value)]="manualKind" />
@@ -115,3 +115,5 @@
 <mu-bottom-actions>
   <button mu-button size="l" full icon="check" [disabled]="!valid() || saving()" (click)="save()">Salva posizione</button>
 </mu-bottom-actions>
+
+<mu-category-sheet [(open)]="newCategoryOpen" (saved)="onCategoryCreated($event)" />

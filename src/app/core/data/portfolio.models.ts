@@ -4,7 +4,7 @@ export interface CategoryAllocationDto {
   categoryId: string;
   key: string;
   label: string;
-  /** Color token name: `cash`, `etf`, `thematic`, `crypto`, `trading` → `var(--mu-cat-<color>)`. */
+  /** Color token chosen by the user; `categoryColor()` in `category-colors.ts` turns it into CSS. */
   color: string;
   value: number;
   weightPct: number;

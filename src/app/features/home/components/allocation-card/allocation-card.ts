@@ -19,8 +19,8 @@ interface DriftRow {
 }
 
 /**
- * 2.1 "Allocation Card": donut + legend of the five categories, rows for the categories out of
- * target and the agent's suggestion (dismissed by "Ignora" / "Applica pausa").
+ * 2.1 "Allocation Card": donut + legend of the account's categories, rows for the categories out of
+ * target, the agent's suggestion (dismissed by "Ignora" / "Applica pausa") and a link to manage the categories.
  */
 @Component({
   selector: 'mu-allocation-card',
@@ -62,6 +62,7 @@ interface DriftRow {
       @if (error()) {
         <p class="mu-body-s error" role="alert">{{ error() }}</p>
       }
+      <a mu-button="text" size="s" icon="category" class="manage" routerLink="/home/categories">Gestisci categorie</a>
     </mu-card>
   `,
   styles: `
@@ -82,6 +83,10 @@ interface DriftRow {
     .error {
       margin: 0;
       color: var(--mu-error);
+    }
+    .manage {
+      align-self: flex-start;
+      margin: -8px 0 -8px -12px;
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -17,6 +17,13 @@
   align-items: flex-start;
   gap: 4px;
   white-space: nowrap;
+
+  /* user-defined names can be long */
+  > span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 .compare {

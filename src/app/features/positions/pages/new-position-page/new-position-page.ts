@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSign
 import { Router } from '@angular/router';
 import { api } from '../../../../core/api/api-client';
 import { errorMessage } from '../../../../core/api/api-error';
+import { CategoriesStore, CategoryDto } from '../../../../core/data/categories-store';
 import { HoldingDto } from '../../../../core/data/portfolio.models';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { ProgressBar } from '../../../../shared/charts';
@@ -13,6 +14,7 @@ import { Button } from '../../../../shared/ui/button/button';
 import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
+import { CategorySheet } from '../../../../shared/ui/category-sheet/category-sheet';
 import { KeyValue } from '../../../../shared/ui/key-value/key-value';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
@@ -67,8 +69,8 @@ const NO_VENUE: Venue = {
 /** Italian financial transaction tax on Italian shares (not modelled by the backend's `domain/tax.rs`). */
 const TOBIN_TAX = 0.001;
 
-/** Category keys proposed by default for manual positions. */
-const MANUAL_CATEGORY: Record<ManualKind, string> = { cash: 'liquidita', deposit: 'liquidita', manual: 'altro' };
+/** Menu value of "Nuova categoria…". */
+const NEW_CATEGORY = '__new__';
 
 /** 3.6 Nuova posizione — last step: operation details and the computed cost of the trade. */
 @Component({
@@ -92,6 +94,7 @@ const MANUAL_CATEGORY: Record<ManualKind, string> = { cash: 'liquidita', deposit
     KeyValue,
     BottomActions,
     Button,
+    CategorySheet,
   ],
   templateUrl: './new-position-page.html',
   styleUrl: './new-position-page.scss',
@@ -101,6 +104,7 @@ export class NewPositionPage {
   private readonly router = inject(Router);
   private readonly positions = inject(PositionsApi);
   private readonly store = inject(PortfolioStore);
+  private readonly categoriesStore = inject(CategoriesStore);
 
   /** Query param `?instrument=<uuid>` from 3.5 / 3.4; without it the position is added by hand. */
   readonly instrumentId = input<string | undefined>(undefined, { alias: 'instrument' });
@@ -192,10 +196,11 @@ export class NewPositionPage {
 
   /* ───────── category (only when the catalogue gives none) ───────── */
 
-  private readonly categories = computed(() => this.store.summary()?.allocation.categories ?? []);
-  protected readonly categoryItems = computed<MenuItem<string>[]>(() =>
-    this.categories().map((c) => ({ value: c.categoryId, label: c.label })),
-  );
+  private readonly categories = this.categoriesStore.categories;
+  protected readonly categoryItems = computed<MenuItem<string>[]>(() => [
+    ...this.categories().map((c) => ({ value: c.id, label: c.label })),
+    { value: NEW_CATEGORY, label: 'Nuova categoria…', icon: 'add' },
+  ]);
 
   /** The instrument's default category exists in this account: the server picks it. */
   private readonly defaultCategory = computed(() => {
@@ -205,14 +210,50 @@ export class NewPositionPage {
 
   protected readonly needsCategory = computed(() => this.manual() || (!this.existing() && !this.defaultCategory()));
 
-  protected readonly categoryId = linkedSignal(() => {
+  /** Set once the user picks a category: later reloads of the list keep it. */
+  private readonly categoryPicked = signal(false);
+
+  /**
+   * Proposed category: the one most used by the account's positions of the same kind (cash, deposit, manual asset or
+   * this kind of instrument), else the first one.
+   */
+  private readonly suggestedCategory = computed(() => {
+    const kind = this.manual() ? this.manualKind() : 'security';
+    const instrumentKind = this.instrument()?.kind;
+    const counts = new Map<string, number>();
+    for (const h of this.store.holdings()) {
+      if (h.kind !== kind || (kind === 'security' && h.instrument?.kind !== instrumentKind)) continue;
+      counts.set(h.categoryId, (counts.get(h.categoryId) ?? 0) + 1);
+    }
     const cats = this.categories();
-    const key = this.manual() ? MANUAL_CATEGORY[this.manualKind()] : undefined;
-    return (key && cats.find((c) => c.key === key)?.categoryId) || cats[0]?.categoryId || '';
+    const best = [...counts].filter(([id]) => cats.some((c) => c.id === id)).sort((a, b) => b[1] - a[1])[0]?.[0];
+    return best ?? cats[0]?.id ?? '';
+  });
+
+  protected readonly categoryId = linkedSignal<string, string>({
+    source: this.suggestedCategory,
+    computation: (suggested, previous) =>
+      previous && this.categoryPicked() && this.categories().some((c) => c.id === previous.value) ? previous.value : suggested,
   });
   protected readonly categoryLabel = computed(
-    () => this.categories().find((c) => c.categoryId === this.categoryId())?.label ?? 'Scegli una categoria',
+    () => this.categories().find((c) => c.id === this.categoryId())?.label ?? 'Scegli una categoria',
   );
+
+  protected readonly newCategoryOpen = signal(false);
+
+  protected pickCategory(value: string): void {
+    if (value === NEW_CATEGORY) {
+      this.newCategoryOpen.set(true);
+      return;
+    }
+    this.categoryPicked.set(true);
+    this.categoryId.set(value);
+  }
+
+  protected onCategoryCreated(c: CategoryDto): void {
+    this.categoryPicked.set(true);
+    this.categoryId.set(c.id);
+  }
 
   /* ───────── operation + fields (security) ───────── */
   protected readonly operation = signal<Operation>('buy');

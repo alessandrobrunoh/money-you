@@ -63,6 +63,29 @@
     <mu-callout tone="secondary" variant="plain" icon="info">{{ blockedText() }}</mu-callout>
   }
 
+  @if (newPositions() > 0) {
+    <mu-list>
+      <button
+        mu-list-item
+        type="button"
+        [headline]="newCategoryLabel()"
+        [supporting]="newPositions() === 1 ? 'Per la nuova posizione' : 'Per le ' + newPositions() + ' nuove posizioni'"
+        chevron
+        (click)="newCategoryMenu.toggle()"
+      >
+        <mu-list-icon leading icon="category" shape="square" />
+        <span overline class="overline">Categoria</span>
+      </button>
+    </mu-list>
+    <mu-menu
+      #newCategoryMenu
+      [items]="newCategoryItems()"
+      [selected]="newCategoryId()"
+      label="Categoria delle nuove posizioni"
+      (itemSelect)="pickNewCategory($event.value)"
+    />
+  }
+
   <mu-card [radius]="28" [gap]="12">
     <span class="mu-title-m">Cosa cambia</span>
     <mu-list surface="lowest" [radius]="16">
@@ -104,6 +127,8 @@
   </button>
   <input #picker type="file" accept="image/*" hidden (change)="anotherScreenshot(picker)" />
 </mu-bottom-actions>
+
+<mu-category-sheet [(open)]="categorySheetOpen" (saved)="newCategoryId.set($event.id)" />
 
 <mu-bottom-sheet [(open)]="sheetOpen" [title]="'Correggi ' + (editing()?.name ?? '')">
   <p class="mu-body-m mu-text-variant sheet-text">{{ sheetText() }}</p>

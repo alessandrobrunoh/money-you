@@ -77,11 +77,6 @@
   color: var(--mu-primary);
 }
 
-/* 4.5 Trading slider is drawn in secondary */
-.secondary-slider mu-slider {
-  --mu-primary: var(--mu-secondary);
-}
-
 .tolerance-head {
   display: flex;
   align-items: flex-start;

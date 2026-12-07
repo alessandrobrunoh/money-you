@@ -36,7 +36,8 @@ import { SuggestionDto } from '../../data/home.dto';
 import { SuggestionsApi, appliedLabel, applyLabel } from '../../data/suggestions-api';
 
 const EMPTY_CATEGORY: AssetCategory = {
-  id: 'liquidita',
+  id: '',
+  categoryId: '',
   label: '',
   color: 'var(--mu-outline)',
   value: 0,
@@ -81,8 +82,8 @@ export class AllocationDetailPage {
   private readonly suggestions = inject(SuggestionsApi);
   private readonly router = inject(Router);
 
-  /** Route param `:category`: the category key (`liquidita`, `etf-core`…), bound by the router. */
-  readonly category = input<string>('liquidita');
+  /** Route param `:category`: the category key (`liquidita`, `etf-core`… or one the user created). */
+  readonly category = input<string>('');
 
   protected readonly cat = computed<AssetCategory>(
     () => this.portfolio.category(this.category()) ?? this.portfolio.categories()[0] ?? EMPTY_CATEGORY,
@@ -94,6 +95,7 @@ export class AllocationDetailPage {
   );
 
   protected readonly menuItems: MenuItem<string>[] = [
+    { value: '/home/categories', label: 'Gestisci categorie', icon: 'category' },
     { value: '/plans/targets', label: 'Modifica target', icon: 'tune' },
     { value: '/plans/rebalance', label: 'Ribilancia', icon: 'balance' },
     { value: '/positions', label: 'Tutte le posizioni', icon: 'account_balance_wallet' },

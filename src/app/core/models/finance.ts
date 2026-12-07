@@ -1,11 +1,18 @@
 /** Domain models shared across features. Feature-specific models live in each feature's `data/` folder. */
 
-export type CategoryId = 'liquidita' | 'etf-core' | 'tematici' | 'crypto' | 'trading';
+/**
+ * Key of an asset category (`liquidita`, `etf-core`… for the defaults of a new account). Categories are defined per
+ * account by the user (`/accounts/{id}/categories`), so any slug is possible.
+ */
+export type CategoryId = string;
 
 export interface AssetCategory {
+  /** Category key, used in URLs (`/home/allocation/:key`). */
   id: CategoryId;
+  /** Category UUID (holdings, plan targets). */
+  categoryId: string;
   label: string;
-  /** CSS colour (a `var(--mu-cat-…)` token). */
+  /** CSS colour (see `core/data/category-colors.ts`). */
   color: string;
   value: number;
   /** Current share of the portfolio, in percent. */

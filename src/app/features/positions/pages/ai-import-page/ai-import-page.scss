@@ -64,3 +64,12 @@
 .sheet-text {
   margin: 0;
 }
+
+.overline {
+  font-size: 11px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--mu-primary);
+}

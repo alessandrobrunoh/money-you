@@ -1,0 +1,148 @@
+<mu-top-app-bar variant="large" titleSize="m" title="Categorie" [subtitle]="subtitle()" />
+
+<mu-page [gap]="12" [fab]="canWrite()">
+  <p class="intro mu-body-m mu-text-variant">
+    Le categorie raggruppano le tue posizioni nell'allocazione, nei target del piano e nel ribilanciamento. Dai loro i
+    nomi che preferisci, cambia i colori o aggiungine di nuove.
+  </p>
+
+  @if (loadError(); as err) {
+    <mu-callout tone="error" icon="error" role="alert">
+      {{ err }}
+      <ng-container actions><button mu-button="text" type="button" (click)="store.reload()">Riprova</button></ng-container>
+    </mu-callout>
+  } @else if (store.loading()) {
+    <p class="status mu-body-m mu-text-variant" role="status">Caricamento delle categorie…</p>
+  }
+
+  @if (!canWrite() && store.loaded()) {
+    <mu-callout tone="secondary" variant="plain" icon="visibility">
+      Hai accesso in sola lettura a questo conto: puoi vedere le categorie ma non modificarle.
+    </mu-callout>
+  }
+
+  @if (error(); as err) {
+    <mu-callout tone="error" icon="error" role="alert">{{ err }}</mu-callout>
+  }
+
+  @if (rows().length) {
+    <mu-list aria-label="Categorie del conto">
+      @for (r of rows(); track r.category.id) {
+        <mu-list-item [headline]="r.category.label" [supporting]="r.supporting">
+          <mu-list-icon leading shape="bar" [color]="r.color" />
+          @if (canWrite()) {
+            <span trailing class="actions">
+              <button
+                mu-icon-button
+                type="button"
+                icon="arrow_upward"
+                [size]="40"
+                [label]="'Sposta ' + r.category.label + ' più in alto'"
+                [disabled]="r.first || moving()"
+                (click)="move(r, -1)"
+              ></button>
+              <button
+                mu-icon-button
+                type="button"
+                icon="arrow_downward"
+                [size]="40"
+                [label]="'Sposta ' + r.category.label + ' più in basso'"
+                [disabled]="r.last || moving()"
+                (click)="move(r, 1)"
+              ></button>
+              <button
+                mu-icon-button
+                type="button"
+                icon="more_vert"
+                [size]="40"
+                [label]="'Altre azioni per ' + r.category.label"
+                (click)="rowMenuRef.toggle()"
+              ></button>
+              <mu-menu
+                #rowMenuRef
+                [items]="rowMenu"
+                align="end"
+                [label]="'Azioni per ' + r.category.label"
+                (itemSelect)="onRowMenu($event.value, r)"
+              />
+            </span>
+          }
+        </mu-list-item>
+      }
+    </mu-list>
+  } @else if (store.loaded()) {
+    <mu-callout tone="secondary" icon="category" title="Nessuna categoria">
+      Crea la prima categoria per raggruppare le tue posizioni.
+    </mu-callout>
+  }
+
+  @if (canWrite() && store.loaded()) {
+    <a class="link mu-body-s" routerLink="/plans/targets">Imposta quanto vuoi in ogni categoria nei Target del piano</a>
+  }
+</mu-page>
+
+@if (canWrite()) {
+  <button mu-fab type="button" icon="add" label="Nuova categoria" float="bottom" (click)="create()"></button>
+}
+
+<mu-category-sheet [(open)]="sheetOpen" [category]="editing()" />
+
+<mu-bottom-sheet [(open)]="deleteOpen" [title]="'Eliminare ' + (deleting()?.category?.label ?? '') + '?'">
+  @let d = deleting();
+  @if (d) {
+    @if (lastOne()) {
+      <p class="sheet-text mu-body-m mu-text-variant">
+        È la tua unica categoria: ogni posizione deve averne una. Creane un'altra prima di eliminare questa.
+      </p>
+    } @else if (usedBy() === null) {
+      <p class="sheet-text mu-body-m mu-text-variant" role="status">Controllo se un piano usa questa categoria…</p>
+    } @else if (usedBy()!.length) {
+      <p class="sheet-text mu-body-m mu-text-variant">
+        Non si può eliminare: {{ usedBy()!.length === 1 ? 'il piano' : 'i piani' }} {{ usedBy()!.join(', ') }}
+        {{ usedBy()!.length === 1 ? 'le assegna' : 'le assegnano' }} un target. I piani salvati, anche quelli archiviati,
+        restano come storico. Puoi rinominarla o cambiarle colore.
+      </p>
+    } @else if (d.positions > 0) {
+      <p class="sheet-text mu-body-m mu-text-variant">
+        {{ d.category.label }} contiene {{ d.positions === 1 ? '1 posizione' : d.positions + ' posizioni' }}. Scegli dove
+        spostarle: poi la categoria viene eliminata. Valori e storico delle posizioni non cambiano.
+      </p>
+      <div class="move-to">
+        <span class="mu-title-s">Sposta in</span>
+        <mu-select label="Categoria di destinazione" [options]="targets()" [(value)]="moveTo" />
+      </div>
+    } @else {
+      <p class="sheet-text mu-body-m mu-text-variant">
+        {{ d.category.label }} non ha posizioni aperte: sparisce dall'allocazione e dai target. Le posizioni chiuse con
+        questa categoria restano nello storico: in quel caso non si può eliminare.
+      </p>
+    }
+
+    @if (deleteError(); as e) {
+      <mu-callout tone="error" variant="plain" icon="error" role="alert">{{ e.message }}</mu-callout>
+      @if (e.hint) {
+        <p class="sheet-text mu-body-s mu-text-variant">{{ e.hint }}</p>
+      }
+    }
+  }
+  <ng-container actions>
+    @if (lastOne() || usedBy()?.length || deleteError()) {
+      <button mu-button="outlined" size="m" type="button" (click)="deleteOpen.set(false)">Chiudi</button>
+      @if (!lastOne()) {
+        <button mu-button size="m" type="button" icon="edit" (click)="renameInstead()">Rinomina</button>
+      }
+    } @else {
+      <button mu-button="outlined" size="m" type="button" (click)="deleteOpen.set(false)">Annulla</button>
+      <button
+        mu-button="danger"
+        size="m"
+        type="button"
+        icon="delete"
+        [disabled]="deleteBusy() || usedBy() === null || (!!d && d.positions > 0 && !moveTo())"
+        (click)="confirmDelete()"
+      >
+        {{ deleteBusy() ? 'Elimino…' : d && d.positions > 0 ? 'Sposta ed elimina' : 'Elimina' }}
+      </button>
+    }
+  </ng-container>
+</mu-bottom-sheet>

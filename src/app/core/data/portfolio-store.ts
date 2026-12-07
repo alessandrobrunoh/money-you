@@ -3,6 +3,7 @@ import { Injectable, computed, inject } from '@angular/core';
 import { api } from '../api/api-client';
 import { SessionService } from '../auth/session';
 import { AssetCategory, CategoryId } from '../models/finance';
+import { categoryColor } from './category-colors';
 import { HistoryDto, HoldingDto, PortfolioSummaryDto } from './portfolio.models';
 
 /**
@@ -58,9 +59,10 @@ export class PortfolioStore {
     const counts = new Map<string, number>();
     for (const h of this.holdings()) counts.set(h.categoryId, (counts.get(h.categoryId) ?? 0) + 1);
     return (this.summary()?.allocation.categories ?? []).map((c) => ({
-      id: c.key as CategoryId,
+      id: c.key,
+      categoryId: c.categoryId,
       label: c.label,
-      color: `var(--mu-cat-${c.color})`,
+      color: categoryColor(c.color),
       value: c.value,
       actualPct: c.weightPct,
       targetPct: c.targetPct ?? 0,

@@ -75,6 +75,35 @@
       </span>
     </mu-card>
 
+    <mu-list>
+      @if (canWrite()) {
+        <button
+          mu-list-item
+          type="button"
+          [headline]="categoryLabel()"
+          supporting="Il gruppo dell'allocazione in cui conta"
+          chevron
+          [disabled]="busy()"
+          (click)="categoryMenu.toggle()"
+        >
+          <mu-list-icon leading shape="bar" [color]="categoryCss()" />
+          <span overline class="overline">Categoria</span>
+        </button>
+      } @else {
+        <mu-list-item [headline]="categoryLabel()">
+          <mu-list-icon leading shape="bar" [color]="categoryCss()" />
+          <span overline class="overline">Categoria</span>
+        </mu-list-item>
+      }
+    </mu-list>
+    <mu-menu
+      #categoryMenu
+      [items]="categoryItems()"
+      [selected]="p.categoryId"
+      label="Categoria"
+      (itemSelect)="setCategory($event.value)"
+    />
+
     <mu-section-header title="Storico inserimenti" />
     <mu-list>
       @for (e of events(); track e.id) {
@@ -148,6 +177,8 @@
       <button mu-button size="m" [disabled]="!(movementAmount() > 0) || busy()" (click)="saveMovement()">Salva</button>
     </ng-container>
   </mu-bottom-sheet>
+
+  <mu-category-sheet [(open)]="newCategoryOpen" (saved)="setCategory($event.id)" />
 
   <mu-bottom-sheet [(open)]="deleteOpen" title="Elimina posizione">
     <p class="mu-body-m mu-text-variant sheet-text">

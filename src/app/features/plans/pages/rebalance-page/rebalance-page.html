@@ -52,7 +52,14 @@
   @for (p of platforms(); track p.id) {
     <mu-card [radius]="28" [gap]="10">
       <div class="platform-head">
-        <mu-avatar [initials]="p.initials" [label]="p.name" [shape]="p.shape" [tone]="p.tone" filled [size]="36" />
+        <mu-avatar
+          [initials]="p.initials"
+          [label]="p.name"
+          [shape]="p.shape"
+          [color]="p.color"
+          contentColor="var(--mu-on-surface)"
+          [size]="36"
+        />
         <h2 class="mu-title-m">{{ p.name }}</h2>
         <span class="platform-total">{{ p.total | euro }}</span>
       </div>

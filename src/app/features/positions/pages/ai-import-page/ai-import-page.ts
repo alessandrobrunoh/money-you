@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { ApiError, errorMessage } from '../../../../core/api/api-error';
+import { CategoriesStore } from '../../../../core/data/categories-store';
 import { HoldingDto } from '../../../../core/data/portfolio.models';
 import { ProgressRing } from '../../../../shared/charts';
 import { formatEuro } from '../../../../shared/format';
@@ -10,12 +11,14 @@ import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
+import { CategorySheet } from '../../../../shared/ui/category-sheet/category-sheet';
 import { Checkbox } from '../../../../shared/ui/checkbox/checkbox';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
+import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
@@ -78,6 +81,9 @@ const TX_LABEL: Partial<Record<TxKind, string>> = {
 };
 /** Operations that need a quantity (a security changes size). */
 const TRADES: readonly TxKind[] = ['buy', 'pac', 'sell', 'gift'];
+/** Menu value of "Nuova categoria…". */
+const NEW_CATEGORY = '__new__';
+
 /** Sign of an operation on the platform total. */
 const SIGN: Partial<Record<TxKind, number>> = { buy: 1, pac: 1, gift: 1, deposit: 1, sell: -1, withdrawal: -1, fee: -1, tax: -1 };
 
@@ -167,6 +173,8 @@ function csvRow(row: ImportDto['rows'][number], holdings: HoldingDto[]): ReviewR
     Button,
     BottomSheet,
     TextField,
+    Menu,
+    CategorySheet,
   ],
   templateUrl: './ai-import-page.html',
   styleUrl: './ai-import-page.scss',
@@ -175,6 +183,7 @@ function csvRow(row: ImportDto['rows'][number], holdings: HoldingDto[]): ReviewR
 export class AiImportPage {
   private readonly router = inject(Router);
   private readonly positions = inject(PositionsApi);
+  private readonly categories = inject(CategoriesStore);
 
   /** `?platform=<id>`: the platform a CSV is imported to (from 3.1 Collegamenti). */
   readonly platformId = input<string | undefined>(undefined, { alias: 'platform' });
@@ -241,6 +250,29 @@ export class AiImportPage {
   }
 
   protected readonly selectedCount = computed(() => this.rows().filter((r) => r.included).length);
+
+  /* ───────── category of the positions the screenshot creates ───────── */
+
+  /** Screenshot rows that open a new position (a CSV import cannot choose it: the server uses the instrument's). */
+  protected readonly newPositions = computed(() =>
+    this.isCsv() ? 0 : this.rows().filter((r) => r.included && !r.holdingId && !r.blocked).length,
+  );
+  /** `''` = the instrument's default category. */
+  protected readonly newCategoryId = signal('');
+  protected readonly newCategoryItems = computed<MenuItem<string>[]>(() => [
+    { value: '', label: 'Automatica', meta: 'Quella dello strumento' },
+    ...this.categories.categories().map((c) => ({ value: c.id, label: c.label })),
+    { value: NEW_CATEGORY, label: 'Nuova categoria…', icon: 'add' },
+  ]);
+  protected readonly newCategoryLabel = computed(
+    () => this.categories.categories().find((c) => c.id === this.newCategoryId())?.label ?? 'Automatica, dallo strumento',
+  );
+  protected readonly categorySheetOpen = signal(false);
+
+  protected pickNewCategory(value: string): void {
+    if (value === NEW_CATEGORY) this.categorySheetOpen.set(true);
+    else this.newCategoryId.set(value);
+  }
 
   protected readonly saveLabel = computed(() => {
     const n = this.selectedCount();
@@ -433,9 +465,10 @@ export class AiImportPage {
       const delta = r.quantity - r.previousQuantity;
       const qty = Math.abs(delta);
       const price = r.quantity > 0 ? r.value / r.quantity : 0;
-      const target = r.holdingId
+      const categoryId = this.newCategoryId() || undefined;
+      const target: ImportRowInput['parsed'] = r.holdingId
         ? { holdingId: r.holdingId }
-        : { instrumentId: (await this.positions.findByTicker(r.unit))?.id, name: r.name };
+        : { instrumentId: (await this.positions.findByTicker(r.unit))?.id, name: r.name, categoryId };
       if (!target.holdingId && !target.instrumentId) throw new Error(`${r.name} non è nel catalogo strumenti.`);
       rows.push({
         raw: { text: `${formatQty(r.quantity)} ${r.unit}`, value: r.value },

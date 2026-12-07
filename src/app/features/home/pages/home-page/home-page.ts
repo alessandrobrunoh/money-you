@@ -83,9 +83,10 @@ export class HomePage {
     }));
   });
 
-  protected readonly allocationLink = computed(
-    () => `/home/allocation/${this.portfolio.outOfTarget()[0]?.id ?? this.portfolio.categories()[0]?.id ?? 'liquidita'}`,
-  );
+  protected readonly allocationLink = computed(() => {
+    const key = this.portfolio.outOfTarget()[0]?.id ?? this.portfolio.categories()[0]?.id;
+    return key ? `/home/allocation/${key}` : '/home/categories';
+  });
 
   // ----- Agent suggestion under the out-of-target rows -----
   protected readonly suggestion = this.suggestions.allocation;
