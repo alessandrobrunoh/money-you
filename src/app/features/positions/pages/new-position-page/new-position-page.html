@@ -23,7 +23,7 @@
     </mu-card>
   } @else if (instrument(); as i) {
     <mu-card tone="primary" [radius]="32" [gap]="12">
-      <mu-media [title]="i.name" [subtitle]="caption()" titleSize="m">
+      <mu-media class="mu-selectable" [title]="i.name" [subtitle]="caption()" titleSize="m">
         <mu-avatar leading [initials]="initials()" shape="cookie" tone="primary" filled [size]="52" [fontSize]="16" />
       </mu-media>
       <mu-callout tone="glass" size="s" icon="stars">{{ aiNote() }}</mu-callout>

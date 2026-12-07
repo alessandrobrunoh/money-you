@@ -198,6 +198,12 @@ export class PositionDetailPage {
     const p = this.position();
     return p ? holdingHeroLine(p) : '';
   });
+  /** "ISIN IE00BK5BQT80 · VWCE": selectable, to copy it into a broker's search. */
+  protected readonly identifier = computed(() => {
+    const i = this.position()?.instrument;
+    if (!i) return '';
+    return [i.isin ? `ISIN ${i.isin}` : '', i.ticker].filter(Boolean).join(' · ');
+  });
   protected readonly isCash = computed(() => this.position()?.kind === 'cash');
   protected readonly isSecurity = computed(() => this.position()?.kind === 'security');
 

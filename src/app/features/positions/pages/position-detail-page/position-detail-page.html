@@ -18,7 +18,10 @@
 
   <mu-page [gap]="14">
     <mu-card tone="primary" [radius]="36" [padding]="22" [gap]="8">
-      <span class="mu-body-s">{{ heroLine() }}</span>
+      <span class="mu-body-s mu-selectable">{{ heroLine() }}</span>
+      @if (identifier(); as id) {
+        <span class="mu-label-m mu-selectable identifier">{{ id }}</span>
+      }
       <mu-amount [value]="value()" size="xl" decimals="inline" />
       <div class="gain-row">
         <mu-badge

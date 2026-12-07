@@ -16,6 +16,7 @@ import { CategoriesStore, CategoryDto } from '../../../core/data/categories-stor
 import { CATEGORY_COLORS, categoryColor, nextCategoryColor } from '../../../core/data/category-colors';
 import { BottomSheet } from '../bottom-sheet/bottom-sheet';
 import { Button } from '../button/button';
+import { Snackbar } from '../snackbar/snackbar';
 import { TextField } from '../text-field/text-field';
 
 /** Longest name the server accepts. */
@@ -147,6 +148,7 @@ const LABEL_MAX = 60;
 })
 export class CategorySheet {
   private readonly store = inject(CategoriesStore);
+  private readonly snackbar = inject(Snackbar);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   /** Open state (two-way bindable). */
@@ -202,6 +204,7 @@ export class CategorySheet {
         : await this.store.create(this.name(), this.color());
       this.saved.emit(saved);
       this.open.set(false);
+      this.snackbar.show(c ? `Categoria ${saved.label} aggiornata` : `Categoria ${saved.label} creata`);
     } catch (err) {
       this.error.set(errorMessage(err));
     } finally {

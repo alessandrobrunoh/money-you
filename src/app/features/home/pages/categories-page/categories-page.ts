@@ -17,6 +17,7 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { Select } from '../../../../shared/ui/select/select';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 
 interface CategoryRow {
@@ -66,6 +67,7 @@ const ROW_MENU: MenuItem<RowAction>[] = [
 export class CategoriesPage {
   protected readonly store = inject(CategoriesStore);
   private readonly portfolio = inject(PortfolioStore);
+  private readonly snackbar = inject(Snackbar);
 
   protected readonly canWrite = this.store.canWrite;
   protected readonly rowMenu = ROW_MENU;
@@ -181,12 +183,19 @@ export class CategoriesPage {
     this.deleteBusy.set(true);
     this.deleteError.set(null);
     try {
+      let moved = 0;
+      const to = this.targets().find((t) => t.value === this.moveTo())?.label;
       if (row.positions > 0) {
         if (!this.moveTo()) return;
-        await this.store.movePositions(row.category.id, this.moveTo());
+        moved = await this.store.movePositions(row.category.id, this.moveTo());
       }
       await this.store.remove(row.category.id);
       this.deleteOpen.set(false);
+      this.snackbar.show(
+        moved && to
+          ? `${row.category.label} eliminata · ${moved === 1 ? '1 posizione spostata' : `${moved} posizioni spostate`} in ${to}`
+          : `${row.category.label} eliminata`,
+      );
     } catch (err) {
       this.deleteError.set({ message: errorMessage(err), hint: refusalHint(err) });
     } finally {
