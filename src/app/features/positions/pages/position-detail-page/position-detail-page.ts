@@ -456,7 +456,7 @@ export class PositionDetailPage {
       meta: p.custom ? 'Aggiunta da te' : (KIND_LABEL[p.kind] ?? ''),
     })),
     { value: NO_PLATFORM.id, label: 'Nessuna piattaforma', meta: 'A casa, in cassaforte, altrove' },
-    ...(this.canWrite() ? [{ value: NEW_PLATFORM, label: 'Aggiungi piattaforma…', icon: 'add' }] : []),
+    ...(this.positions.canManagePlatforms() ? [{ value: NEW_PLATFORM, label: 'Aggiungi piattaforma…', icon: 'add' }] : []),
   ]);
   protected readonly platformLabel = computed(() => this.position()?.platform?.name ?? 'Nessuna piattaforma');
   protected readonly platformMark = computed(() => {

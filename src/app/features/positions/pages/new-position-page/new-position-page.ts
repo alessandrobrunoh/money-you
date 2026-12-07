@@ -205,7 +205,7 @@ export class NewPositionPage {
   protected readonly venue = computed(() => this.venues().find((v) => v.id === this.venueId()) ?? null);
   protected readonly venueItems = computed<MenuItem<string>[]>(() => [
     ...this.venues().map((v) => ({ value: v.id, label: v.name, meta: v.detail })),
-    ...(this.canWrite() ? [{ value: NEW_PLATFORM, label: 'Aggiungi piattaforma…', icon: 'add' }] : []),
+    ...(this.positions.canManagePlatforms() ? [{ value: NEW_PLATFORM, label: 'Aggiungi piattaforma…', icon: 'add' }] : []),
   ]);
 
   protected readonly newPlatformOpen = signal(false);

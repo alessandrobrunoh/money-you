@@ -26,44 +26,48 @@
     </mu-list>
   }
 
-  @if (custom().length || (canWrite() && !hasCustom() && !query())) {
+  @if (custom().length || (canManage() && !hasCustom() && !query())) {
     <mu-section-header
       title="Le tue piattaforme"
       [count]="custom().length || undefined"
-      [action]="canWrite() ? 'Aggiungi' : ''"
+      [action]="canManage() ? 'Aggiungi' : ''"
       (actionClick)="add()"
     />
     <mu-list>
       @for (p of custom(); track p.id) {
         <mu-list-item [headline]="p.name" [supporting]="p.detail">
           <mu-platform-avatar leading [mark]="p.mark" [label]="p.name" />
-          @if (canWrite()) {
+          @if (canWrite() || canManage()) {
             <span trailing class="row-actions">
-              <button
-                mu-button="tonal"
-                size="s"
-                type="button"
-                [disabled]="busy() !== null"
-                [attr.aria-busy]="busy() === p.id"
-                (click)="connect(p)"
-              >
-                Collega
-              </button>
-              <button
-                mu-icon-button
-                type="button"
-                icon="more_vert"
-                [size]="40"
-                [label]="'Altre azioni per ' + p.name"
-                (click)="customMenuRef.toggle()"
-              ></button>
-              <mu-menu
-                #customMenuRef
-                [items]="customMenu"
-                align="end"
-                [label]="'Azioni per ' + p.name"
-                (itemSelect)="onCustomMenu($event.value, p)"
-              />
+              @if (canWrite()) {
+                <button
+                  mu-button="tonal"
+                  size="s"
+                  type="button"
+                  [disabled]="busy() !== null"
+                  [attr.aria-busy]="busy() === p.id"
+                  (click)="connect(p)"
+                >
+                  Collega
+                </button>
+              }
+              @if (canManage()) {
+                <button
+                  mu-icon-button
+                  type="button"
+                  icon="more_vert"
+                  [size]="40"
+                  [label]="'Altre azioni per ' + p.name"
+                  (click)="customMenuRef.toggle()"
+                ></button>
+                <mu-menu
+                  #customMenuRef
+                  [items]="customMenu"
+                  align="end"
+                  [label]="'Azioni per ' + p.name"
+                  (itemSelect)="onCustomMenu($event.value, p)"
+                />
+              }
             </span>
           }
         </mu-list-item>
@@ -105,7 +109,7 @@
     <p class="empty mu-body-m mu-text-variant" role="status">Nessun istituto trovato per “{{ query() }}”.</p>
   }
 
-  @if (canWrite()) {
+  @if (canManage()) {
     <button type="button" class="not-found" (click)="add()">
       <mu-list-icon icon="add" tone="primary" [size]="44" [iconSize]="22" />
       <span class="not-found-text">

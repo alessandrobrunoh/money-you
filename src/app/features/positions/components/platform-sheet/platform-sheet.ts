@@ -4,6 +4,7 @@ import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { RadioCard } from '../../../../shared/ui/radio/radio-card';
 import { RadioGroup } from '../../../../shared/ui/radio/radio-group';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { MU_TONES, MuTone } from '../../../../shared/ui/tone/tone';
 import { KIND_LABEL, PLATFORM_COLORS, PLATFORM_KIND_OPTIONS } from '../../data/platforms';
@@ -108,6 +109,7 @@ const NAME_MAX = 60;
 })
 export class PlatformSheet {
   private readonly api = inject(PositionsApi);
+  private readonly snackbar = inject(Snackbar);
 
   /** Open state (two-way bindable). */
   readonly open = model(false);
@@ -166,6 +168,7 @@ export class PlatformSheet {
       const saved = p ? await this.api.updatePlatform(p.id, body) : await this.api.createPlatform(body);
       this.saved.emit(saved);
       this.open.set(false);
+      this.snackbar.show(p ? `${saved.name} aggiornata` : `${saved.name} aggiunta alle tue piattaforme`);
     } catch (err) {
       this.error.set(errorMessage(err));
     } finally {

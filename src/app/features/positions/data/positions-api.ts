@@ -3,6 +3,7 @@ import { Injectable, computed, inject } from '@angular/core';
 import { ApiClient, api } from '../../../core/api/api-client';
 import { SessionService } from '../../../core/auth/session';
 import { HoldingDto } from '../../../core/data/portfolio.models';
+import { HouseholdStore } from '../../../core/data/household-store';
 import { PortfolioStore } from '../../../core/data/portfolio-store';
 import {
   ConnectionDto,
@@ -33,10 +34,20 @@ export class PositionsApi {
   private readonly session = inject(SessionService);
   private readonly client = inject(ApiClient);
   private readonly store = inject(PortfolioStore);
+  private readonly household = inject(HouseholdStore);
 
   readonly accountId = computed(() => (this.session.me() ? this.session.activeAccountId() : null));
   /** `portfolio.write`: record, edit and close positions, manage connections. */
   readonly canWrite = computed(() => this.session.can('portfolio.write'));
+  /**
+   * Adding, renaming and deleting platforms of your own is for adult members of the household: minors and external
+   * viewers get 403 `household.member`.
+   */
+  readonly canManagePlatforms = computed(() => {
+    const me = this.session.me();
+    if (!me || me.person.householdRole === 'external') return false;
+    return this.household.personRows().find((p) => p.isMe)?.kind !== 'minor';
+  });
 
   private readonly connectionsRes = httpResource<ConnectionDto[]>(() => {
     const id = this.accountId();

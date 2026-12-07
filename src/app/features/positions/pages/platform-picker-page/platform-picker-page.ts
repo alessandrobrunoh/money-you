@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { ApiError, errorMessage } from '../../../../core/api/api-error';
+import { errorMessage } from '../../../../core/api/api-error';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
@@ -13,6 +13,7 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { SearchBar } from '../../../../shared/ui/search-bar/search-bar';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
@@ -75,10 +76,13 @@ interface VisibleSection {
 export class PlatformPickerPage {
   private readonly positions = inject(PositionsApi);
   private readonly router = inject(Router);
+  private readonly snackbar = inject(Snackbar);
 
   protected readonly query = signal('');
   protected readonly filter = signal<CatalogFilter>('all');
   protected readonly canWrite = this.positions.canWrite;
+  /** Add, rename, delete platforms of your own (not minors or external viewers). */
+  protected readonly canManage = this.positions.canManagePlatforms;
 
   protected readonly filterOptions: ChipOption<CatalogFilter>[] = CATALOG_FILTERS.map(({ value, label }) => ({
     value,
@@ -162,12 +166,11 @@ export class PlatformPickerPage {
     }
   }
 
+  /** After adding: say what to do next (the sheet's snackbar only confirms). */
   protected onSaved(p: PlatformDto): void {
-    this.notice.set(
-      this.editing()
-        ? `${p.name} aggiornata.`
-        : `${p.name} aggiunta: toccala per collegarla, oppure sceglila quando registri una posizione.`,
-    );
+    if (!this.editing()) {
+      this.notice.set(`${p.name} è tra le tue piattaforme: collegala qui, oppure sceglila quando registri una posizione.`);
+    }
   }
 
   protected readonly deleteOpen = signal(false);
@@ -183,14 +186,10 @@ export class PlatformPickerPage {
     try {
       await this.positions.deletePlatform(p.id);
       this.deleteOpen.set(false);
-      this.notice.set(`${p.name} eliminata.`);
+      this.snackbar.show(`${p.name} eliminata`);
     } catch (err) {
-      const e = ApiError.from(err);
-      this.deleteError.set(
-        e.status === 409
-          ? `${errorMessage(e)} Sposta prima le posizioni su un'altra piattaforma e scollega ${p.name} da Collegamenti.`
-          : errorMessage(e),
-      );
+      // 409 says what still uses it ("… è ancora usata da 1 collegamento e 1 posizione"): shown as is.
+      this.deleteError.set(errorMessage(err));
     } finally {
       this.deleteBusy.set(false);
     }
