@@ -375,6 +375,7 @@ mod tests {
         EngineContext {
             now: Utc::now(),
             today: Utc::now().date_naive(),
+            tz: chrono_tz::Europe::Rome,
             person_name: "Mario Rossi".into(),
             person_role: "titolare".into(),
             people: people(),

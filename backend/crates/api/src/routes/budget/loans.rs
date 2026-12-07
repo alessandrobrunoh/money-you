@@ -1,11 +1,7 @@
 //! Loans (5.3): the contract terms are stored; residual, interest and schedule are always computed from them.
 
-use axum::{
-    Json, Router,
-    extract::{Path, State},
-    http::StatusCode,
-    routing::get,
-};
+use crate::extract::Path;
+use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 use entity::{loans, recurring_costs};
 use rust_decimal::Decimal;

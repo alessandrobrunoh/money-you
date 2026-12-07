@@ -7,9 +7,10 @@
 //! - Accepting needs a signed-in user whose email matches the invitation.
 //! - A share can be offered only by a sole holder (it changes their own share); existing shares are rescaled.
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{delete, get, post},
 };

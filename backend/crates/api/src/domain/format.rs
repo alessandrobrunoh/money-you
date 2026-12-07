@@ -48,10 +48,28 @@ pub fn pct(v: Decimal) -> String {
     format!("{}%", short(v))
 }
 
+/// A count with the Italian noun in the right number: `1 notizia`, `0 notizie`, `3 notizie`.
+pub fn count(n: usize, singular: &str, plural: &str) -> String {
+    format!("{n} {}", noun(n, singular, plural))
+}
+
+/// The noun (or any word that agrees with it) for a count: singular for exactly one, plural otherwise.
+pub fn noun<'a>(n: usize, singular: &'a str, plural: &'a str) -> &'a str {
+    if n == 1 { singular } else { plural }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rust_decimal::dec;
+
+    #[test]
+    fn italian_counts() {
+        assert_eq!(count(1, "notizia", "notizie"), "1 notizia");
+        assert_eq!(count(0, "notizia", "notizie"), "0 notizie");
+        assert_eq!(count(3, "posizione", "posizioni"), "3 posizioni");
+        assert_eq!(noun(1, "riga", "righe"), "riga");
+    }
 
     #[test]
     fn italian_separators() {

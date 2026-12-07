@@ -456,6 +456,7 @@ pub async fn engine_context(
     Ok(EngineContext {
         now,
         today: now.with_timezone(&household_tz(settings)).date_naive(),
+        tz: household_tz(settings),
         person_name: scope.hh.person.display_name.clone(),
         person_role,
         people: people.into_iter().map(|(_, p)| p).collect(),

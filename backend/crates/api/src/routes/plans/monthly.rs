@@ -5,9 +5,10 @@
 //! item's plan item ([`credits`]); both happen in the same DB transaction. Moving the item away from `done`
 //! reverses the transaction and takes the goal credits back.
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, patch, post},
 };

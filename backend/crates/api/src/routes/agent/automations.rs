@@ -1,8 +1,9 @@
 //! `/agent/automations`: rules the agent follows (7.1 list and switches, 7.11 creation, "Prova ora").
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, post},
 };

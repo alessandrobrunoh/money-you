@@ -161,6 +161,15 @@ async fn manual_run_records_steps_usage_and_a_rebalance_proposal() {
     let (status, detail) = mario.get(&format!("/agent/runs/{id}")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["steps"].as_array().unwrap().len(), steps.len());
+    // The run lasts at least as long as its steps add up to.
+    let steps_ms: i64 = steps.iter().map(|s| s["durationMs"].as_i64().unwrap()).sum();
+    assert!(detail["durationMs"].as_i64().unwrap() >= steps_ms, "{detail}");
+    // A malformed id names nothing: 404 with the usual error body, as for any unknown run.
+    let (status, body) = mario.get("/agent/runs/1014").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "not_found");
+    let (status, _) = mario.get(&format!("/accounts/{}/goals/not-a-uuid", mario.account_id)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let (_, list) = mario.get("/agent/runs?limit=5").await;
     assert_eq!(list[0]["id"], id);
 

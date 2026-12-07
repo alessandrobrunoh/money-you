@@ -1,8 +1,9 @@
 //! Expenses: what was spent, on which day, in which budget category (manual entries, imports or bank sync).
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, patch},
 };

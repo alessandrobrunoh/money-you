@@ -1,12 +1,8 @@
 //! `/agent/threads` (7.2): chat with the agent. Threads are private to the person who opened them: anyone else,
 //! household members included, gets 404.
 
-use axum::{
-    Json, Router,
-    extract::{Path, State},
-    http::StatusCode,
-    routing::get,
-};
+use crate::extract::Path;
+use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use chrono::{DateTime, FixedOffset, Utc};
 use entity::{chat_messages, chat_threads};
 use rust_decimal::Decimal;

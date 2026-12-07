@@ -10,6 +10,7 @@
 use std::{future::Future, pin::Pin};
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rust_decimal::{Decimal, RoundingStrategy, dec};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -19,7 +20,10 @@ use super::{
     parse,
     rules::{ActionSpec, NotifyChannel, NotifySpec, TriggerSpec},
 };
-use crate::config::Config;
+use crate::{
+    config::Config,
+    domain::format::{count, noun},
+};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -149,6 +153,8 @@ pub struct EngineContext {
     pub now: DateTime<Utc>,
     /// Today in the household's time zone.
     pub today: NaiveDate,
+    /// The household's time zone (`agent_settings.timezone`): times written in text use it.
+    pub tz: Tz,
     pub person_name: String,
     /// The caller's role label (on the account when there is one).
     pub person_role: String,
@@ -372,17 +378,23 @@ pub(super) fn mock_run(req: &RunRequest) -> RunOutcome {
     // 1. Portfolio
     match &ctx.portfolio {
         Some(p) => {
+            let positions = count(p.holdings.len(), "posizione", "posizioni");
             let detail = if p.show_amounts {
-                format!("{} posizioni in «{}», totale {}", p.holdings.len(), p.account_name, fmt_eur(p.total))
+                format!("{positions} in «{}», totale {}", p.account_name, fmt_eur(p.total))
             } else {
-                format!("{} posizioni in «{}» (importi non visibili)", p.holdings.len(), p.account_name)
+                format!("{positions} in «{}» (importi non visibili)", p.account_name)
             };
             steps.push(step("Ha letto il portafoglio", detail, 120 + 15 * p.holdings.len() as i32));
             if p.show_amounts {
                 kpis.push(json!({ "label": "Patrimonio", "value": fmt_eur(p.total) }));
             }
             let quotes = match p.quotes_as_of {
-                Some(at) => format!("{} quotazioni, aggiornate al {}", p.quotes, at.format("%d/%m/%Y %H:%M")),
+                Some(at) => format!(
+                    "{}, {} al {}",
+                    count(p.quotes, "quotazione", "quotazioni"),
+                    noun(p.quotes, "aggiornata", "aggiornate"),
+                    at.with_timezone(&ctx.tz).format("%d/%m/%Y %H:%M")
+                ),
                 None => "Nessuna quotazione: uso il prezzo medio di carico".into(),
             };
             steps.push(step("Ha letto i prezzi", quotes, 300 + 40 * p.quotes as i32));
@@ -587,7 +599,7 @@ fn report_draft(
     kpis: Vec<Value>,
     off: &[&CategorySnapshot],
 ) -> (ReportDraft, Option<PredictionDraft>) {
-    let today = ctx.now.date_naive();
+    let today = ctx.today;
     let (title, start, end) = match kind {
         "weekly" => {
             let start = today - Duration::days(today.weekday().num_days_from_monday() as i64);
@@ -988,6 +1000,7 @@ mod tests {
         let ctx = EngineContext {
             now: Utc::now(),
             today: Utc::now().date_naive(),
+            tz: chrono_tz::Europe::Rome,
             person_name: "Mario".into(),
             person_role: "titolare".into(),
             people: vec![],

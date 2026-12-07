@@ -2,9 +2,10 @@
 
 use std::collections::HashSet;
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     routing::{get, post},
 };
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};

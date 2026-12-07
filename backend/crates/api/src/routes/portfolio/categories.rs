@@ -1,8 +1,9 @@
 //! Asset categories of an account (the allocation buckets plans set targets on).
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, patch},
 };

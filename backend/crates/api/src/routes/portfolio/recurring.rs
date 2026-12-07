@@ -1,9 +1,10 @@
 //! PAC (piani di accumulo): a monthly amount on an instrument, on a day of the month. Recording the actual buys
 //! is a `pac` transaction; this only describes the schedule.
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, patch},
 };

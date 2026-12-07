@@ -16,6 +16,7 @@ pub mod authz;
 pub mod config;
 pub mod domain;
 pub mod error;
+pub mod extract;
 pub mod jobs;
 pub mod mail;
 pub mod openapi;

@@ -99,7 +99,9 @@ mandano anche un'email di avviso.
 - Errori: `{ "error": { "code", "message", "details?" } }` con 400 `bad_request`, 401 `unauthorized`,
   403 `forbidden` (il messaggio è la chiave del permesso mancante, es. `plan.approve`, oppure
   `strong_auth_required`), 404 `not_found`, 409 `conflict` (stato non valido), 422 `validation_failed`,
-  429 `too_many_requests` (solo auth, vedi sopra).
+  429 `too_many_requests` (solo auth, vedi sopra). Un parametro di path che non si legge (un id che non è un UUID,
+  come `/agent/runs/1014`) non indica nulla che esista e risponde 404 `not_found` come un id sconosciuto
+  (estrattore `crate::extract::Path`).
 - Una scrittura applicata subito risponde 200/201; se servono altre firme risponde **202** con la richiesta di approvazione.
 - Ogni modifica rilevante per la famiglia scrive un evento in `audit_events` (persona, agente o sistema).
 - Il contratto è descritto in OpenAPI 3.1, generato dal codice con `utoipa`: `GET /api/v1/openapi.json` (documento)

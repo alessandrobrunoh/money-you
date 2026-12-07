@@ -8,9 +8,10 @@
 
 use std::collections::HashMap;
 
+use crate::extract::Path;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, post, put},
 };
