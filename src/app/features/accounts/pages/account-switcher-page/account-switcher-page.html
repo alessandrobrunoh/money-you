@@ -38,6 +38,26 @@
     <span class="family-total">{{ household.familyTotal() | euro }}</span>
   </button>
 
+  @if (!groups().length) {
+    @if (household.error()) {
+      <mu-callout tone="error" icon="error">
+        Non riusciamo a caricare i tuoi conti.
+        <ng-container actions>
+          <button mu-button="text" type="button" (click)="household.reload()">Riprova</button>
+        </ng-container>
+      </mu-callout>
+    } @else if (household.loading()) {
+      <p class="mu-body-m mu-text-variant" role="status">Caricamento dei conti…</p>
+    } @else {
+      <mu-callout tone="secondary" icon="info">
+        Non hai conti aperti.
+        <ng-container actions>
+          <button mu-button="text" type="button" (click)="go('/accounts/new')">Nuovo conto</button>
+        </ng-container>
+      </mu-callout>
+    }
+  }
+
   @for (group of groups(); track group.label) {
     <mu-section-header variant="label" [title]="group.label" />
     <mu-list surface="lowest" role="radiogroup" [attr.aria-label]="group.label">

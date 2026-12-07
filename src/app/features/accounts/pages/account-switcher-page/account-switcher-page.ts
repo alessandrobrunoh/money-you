@@ -9,6 +9,7 @@ import { EuroPipe, PercentPipe } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
+import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
@@ -45,7 +46,7 @@ interface SwitcherGroup {
   selector: 'mu-account-switcher-page',
   imports: [
     TopAppBar, Page, Card, ProgressBar, StatGrid, StatTile, IconButton, BottomSheet, ListIcon,
-    SectionHeader, List, ListItem, Avatar, Icon, Button, EuroPipe, PercentPipe,
+    SectionHeader, List, ListItem, Avatar, Icon, Button, EuroPipe, PercentPipe, Callout,
   ],
   templateUrl: './account-switcher-page.html',
   styleUrl: './account-switcher-page.scss',

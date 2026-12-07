@@ -7,6 +7,7 @@ import { ChartSegment, DonutChart, Legend, LegendItem, ProgressRing, StackedBar 
 import { formatEuro, formatPercent } from '../../../../shared/format';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { Badge } from '../../../../shared/ui/badge/badge';
+import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
@@ -54,7 +55,7 @@ function plural(n: number, one: string, many: string): string {
   selector: 'mu-family-page',
   imports: [
     RouterLink, TopAppBar, Page, Card, DonutChart, Badge, SectionHeader, List, ListItem, Avatar, StackedBar, Legend,
-    ProgressRing, Callout, IconButton, Menu,
+    ProgressRing, Callout, IconButton, Menu, Button,
   ],
   templateUrl: './family-page.html',
   styleUrl: './family-page.scss',

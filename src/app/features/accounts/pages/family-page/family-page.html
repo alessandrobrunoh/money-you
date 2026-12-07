@@ -1,7 +1,7 @@
 <mu-top-app-bar variant="large" title="Famiglia">
   <button
     mu-icon-button
-    [icon]="household.hideAmounts() ? 'visibility_off' : 'visibility'"
+    [icon]="household.hideAmounts() ? 'visibility' : 'visibility_off'"
     [label]="household.hideAmounts() ? 'Mostra importi' : 'Nascondi importi'"
     (click)="household.toggleHideAmounts()"
   ></button>
@@ -10,6 +10,17 @@
 </mu-top-app-bar>
 
 <mu-page>
+  @if (household.error()) {
+    <mu-callout tone="error" icon="error">
+      Non riusciamo a caricare i conti della famiglia.
+      <ng-container actions>
+        <button mu-button="text" type="button" (click)="household.reload()">Riprova</button>
+      </ng-container>
+    </mu-callout>
+  } @else if (household.loading() && !rows().length) {
+    <p class="mu-body-m mu-text-variant" role="status">Caricamento…</p>
+  }
+
   <mu-card tone="inverse" [radius]="40" [padding]="22">
     <div class="hero-row">
       <mu-donut-chart [segments]="donut()" [size]="112" [thickness]="19" [gap]="2" ariaLabel="Patrimonio per conto">
@@ -49,14 +60,16 @@
     }
   </mu-list>
 
-  <mu-card [gap]="12">
-    <div class="owners-head">
-      <h2 class="mu-title-m">Di chi è</h2>
-      <span class="mu-body-s mu-text-variant">{{ ownersNote() }}</span>
-    </div>
-    <mu-stacked-bar [height]="20" [gap]="4" [segments]="ownerSegments()" ariaLabel="Patrimonio per persona" />
-    <mu-legend [items]="ownerLegend()" />
-  </mu-card>
+  @if (ownerSegments().length) {
+    <mu-card [gap]="12">
+      <div class="owners-head">
+        <h2 class="mu-title-m">Di chi è</h2>
+        <span class="mu-body-s mu-text-variant">{{ ownersNote() }}</span>
+      </div>
+      <mu-stacked-bar [height]="20" [gap]="4" [segments]="ownerSegments()" ariaLabel="Patrimonio per persona" />
+      <mu-legend [items]="ownerLegend()" />
+    </mu-card>
+  }
 
   @if (sharedGoals().length) {
     <mu-section-header title="Obiettivi condivisi" />
