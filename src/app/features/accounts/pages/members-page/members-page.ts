@@ -86,7 +86,7 @@ interface PendingNotice {
 @Component({
   selector: 'mu-members-page',
   imports: [
-    RouterLink, TopAppBar, Page, Card, Avatar, Badge, Icon, Button, IconButton, SectionHeader, List, ListItem, ListIcon,
+    RouterLink, TopAppBar, Page, Card, Avatar, Badge, Icon, Button, SectionHeader, List, ListItem, ListIcon,
     Switch, StackedBar, Slider, BottomSheet, RadioGroup, RadioCard, StrongAuthSheet, Callout,
   ],
   templateUrl: './members-page.html',
@@ -143,7 +143,8 @@ export class MembersPage {
       shape: PERSON_SHAPES[i % PERSON_SHAPES.length]!,
       tone: toneOf(m.color),
       filled: m.role !== 'viewer' && m.role !== 'beneficiary',
-      role: ROLE_LABEL[m.role],
+      // A viewer who may record deposits is the "Può versare" of the invite screen, not "Sola lettura" (F5).
+      role: m.role === 'viewer' && m.permissions.includes('portfolio.write') ? 'Può versare' : ROLE_LABEL[m.role],
       note:
         m.shareBp !== null
           ? `${Math.round(m.shareBp / 100)}%`
@@ -228,6 +229,9 @@ export class MembersPage {
   protected readonly permissions = linkedSignal<PermissionView[]>(() => {
     const s = this.subject()?.dto;
     if (!s) return [];
+    // A read-only person can be allowed to record deposits, but plan and agent powers belong to a holder role:
+    // don't offer them as switches next to "Sola lettura" unless they were already granted (F5).
+    const readOnly = s.role === 'viewer' || s.role === 'beneficiary';
     const rows: PermissionView[] = PERMISSION_ROWS.map((r) => ({
       ...r,
       supporting:
@@ -235,9 +239,16 @@ export class MembersPage {
           ? `Oltre ${formatEuro(s.approvalThreshold)} serve la tua conferma`
           : r.supporting,
       enabled: s.permissions.includes(r.id),
-    }));
-    if (this.myPersonal() && s.personKind === 'adult') {
-      rows.push({ id: 'personal', icon: 'lock', headline: 'Vedere i tuoi conti personali', enabled: !!this.personalGrant() });
+    })).filter((r) => !readOnly || r.enabled || r.id === 'balance.view' || r.id === 'portfolio.write');
+    const personal = this.myPersonal();
+    if (personal && s.personKind === 'adult') {
+      rows.push({
+        id: 'personal',
+        icon: 'lock',
+        headline: `Vedere il tuo conto ${personal.name}`,
+        supporting: 'Un altro conto, in sola lettura',
+        enabled: !!this.personalGrant(),
+      });
     }
     return rows;
   });
@@ -416,15 +427,27 @@ export class MembersPage {
     }
   }
 
-  protected async revokeInvitation(invitation: InvitationDto): Promise<void> {
+  /** Pending invitation waiting for the "Annulla" confirmation (F5: it was cancelled at the first tap). */
+  protected readonly toRevoke = signal<InvitationDto | null>(null);
+  protected readonly revokeOpen = linkedSignal(() => this.toRevoke() !== null);
+
+  protected askRevoke(invitation: InvitationDto): void {
+    this.toRevoke.set(invitation);
+  }
+
+  protected async revokeInvitation(): Promise<void> {
     const id = this.id();
-    if (!id || this.revoking()) return;
+    const invitation = this.toRevoke();
+    if (!id || !invitation || this.revoking()) return;
     this.revoking.set(invitation.id);
     this.error.set(null);
     try {
       await this.api.revokeInvitation(id, invitation.id);
+      this.toRevoke.set(null);
       this.invitationsRes.reload();
+      this.snackbar.show(`Invito a ${invitation.email} annullato`);
     } catch (err) {
+      this.toRevoke.set(null);
       this.error.set(errorMessage(err));
     } finally {
       this.revoking.set(null);

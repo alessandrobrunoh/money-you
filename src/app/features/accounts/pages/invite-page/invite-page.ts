@@ -4,6 +4,8 @@ import { Router } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
+import { formatDay } from '../../../../shared/format';
+import { ActionHint } from '../../../../shared/ui/action-hint/action-hint';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
@@ -15,6 +17,7 @@ import { RadioCard } from '../../../../shared/ui/radio/radio-card';
 import { RadioGroup } from '../../../../shared/ui/radio/radio-group';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { Shape } from '../../../../shared/ui/shape/shape';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AccountsApi } from '../../data/accounts-api';
@@ -40,7 +43,7 @@ interface ContactsManager {
   selector: 'mu-invite-page',
   imports: [
     TopAppBar, Page, Shape, Icon, TextField, SectionHeader, RadioGroup, RadioCard, ButtonGroup, Callout, BottomActions,
-    Button, BottomSheet, StrongAuthSheet,
+    Button, BottomSheet, StrongAuthSheet, ActionHint,
   ],
   templateUrl: './invite-page.html',
   styleUrl: './invite-page.scss',
@@ -52,7 +55,9 @@ export class InvitePage {
   private readonly api = inject(AccountsApi);
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
+  private readonly snackbar = inject(Snackbar);
   private readonly auth = viewChild.required(StrongAuthSheet);
+  private readonly emailField = viewChild.required<TextField>('emailField');
 
   /** Route param `:id` (account UUID). */
   readonly id = input<string>();
@@ -75,23 +80,39 @@ export class InvitePage {
   protected readonly selectedRole = linkedSignal<InviteRole>(() => {
     const roles = this.roles();
     const preset = this.role();
-    return roles.find((r) => r.value === preset)?.value ?? roles[0]?.value ?? 'readonly';
+    // Least power by default (F4): "Sola lettura" unless the caller asked for a role.
+    const safest = roles.find((r) => r.value === 'readonly') ?? roles[0];
+    return roles.find((r) => r.value === preset)?.value ?? safest?.value ?? 'readonly';
   });
   protected readonly expiry = signal<InviteExpiry>('never');
   protected readonly expiryOptions: ButtonGroupOption<InviteExpiry>[] = [
-    { value: 'never', label: 'Mai' },
+    { value: 'never', label: 'Sempre' },
     { value: '30d', label: '30 giorni' },
-    { value: 'fiscal', label: 'Anno fiscale' },
+    { value: 'fiscal', label: 'Fino a fine anno' },
   ];
+  /** The access expiry is not the link's: say when the access itself ends (F4). */
+  protected readonly expiryNote = computed(() => {
+    const now = new Date();
+    switch (this.expiry()) {
+      case '30d':
+        return `L'accesso finisce il ${formatDay(new Date(now.getTime() + 30 * 86_400_000))}.`;
+      case 'fiscal':
+        return `L'accesso finisce il ${formatDay(new Date(now.getFullYear(), 11, 31))}.`;
+      default:
+        return "L'accesso resta finché non lo togli tu.";
+    }
+  });
 
   protected readonly valid = computed(() => EMAIL.test(this.email().trim()));
   protected readonly emailError = computed(() => (this.email() && !this.valid() ? 'Email non valida' : null));
-  /** "Mamma" from "mamma@email.it". */
-  protected readonly invitee = computed(() => {
-    if (!this.valid()) return 'La persona invitata';
-    const local = this.email().trim().split('@')[0]!.split(/[._-]/)[0]!;
-    return local.charAt(0).toUpperCase() + local.slice(1);
+  /** Why "Invia invito" can't be pressed yet, phrased as the next step. */
+  protected readonly sendReason = computed(() => {
+    if (!this.canManage()) return 'Su questo conto non puoi invitare persone';
+    return this.valid() ? null : "Inserisci l'email della persona da invitare";
   });
+  /** Pending invitation waiting for a "Annulla" confirmation. */
+  protected readonly toRevoke = signal<InvitationDto | null>(null);
+  protected readonly revokeOpen = linkedSignal(() => this.toRevoke() !== null);
 
   protected readonly canPickContact = 'contacts' in (this.document.defaultView?.navigator ?? {});
 
@@ -132,6 +153,12 @@ export class InvitePage {
     }
   }
 
+  /** A press on the blocked "Invia invito": show why and put the cursor where the fix is. */
+  protected onSendBlocked(hint: ActionHint): void {
+    hint.flash();
+    if (this.canManage()) this.emailField().focus();
+  }
+
   protected async send(): Promise<void> {
     const id = this.id();
     const option = this.roles().find((r) => r.value === this.selectedRole());
@@ -167,15 +194,24 @@ export class InvitePage {
     }
   }
 
-  protected async revoke(invitation: InvitationDto): Promise<void> {
+  /** "Annulla" on a pending invitation: confirm first, the link stops working at once (F5). */
+  protected askRevoke(invitation: InvitationDto): void {
+    this.toRevoke.set(invitation);
+  }
+
+  protected async revoke(): Promise<void> {
     const id = this.id();
-    if (!id || this.revoking()) return;
+    const invitation = this.toRevoke();
+    if (!id || !invitation || this.revoking()) return;
     this.revoking.set(invitation.id);
     this.error.set(null);
     try {
       await this.api.revokeInvitation(id, invitation.id);
+      this.toRevoke.set(null);
       this.invitationsRes.reload();
+      this.snackbar.show(`Invito a ${invitation.email} annullato`);
     } catch (err) {
+      this.toRevoke.set(null);
       this.error.set(errorMessage(err));
     } finally {
       this.revoking.set(null);

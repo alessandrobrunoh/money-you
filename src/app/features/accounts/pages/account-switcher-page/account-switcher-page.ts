@@ -21,7 +21,7 @@ import { SectionHeader } from '../../../../shared/ui/section-header/section-head
 import { StatGrid } from '../../../../shared/ui/stat-tile/stat-grid';
 import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
-import { SwitcherVisual, isOwnAccount, switcherVisual } from '../../data/accounts.config';
+import { SwitcherVisual, accountScopedParent, isOwnAccount, switcherVisual } from '../../data/accounts.config';
 
 interface SwitcherRow {
   account: Account;
@@ -31,16 +31,14 @@ interface SwitcherRow {
 interface SwitcherGroup {
   label: string;
   rows: SwitcherRow[];
-  /** Show the balance on the right (only for the user's own accounts). */
-  showValue: boolean;
 }
 
 /**
  * 8.1 Cambia conto — bottom sheet open over a dimmed copy of Home. The accounts are the ones the API lets the user
  * see (`/accounts`), split into their own (personal, simulations) and shared ones (joint, children, read-only).
- * Picking a row switches the active account (persisted in `/me/preferences`); "Cambia conto" goes to Home,
- * "Gestisci" to the selected account's management screen (8.4: people, permissions, closing), the "Vista famiglia"
- * card to the family view; closing the sheet goes back.
+ * Every row shows its balance. One tap on a row switches the active account (persisted in `/me/preferences`) and
+ * closes the sheet; "Persone e permessi" opens the active account's management screen (8.4: people, permissions,
+ * closing), "Nuovo conto" the wizard, the "Vista famiglia" card the family view; closing the sheet goes back.
  */
 @Component({
   selector: 'mu-account-switcher-page',
@@ -73,13 +71,21 @@ export class AccountSwitcherPage {
       (isOwnAccount(row.kind, row.role) ? mine : shared).push(entry);
     }
     return [
-      { label: 'I MIEI CONTI', rows: mine, showValue: true },
-      { label: 'CONDIVISI', rows: shared, showValue: false },
+      { label: 'I MIEI CONTI', rows: mine },
+      { label: 'CONDIVISI', rows: shared },
     ].filter((g) => g.rows.length > 0);
   });
 
+  /**
+   * One tap switches and closes (F3). Back to the screen that opened the sheet, unless that screen shows one object
+   * of the previous account (a position, a goal…): it would answer 404 on the new account (F7), so go to its list.
+   */
   protected select(id: string): void {
-    this.household.switchTo(id);
+    if (id !== this.household.activeAccountId()) this.household.switchTo(id);
+    const from = this.router.lastSuccessfulNavigation()?.previousNavigation?.finalUrl;
+    const fallback = from ? accountScopedParent(this.router.serializeUrl(from)) : null;
+    if (fallback) this.go(fallback);
+    else this.open.set(false);
   }
 
   /** "Gestisci": people, permissions and closing of the selected account (the family view has its own card). */

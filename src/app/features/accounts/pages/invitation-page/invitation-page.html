@@ -50,7 +50,8 @@
       </mu-card>
     } @else if (wrongUser()) {
       <mu-callout tone="warning" icon="switch_account">
-        Questo invito è per {{ v.email }}, ma hai effettuato l'accesso come {{ myEmail() }}.
+        Questo invito è per {{ v.email }}, ma hai effettuato l'accesso come {{ myEmail() }}. Esci e accedi con
+        l'indirizzo dell'invito per accettarlo.
       </mu-callout>
     } @else if (signedIn()) {
       <mu-callout tone="secondary" icon="verified_user">{{ v.role.note }}</mu-callout>
@@ -85,8 +86,9 @@
       <a mu-button size="l" full icon="login" routerLink="/login" [queryParams]="authQuery()">Accedi per accettare</a>
       <a mu-button="tonal" size="m" full icon="person_add" routerLink="/register" [queryParams]="authQuery()">Crea un account</a>
     } @else if (wrongUser()) {
+      <!-- The address is in the callout above: a long email does not fit a button label (F2). -->
       <button mu-button size="l" full icon="switch_account" type="button" [disabled]="!!busy()" (click)="switchUser()">
-        Accedi come {{ v.email }}
+        Esci e cambia account
       </button>
       <a mu-button="text" size="m" full routerLink="/home">Non ora</a>
     } @else {

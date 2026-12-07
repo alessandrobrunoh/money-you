@@ -33,6 +33,25 @@ h2,
   }
 }
 
+/* The member whose permissions are listed below (F5). */
+.member.picked {
+  outline: 2px solid var(--mu-secondary);
+  outline-offset: -2px;
+}
+
+.manage-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--mu-primary);
+}
+
+/* Removing someone is a secondary, destructive action of the role sheet. */
+.remove {
+  align-self: flex-start;
+  color: var(--mu-error);
+}
+
 .invite {
   display: flex;
   align-items: center;
