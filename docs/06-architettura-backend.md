@@ -291,6 +291,11 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `imports`, `imports/csv`, `imports/{id}`, `imports/{id}/confirm`, `imports/{id}/reject` | GET POST, POST, GET, POST, POST |
 | `taxes?year=` | GET |
 
+- **Collegamenti**: `PATCH connections/{id}` accetta `status` (`active`/`disconnected`), `consentExpiresAt` e
+  `method`. Il metodo deve essere tra gli `integrationMethods` della piattaforma (422 altrimenti); cambiarlo azzera
+  credenziali, verifica di sola lettura e consenso del metodo precedente. Così una piattaforma scollegata si ricollega
+  con un altro metodo sullo stesso collegamento, senza crearne uno nuovo. Riattivare o cambiare metodo risponde 409
+  se la piattaforma ha già un collegamento attivo con quel metodo, come il `POST`.
 - **Categorie e ruoli**: le categorie sono dell'utente (chiave, nome, colore), ma ognuna ha un `role` che dice cosa
   contiene: `cash` (liquidità, conti deposito), `equity` (azionario diversificato), `bond` (obbligazioni), `thematic`
   (settori e temi), `crypto`, `trading`, `commodity` (oro, ETC), `real_estate`, `other`. Le regole che devono sapere

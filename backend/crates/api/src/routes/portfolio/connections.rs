@@ -21,7 +21,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
-use super::{Access, ctx, double_option, find_platform, one_of};
+use super::{Access, ctx, double_option, find_platform, invalid, one_of};
 use crate::{
     audit,
     auth::AuthUser,
@@ -81,7 +81,8 @@ pub struct CreateConnection {
     pub consent_expires_at: Option<DateTime<FixedOffset>>,
 }
 
-/// Reconnect or disconnect, or renew the consent; absent fields are kept, `null` clears `consentExpiresAt`.
+/// Reconnect or disconnect, switch method, or renew the consent; absent fields are kept, `null` clears
+/// `consentExpiresAt`.
 #[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(as = UpdatePortfolioConnection)]
@@ -89,6 +90,10 @@ pub struct UpdateConnection {
     /// `active` or `disconnected`.
     #[schema(example = "disconnected")]
     pub status: Option<String>,
+    /// A method listed in the platform's `integrationMethods`. Switching drops the old method's credentials,
+    /// read-only check and consent (unless `consentExpiresAt` is sent too).
+    #[schema(example = "csv")]
+    pub method: Option<String>,
     /// Renewing a PSD2 consent moves this forward.
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<DateTime<FixedOffset>>)]
@@ -218,7 +223,7 @@ pub(super) async fn create(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
-/// Reconnect, disconnect or renew the consent of a connection.
+/// Reconnect, disconnect, switch method or renew the consent of a connection.
 #[utoipa::path(
     patch,
     path = "/accounts/{account_id}/connections/{id}",
@@ -235,7 +240,8 @@ pub(super) async fn create(
         (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
         (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
         (status = 404, description = "Conto o collegamento non trovati", body = crate::openapi::ErrorResponse),
-        (status = 422, description = "Stato non valido", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Piattaforma già collegata con questo metodo", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Stato o metodo non valido", body = crate::openapi::ErrorResponse),
     )
 )]
 pub(super) async fn update(
@@ -250,10 +256,43 @@ pub(super) async fn update(
         one_of("status", s, &USER_STATUSES)?;
     }
     let existing = find(&state.db, account_id, id).await?;
-    let before = (existing.status.clone(), existing.consent_expires_at);
+    let method = req.method.filter(|m| *m != existing.method);
+    if let Some(m) = method.as_deref() {
+        one_of("method", m, &METHODS)?;
+        let platform = platforms::Entity::find_by_id(existing.platform_id).one(&state.db).await?;
+        if !platform.is_some_and(|p| p.integration_methods.iter().any(|x| x == m)) {
+            return Err(invalid("method", "Questa piattaforma non si collega con questo metodo"));
+        }
+    }
+    let status = req.status.clone().unwrap_or_else(|| existing.status.clone());
+    let reconnects = status != "disconnected" && (method.is_some() || existing.status == "disconnected");
+    if reconnects {
+        let duplicate = connections::Entity::find()
+            .filter(connections::Column::AccountId.eq(account_id))
+            .filter(connections::Column::PlatformId.eq(existing.platform_id))
+            .filter(connections::Column::Method.eq(method.as_deref().unwrap_or(&existing.method)))
+            .filter(connections::Column::Status.ne("disconnected"))
+            .filter(connections::Column::Id.ne(id))
+            .count(&state.db)
+            .await?;
+        if duplicate > 0 {
+            return Err(ApiError::Conflict("Questa piattaforma è già collegata con questo metodo".into()));
+        }
+    }
+    let before = serde_json::json!({
+        "status": existing.status,
+        "method": existing.method,
+        "consentExpiresAt": existing.consent_expires_at,
+    });
     let mut am = existing.into_active_model();
     if let Some(s) = req.status {
         am.status = Set(s);
+    }
+    if let Some(m) = method {
+        am.method = Set(m);
+        am.secret_ref = Set(None);
+        am.verified_read_only = Set(false);
+        am.consent_expires_at = Set(None);
     }
     if let Some(at) = req.consent_expires_at {
         am.consent_expires_at = Set(at);

@@ -727,6 +727,50 @@ async fn connections_never_take_credentials() {
 }
 
 #[tokio::test]
+async fn a_disconnected_connection_reconnects_with_another_method() {
+    let app = TestApp::new().await;
+    let user = app.register("Switcher").await;
+    let p = platform(&app).await;
+    let (_, c) = user
+        .post(
+            &user.acct("/connections"),
+            json!({ "platformId": p.id, "method": "api_key", "consentExpiresAt": "2027-01-01T00:00:00Z" }),
+        )
+        .await;
+    let id = c["id"].as_str().unwrap();
+    let url = user.acct(&format!("/connections/{id}"));
+    user.patch(&url, json!({ "status": "disconnected" })).await;
+
+    // Only the platform's integration methods are accepted.
+    let (status, body) = user.patch(&url, json!({ "status": "active", "method": "psd2" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.to_string().contains("non si collega con questo metodo"), "{body}");
+    let (status, _) = user.patch(&url, json!({ "method": "fax" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Another live connection with the same platform and method blocks the switch.
+    let (_, other) = user.post(&user.acct("/connections"), json!({ "platformId": p.id, "method": "csv" })).await;
+    let (status, _) = user.patch(&url, json!({ "status": "active", "method": "csv" })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let other_id = other["id"].as_str().unwrap();
+    user.delete(&user.acct(&format!("/connections/{other_id}"))).await;
+
+    let (status, on) = user.patch(&url, json!({ "status": "active", "method": "csv" })).await;
+    assert_eq!(status, StatusCode::OK, "{on}");
+    assert_eq!(on["id"], id);
+    assert_eq!(on["method"], "csv");
+    assert_eq!(on["status"], "active");
+    assert!(on["consentExpiresAt"].is_null(), "the old method's consent is dropped: {on}");
+    let (_, list) = user.get(&user.acct("/connections")).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    // Reconnecting the same method again is a no-op switch.
+    let (status, same) = user.patch(&url, json!({ "method": "csv" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(same["method"], "csv");
+}
+
+#[tokio::test]
 async fn imports_review_then_confirm_into_transactions() {
     let app = TestApp::new().await;
     let user = app.register("Importer").await;
