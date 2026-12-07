@@ -31,6 +31,19 @@ export function currentMonth(): string {
   return formatDate(new Date(), 'yyyy-MM', LOCALE);
 }
 
+/** Italian input ("1.250,5", "12,5", "30") → number; `null` when empty or not a number. */
+export function parseNumber(text: string): number | null {
+  const cleaned = text.replace(/[^\d.,-]/g, '');
+  if (!cleaned) return null;
+  const normalized = cleaned.includes(',')
+    ? cleaned.replace(/\./g, '').replace(',', '.')
+    : /^\d{1,3}(\.\d{3})+$/.test(cleaned)
+      ? cleaned.replace(/\./g, '')
+      : cleaned;
+  const n = Number.parseFloat(normalized);
+  return Number.isFinite(n) ? n : null;
+}
+
 /** Percent with decimals only when needed: 38 → "38%", 0.6 → "0,6%". */
 export function pctLabel(v: number): string {
   const rounded = Math.round(v * 10) / 10;

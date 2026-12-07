@@ -252,6 +252,19 @@ export interface InstrumentDto {
   ticker: string;
   /** `etf`, `etc`, `stock`, `bond`, `crypto`… */
   kind: string;
+  /** Key of the portfolio category the instrument usually goes to (`etf-core`, `crypto`…). */
+  defaultCategory?: string | null;
+}
+
+/** `GET /accounts/{a}/categories`: the account's asset categories, with the role presets rely on. */
+export interface AssetCategoryDto {
+  id: string;
+  key: string;
+  label: string;
+  color: string;
+  sort: number;
+  /** `cash`, `equity`, `bond`, `thematic`, `crypto`, `trading`, `commodity`, `real_estate`, `other`. */
+  role: string;
 }
 
 /** `GET /platforms` (global catalog). */
