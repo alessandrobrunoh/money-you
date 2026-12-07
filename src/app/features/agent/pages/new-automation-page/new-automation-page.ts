@@ -1,15 +1,18 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
+import { ActionHint } from '../../../../shared/ui/action-hint/action-hint';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
+import { Chip } from '../../../../shared/ui/chip/chip';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { PromptField } from '../../../../shared/ui/prompt-field/prompt-field';
+import { ScrollRow } from '../../../../shared/ui/scroll-row/scroll-row';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { AgentBRuleBlock } from '../../components/agent-b-rule-block/agent-b-rule-block';
@@ -30,8 +33,16 @@ import {
   toBlocks,
 } from '../../data/automation-rule';
 
-const PROMPT =
-  'Se esce una notizia importante su un ETF che ho, leggila e dimmi in 3 righe se cambia qualcosa per il mio piano.';
+/** Sentences offered as chips on a new automation (A5: the field starts empty, the examples are one tap away). */
+const EXAMPLES: readonly { label: string; text: string }[] = [
+  {
+    label: 'Notizie sui miei ETF',
+    text: 'Se esce una notizia importante su un ETF che ho, leggila e dimmi in 3 righe se cambia qualcosa per il mio piano.',
+  },
+  { label: 'Calo di Bitcoin', text: 'Se Bitcoin scende del 5% in un giorno, avvisami.' },
+  { label: 'Riassunto del lunedì', text: 'Ogni lunedì alle 8 mandami un riassunto della settimana.' },
+  { label: 'Fuori target', text: 'Se una categoria esce dal target di oltre 3 punti, proponimi come ribilanciare.' },
+];
 
 const PERMISSIONS = 'Può leggere e scrivere note. Non può cambiare target o posizioni senza la tua approvazione.';
 
@@ -62,6 +73,9 @@ function nameFrom(prompt: string, blocks: readonly RuleBlock[]): string {
     Menu,
     Page,
     PromptField,
+    ScrollRow,
+    Chip,
+    ActionHint,
     ListIcon,
     AgentBRuleBlock,
     Callout,
@@ -96,28 +110,47 @@ export class NewAutomationPage {
   });
 
   protected readonly permissions = PERMISSIONS;
-  protected readonly prompt = linkedSignal(() => (this.isEdit() ? (this.saved()?.prompt ?? '') : PROMPT));
-  private readonly spec = linkedSignal<RuleSpec>(() => {
+  protected readonly examples = EXAMPLES;
+  protected readonly prompt = linkedSignal(() => (this.isEdit() ? (this.saved()?.prompt ?? '') : ''));
+  /** The rule; `null` on a new automation until the description is read (nothing is proposed before). */
+  private readonly spec = linkedSignal<RuleSpec | null>(() => {
     const a = this.saved();
-    return (a && ruleFromApi(a)) || DEFAULT_RULE;
+    if (!a) return this.isEdit() ? DEFAULT_RULE : null;
+    return ruleFromApi(a) || DEFAULT_RULE;
   });
+  protected readonly hasRule = computed(() => this.spec() !== null);
   /** The name the server proposed (or the saved one); `null` derives it from the description. */
   private readonly name = linkedSignal<string | null>(() => this.saved()?.name ?? null);
   /** The account of the last server draft; a new automation is tied to it. */
   private readonly draftAccountId = signal<string | null>(null);
   private readonly names = signal<Record<string, string>>({});
-  protected readonly rule = computed(() => toBlocks(this.spec(), this.names()));
+  protected readonly rule = computed(() => {
+    const spec = this.spec();
+    return spec ? toBlocks(spec, this.names()) : [];
+  });
   protected readonly parsing = signal(false);
   protected readonly problem = signal<string | null>(null);
   protected readonly saving = signal(false);
   protected readonly headline = computed(() => {
     if (this.parsing()) return 'Sto capendo cosa vuoi…';
     if (this.loading()) return "Carico l'automazione…";
-    return this.problem() ?? this.loadError() ?? 'Capito, ecco la regola';
+    const issue = this.problem() ?? this.loadError();
+    if (issue) return issue;
+    return this.hasRule() ? 'Capito, ecco la regola' : 'Scrivi cosa deve fare, poi premi invio: preparo la regola';
   });
+  /** Why "Prova ora" / "Attiva" can't be pressed yet, when the person can fix it. */
+  protected readonly saveReason = computed(() =>
+    !this.hasRule() && !this.parsing() && !this.isEdit() ? 'Prima descrivi l’automazione e premi invio' : null,
+  );
   protected readonly headlineIsError = computed(() => !this.parsing() && !this.loading() && !!(this.problem() ?? this.loadError()));
   protected readonly blocked = computed(
-    () => this.parsing() || this.saving() || this.loading() || !this.canManage() || (this.isEdit() && !this.saved()),
+    () =>
+      this.parsing() ||
+      this.saving() ||
+      this.loading() ||
+      !this.canManage() ||
+      (this.isEdit() && !this.saved()) ||
+      !this.hasRule(),
   );
 
   /**
@@ -156,7 +189,9 @@ export class NewAutomationPage {
   constructor() {
     // The QUANDO block shows instrument names; drafts and saved rules only carry ids.
     effect(() => {
-      const missing = ruleInstrumentIds(this.spec()).filter((id) => !this.requestedNames.has(id));
+      const spec = this.spec();
+      if (!spec) return;
+      const missing = ruleInstrumentIds(spec).filter((id) => !this.requestedNames.has(id));
       if (missing.length) untracked(() => void this.loadNames(missing));
     });
   }
@@ -209,6 +244,12 @@ export class NewAutomationPage {
     }
   }
 
+  /** An example chip: fill the description and read it at once. */
+  protected useExample(text: string): void {
+    this.prompt.set(text);
+    void this.parse(text);
+  }
+
   protected startEdit(block: RuleBlock): void {
     this.editing.set(block.step);
     this.draftTitle.set(block.title);
@@ -224,6 +265,7 @@ export class NewAutomationPage {
     if (!step || !title || this.editBusy()) return;
     const words = `${title} ${this.draftDetail().trim()}`.trim();
     const spec = this.spec();
+    if (!spec) return;
     this.editBusy.set(true);
     this.editError.set(null);
     try {
@@ -263,8 +305,8 @@ export class NewAutomationPage {
   }
 
   private async save(enabled: boolean | undefined, then: (id: string) => Promise<void>): Promise<void> {
-    if (this.blocked()) return;
     const spec = this.spec();
+    if (this.blocked() || !spec) return;
     const existing = this.savedId();
     const accountId = this.draftAccountId() ?? this.agent.agentAccountId();
     if (!existing && needsAccount(spec) && !accountId) {
