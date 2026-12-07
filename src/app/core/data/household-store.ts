@@ -102,11 +102,11 @@ export class HouseholdStore {
     () => this.accounts().find((a) => a.id === this.activeAccountId()) ?? this.accounts()[0] ?? EMPTY_ACCOUNT,
   );
 
-  /** Real money across the active household's accounts (simulations excluded). */
+  /** Real money across the active household's open accounts (simulations and closed accounts excluded, as in 8.2). */
   readonly familyTotal = computed(() => {
     const householdId = this.session.me()?.household.id;
     return this.accountRows()
-      .filter((a) => a.householdId === householdId && !a.isSimulated)
+      .filter((a) => a.householdId === householdId && !a.isSimulated && a.status !== 'closed')
       .reduce((sum, a) => sum + (a.totalValue ?? 0), 0);
   });
 

@@ -73,7 +73,9 @@ export class HomePage {
   /** Accounts of the household in API order, at most three, always including the active one. */
   protected readonly accountCards = computed<HomeAccountCard[]>(() => {
     const householdId = this.session.me()?.household.id;
-    const rows = this.household.accountRows().filter((a) => a.householdId === householdId && !a.isSimulated);
+    const rows = this.household
+      .accountRows()
+      .filter((a) => a.householdId === householdId && !a.isSimulated && a.status !== 'closed');
     const activeId = this.household.activeAccountId();
     let shown = rows.slice(0, ACCOUNT_CARDS);
     const active = rows.find((a) => a.id === activeId);

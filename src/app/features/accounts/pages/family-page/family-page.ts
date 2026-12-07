@@ -229,10 +229,17 @@ export class FamilyPage {
       }));
   });
 
-  protected readonly menuItems: MenuItem<string>[] = [
-    { value: '/accounts/new', label: 'Nuovo conto', icon: 'add' },
-    { value: '/accounts/switch', label: 'Cambia conto', icon: 'swap_horiz' },
-  ];
+  /** Personal accounts open Home from their row, so their management screen (8.4) is reached from here. */
+  protected readonly menuItems = computed<MenuItem<string>[]>(() => {
+    const active = this.household.activeAccount();
+    return [
+      { value: '/accounts/new', label: 'Nuovo conto', icon: 'add' },
+      { value: '/accounts/switch', label: 'Cambia conto', icon: 'swap_horiz' },
+      ...(active.id
+        ? [{ value: `/accounts/${active.id}/members`, label: `Gestisci ${active.name}`, icon: 'manage_accounts' }]
+        : []),
+    ];
+  });
 
   protected openRow(row: FamilyRow): void {
     if (row.switchTo) this.household.switchTo(row.accountId);
