@@ -112,20 +112,22 @@ impl From<monthly_run_items::Model> for RunItemDto {
 #[serde(rename_all = "camelCase")]
 #[schema(as = MonthlyRunProgress)]
 pub struct Progress {
-    /// Σ amounts of the items that are not skipped: what is still meant to be done this month.
+    /// Σ amounts of the items that are neither skipped nor paused: what is still meant to be done this month.
     pub planned: Decimal,
     pub done: Decimal,
     pub remaining: Decimal,
     /// Σ amounts of the skipped items: money of the plan that this month will not invest.
     pub skipped: Decimal,
-    /// `round(done / planned × 100)`, clamped to 0–100. Skipped items are left out, so a month can be at 100% and
-    /// still not `completed`.
+    /// Σ amounts of the paused items: on hold, not planned for this month unless they are resumed.
+    pub paused: Decimal,
+    /// `round(done / planned × 100)`, clamped to 0–100. Skipped and paused items are left out, so a month can be at
+    /// 100% and still not `completed`.
     pub pct: Decimal,
     pub items_done: usize,
-    /// Items that are not skipped.
+    /// Items that are neither skipped nor paused.
     pub items_total: usize,
-    /// The whole plan of the month was carried out: every item is done and none was skipped. The single definition
-    /// of a "completed month" (monthly plan, statistics, agent).
+    /// The whole plan of the month was carried out: every item is done, none was skipped or paused. The single
+    /// definition of a "completed month" (monthly plan, statistics, agent).
     pub completed: bool,
     /// The month is over (or closed) and not `completed`: "sotto il piano".
     pub under_plan: bool,
@@ -752,8 +754,9 @@ pub fn run_progress(items: &[monthly_run_items::Model], run: &monthly_runs::Mode
 
 /// Progress of a month. `closed` is the run's status: a closed run is over even when its month is not.
 pub fn progress(items: &[monthly_run_items::Model], run_month: NaiveDate, today: NaiveDate, closed: bool) -> Progress {
-    let counted: Vec<_> = items.iter().filter(|i| i.state != "skipped").collect();
-    let skipped: Decimal = items.iter().filter(|i| i.state == "skipped").map(|i| i.amount).sum();
+    let counted: Vec<_> = items.iter().filter(|i| i.state != "skipped" && i.state != "paused").collect();
+    let sum_of = |state: &str| -> Decimal { items.iter().filter(|i| i.state == state).map(|i| i.amount).sum() };
+    let (skipped, paused) = (sum_of("skipped"), sum_of("paused"));
     let planned: Decimal = counted.iter().map(|i| i.amount).sum();
     let done: Decimal = counted.iter().filter(|i| i.state == "done").map(|i| i.amount).sum();
     let pct = if planned > Decimal::ZERO {
@@ -776,6 +779,7 @@ pub fn progress(items: &[monthly_run_items::Model], run_month: NaiveDate, today:
         done,
         remaining: planned - done,
         skipped,
+        paused,
         pct,
         items_done,
         items_total: counted.len(),
@@ -834,10 +838,14 @@ mod tests {
         let items =
             [item(dec!(440), "done"), item(dec!(460), "done"), item(dec!(80), "todo"), item(dec!(20), "paused")];
         let p = progress(&items, d(2026, 12, 1), d(2026, 12, 7), false);
-        assert_eq!(p.planned, dec!(1000));
+        // The paused item is on hold: not planned for the month.
+        assert_eq!(p.planned, dec!(980));
+        assert_eq!(p.paused, dec!(20));
         assert_eq!(p.done, dec!(900));
-        assert_eq!(p.pct, dec!(90));
+        assert_eq!(p.remaining, dec!(80));
+        assert_eq!(p.pct, dec!(92));
         assert_eq!(p.items_done, 2);
+        assert_eq!(p.items_total, 3);
         assert_eq!(p.days_left, 24);
         assert!(!p.completed);
         assert!(!p.under_plan, "the month is still running");
@@ -851,6 +859,13 @@ mod tests {
         assert!(!p.completed);
         assert!(p.under_plan);
         assert_eq!(p.days_left, 0);
+
+        // A paused item: 100% of what is planned, but the month is not completed either.
+        let paused = [item(dec!(100), "done"), item(dec!(20), "paused")];
+        let p = progress(&paused, d(2026, 11, 1), d(2026, 12, 7), true);
+        assert_eq!((p.planned, p.pct, p.paused, p.skipped), (dec!(100), dec!(100), dec!(20), dec!(0)));
+        assert!(!p.completed);
+        assert!(p.under_plan);
 
         let all_done = [item(dec!(100), "done"), item(dec!(50), "done")];
         let p = progress(&all_done, d(2026, 11, 1), d(2026, 12, 7), true);

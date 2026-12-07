@@ -387,4 +387,19 @@ async fn key_numbers_agree_across_endpoints() {
         past.iter().filter(|r| r["progress"]["underPlan"] == true).map(|r| r["month"].as_str().unwrap()).collect();
     assert_eq!(complete, 8);
     assert_eq!(under, ["2026-11", "2026-09", "2026-05"]);
+
+    // December: Bitcoin is paused, so it is not planned for the month (and the month cannot be completed).
+    let december = get(acct("/monthly-runs/2026-12")).await;
+    let items = december["items"].as_array().unwrap();
+    let bitcoin = items.iter().find(|i| i["label"] == "Bitcoin").expect("Bitcoin in December");
+    assert_eq!(bitcoin["state"], "paused");
+    let sum = |keep: &dyn Fn(&str) -> bool| -> Decimal {
+        items.iter().filter(|i| keep(i["state"].as_str().unwrap())).map(|i| num(&i["amount"])).sum()
+    };
+    let p = &december["progress"];
+    assert_eq!(num(&p["planned"]), sum(&|s| s != "paused" && s != "skipped"));
+    assert_eq!(num(&p["paused"]), num(&bitcoin["amount"]));
+    assert_eq!(num(&p["done"]), sum(&|s| s == "done"));
+    assert_eq!(num(&p["remaining"]), num(&p["planned"]) - num(&p["done"]));
+    assert_eq!(p["completed"], false);
 }

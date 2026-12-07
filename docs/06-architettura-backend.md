@@ -159,10 +159,12 @@ numeri differiscono per scelta, hanno nomi di campo diversi. Il test `key_number
   - `recurring-costs/calendar.monthlyAverage` = media dell'anno solare sulle scadenze effettive, che tiene conto
     dell'inizio e della fine dei prestiti.
 - **Mesi completati** (`monthly-runs[].progress`):
-  - `completed` vale solo se ogni voce del mese è `done`: una voce saltata (`skipped`) basta a renderlo incompleto;
+  - `completed` vale solo se ogni voce del mese è `done`: una voce saltata (`skipped`) o in pausa (`paused`) basta a
+    renderlo incompleto;
   - `underPlan` = mese finito (o chiuso) e non `completed`, cioè "sotto il piano";
-  - `skipped` è l'importo saltato. `pct` misura il fatto rispetto alle voci non saltate, quindi un mese può essere al
-    100% senza essere `completed`.
+  - `planned` = Σ delle voci né saltate né in pausa: una voce in pausa non è prevista per il mese finché non torna
+    `todo`. `skipped` e `paused` sono gli importi saltati e in pausa; `itemsTotal` conta le voci previste;
+  - `pct` misura il fatto rispetto a `planned`, quindi un mese può essere al 100% senza essere `completed`.
 
 ## Servizi in background
 

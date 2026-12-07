@@ -373,6 +373,12 @@ async fn monthly_run_is_frozen_from_the_active_plan_and_tracks_progress() {
     let (_, run) =
         c.patch(&c.acct(&format!("/monthly-runs/{run_id}/items/{ftse}")), json!({ "state": "paused" })).await;
     assert!(run["items"][0]["doneAt"].is_null());
+    // A paused item is on hold: it leaves what is planned for the month, and the month cannot be completed.
+    assert_eq!(run["progress"]["planned"], 180.0);
+    assert_eq!(run["progress"]["paused"], 440.0);
+    assert_eq!(run["progress"]["done"], 0.0);
+    assert_eq!(run["progress"]["itemsTotal"], 1);
+    assert_eq!(run["progress"]["completed"], false);
     let (status, _) =
         c.patch(&c.acct(&format!("/monthly-runs/{run_id}/items/{ftse}")), json!({ "state": "maybe" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);

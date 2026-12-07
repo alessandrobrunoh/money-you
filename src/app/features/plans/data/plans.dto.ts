@@ -146,18 +146,20 @@ export interface RunItemDto {
 }
 
 export interface RunProgressDto {
-  /** Σ amounts of the items that are not skipped. */
+  /** Σ amounts of the items that are neither skipped nor paused. */
   planned: number;
   done: number;
   remaining: number;
   /** Σ amounts of the skipped items: plan money this month will not invest. */
   skipped: number;
-  /** Over the items that are not skipped, so a month can be at 100% and still not `completed`. */
+  /** Σ amounts of the paused items: on hold, not planned for the month. */
+  paused: number;
+  /** Over `planned`, so a month can be at 100% and still not `completed`. */
   pct: number;
   itemsDone: number;
-  /** Items that are not skipped. */
+  /** Items that are neither skipped nor paused. */
   itemsTotal: number;
-  /** Every item done and none skipped: the one definition of a completed month (also used by Statistiche). */
+  /** Every item done, none skipped or paused: the one definition of a completed month (also used by Statistiche). */
   completed: boolean;
   /** The month is over (or closed) and not `completed`: "sotto il piano". */
   underPlan: boolean;
