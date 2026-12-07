@@ -37,6 +37,24 @@
   }
 }
 
+/// Minimum touch target without visual bloat: an invisible `::after` centred on the element, at least $size
+/// in both directions (M3 / WCAG 2.5.8: 48px). The element keeps its visual size; taps just around it land on it.
+/// Needs a positioned element (`state-layer` already sets `position: relative`). Don't use on elements that
+/// already use `::after`.
+@mixin touch-target($size: 48px) {
+  position: relative;
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, #{$size});
+    height: max(100%, #{$size});
+    transform: translate(-50%, -50%);
+  }
+}
+
 /// Resets a native <button> so it can be fully styled.
 @mixin button-reset {
   appearance: none;

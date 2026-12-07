@@ -24,6 +24,7 @@ import { booleanAttribute, ChangeDetectionStrategy, Component, input } from '@an
       padding-inline: var(--_bleed);
       scroll-padding-inline: var(--_bleed);
       overflow-x: auto;
+      overflow-y: hidden; /* children's invisible 48px hit areas must not make the row scroll vertically */
       overscroll-behavior-x: contain;
       scrollbar-width: none;
       -webkit-overflow-scrolling: touch;

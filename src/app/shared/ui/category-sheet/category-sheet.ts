@@ -122,6 +122,7 @@ const LABEL_MAX = 60;
       justify-items: center;
     }
     .swatch {
+      position: relative;
       width: 44px;
       height: 44px;
       padding: 0;
@@ -141,6 +142,12 @@ const LABEL_MAX = 60;
       &:focus-visible {
         outline: 3px solid var(--mu-primary);
         outline-offset: 4px;
+      }
+      /* 48px hit area around the 44px swatch (the 10px grid gap keeps neighbours apart) */
+      &::after {
+        content: '';
+        position: absolute;
+        inset: -2px;
       }
     }
   `,

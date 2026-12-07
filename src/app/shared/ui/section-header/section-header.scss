@@ -47,6 +47,7 @@
 .action {
   @include sl.button-reset;
   @include sl.state-layer;
+  @include sl.touch-target;
   margin: -6px -8px;
   padding: 6px 8px;
   border-radius: 8px;

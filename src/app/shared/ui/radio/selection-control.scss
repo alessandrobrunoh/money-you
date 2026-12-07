@@ -51,6 +51,13 @@
     opacity: 0;
     transition: opacity var(--mu-dur-short) linear;
   }
+
+  /* 48px hit area around the 40px target (invisible) */
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+  }
 }
 
 .on .target {

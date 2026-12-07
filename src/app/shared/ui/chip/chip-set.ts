@@ -72,7 +72,9 @@ export interface ChipOption<T = string> {
       overscroll-behavior-x: contain;
       scroll-snap-type: x proximity;
       scrollbar-width: none;
-      padding: 2px 0;
+      /* room for the chips' 48px hit areas (32px chip + 8px each side) without changing the layout */
+      padding: 8px 0;
+      margin-block: -6px;
       > * {
         scroll-snap-align: start;
       }

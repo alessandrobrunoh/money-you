@@ -3,6 +3,7 @@
 :host {
   @include sl.button-reset;
   @include sl.state-layer;
+  @include sl.touch-target;
 
   display: inline-flex;
   align-items: center;

@@ -17,6 +17,11 @@ Conventions:
 - Icons are Material Symbols Rounded names (same as the mockups).
 - State layers (hover 8 %, focus/press 10 %), a press shape-morph and spring motion are built in.
   Colours come from the `--mu-*` tokens; don't restyle internals from pages.
+- **Touch targets are at least 48 × 48px** even when the control looks smaller (chips, icon buttons under 48,
+  checkbox / radio, switch, section-header action, colour swatches). An invisible `::after` widens the hit area
+  without changing the layout: `@include sl.touch-target;` from `state-layer/_state-layer.scss`. Use it on any new
+  small custom control. Keep ~8px between small controls so the hit areas don't overlap; a horizontal scroll
+  container around them needs `overflow-y: hidden` (as in `mu-scroll-row`) or vertical padding (as in `mu-chip-set`).
 
 Paths below are relative to `src/app/shared/ui/`.
 
