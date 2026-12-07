@@ -323,6 +323,7 @@ Tutti i path sono relativi a `/api/v1`; `{a}` è `{account_id}`.
 | `plans/{id}/diff?against=` | GET |
 | `monthly-runs`, `monthly-runs/current`, `monthly-runs/{YYYY-MM o id}` | GET, GET, GET |
 | `monthly-runs/{run}/items`, `monthly-runs/{run}/items/{id}`, `monthly-runs/{run}/close` | POST, PATCH, POST |
+| `monthly-runs/{run}/skip-remaining` | POST |
 | `rebalance/preview`, `rebalance/apply` | POST, POST |
 
 L'invio registra chi ha inviato (`submitted_by`/`submitted_at`) e solo lui può ritirare la versione.
@@ -335,6 +336,12 @@ tutto nella stessa transazione. Se le fonti degli obiettivi superano l'importo d
 proporzione. Togliere `done` storna la transazione (se nessuno l'ha già stornata a mano) e riprende gli accrediti. La
 voce espone la transazione e la posizione collegate, e l'obiettivo quando ne finanzia uno solo; ogni voce accredita un
 obiettivo al massimo una volta.
+
+**Salta il resto del mese**: `POST monthly-runs/{run}/skip-remaining` porta a `skipped` tutte le voci non fatte
+(`todo` e `paused`) in una sola transazione, registra l'evento di audit `monthly_run.items_skipped` (stati precedenti
+compresi) e restituisce il mese. Su un mese chiuso risponde 409; se non resta nulla da saltare non cambia niente.
+Non c'è un endpoint inverso: una voce saltata non ha transazioni né accrediti, quindi "Annulla" è un
+`PATCH monthly-runs/{run}/items/{id}` per voce che la riporta allo stato precedente (`todo` o `paused`).
 
 ### Obiettivi
 | Path | Metodi |

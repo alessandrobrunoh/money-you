@@ -198,6 +198,7 @@ async fn plans_routes_are_documented() {
             ("/accounts/{account_id}/monthly-runs/{run}", "get"),
             ("/accounts/{account_id}/monthly-runs/{run}/items", "post"),
             ("/accounts/{account_id}/monthly-runs/{run}/items/{item_id}", "patch"),
+            ("/accounts/{account_id}/monthly-runs/{run}/skip-remaining", "post"),
             ("/accounts/{account_id}/monthly-runs/{run}/close", "post"),
             ("/accounts/{account_id}/rebalance/preview", "post"),
             ("/accounts/{account_id}/rebalance/apply", "post"),

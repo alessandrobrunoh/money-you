@@ -94,7 +94,7 @@
 
 <mu-bottom-sheet [(open)]="skipOpen" title="Saltare il resto del mese?">
   <p class="mu-body-m sheet-text">
-    {{ todoItems().length === 1 ? 'La voce ancora da fare viene saltata' : 'Le ' + todoItems().length + ' voci ancora da fare vengono saltate' }}:
+    {{ todoItems().length === 1 ? 'La voce non ancora fatta viene saltata' : 'Le ' + todoItems().length + ' voci non ancora fatte vengono saltate' }}:
     questo mese non metti da parte {{ skipTotal() | euro }} e il mese conta come sotto il piano. Le voci già fatte
     restano come sono.
   </p>

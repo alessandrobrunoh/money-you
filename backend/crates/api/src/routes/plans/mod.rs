@@ -368,6 +368,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
             monthly::by_key,
             monthly::add_item,
             monthly::update_item,
+            monthly::skip_remaining,
             monthly::close,
             rebalance::preview,
             rebalance::apply,

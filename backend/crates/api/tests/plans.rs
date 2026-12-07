@@ -418,6 +418,52 @@ async fn monthly_run_is_frozen_from_the_active_plan_and_tracks_progress() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn skip_remaining_skips_what_is_not_done_and_patch_undoes_it() {
+    let app = TestApp::new().await;
+    let c = app.register("Salta mese").await;
+    active_plan(&app, &c).await;
+    let (_, run) = c.get(&c.acct("/monthly-runs/current")).await;
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let ids: Vec<String> = run["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().into()).collect();
+    let item = |id: &str| c.acct(&format!("/monthly-runs/{run_id}/items/{id}"));
+    // FTSE done, Risparmio todo, Trading paused.
+    c.patch(&item(&ids[0]), json!({ "state": "done" })).await;
+    let (_, run) = c.patch(&item(&ids[2]), json!({ "state": "paused" })).await;
+    assert_eq!(run["progress"]["planned"], 620.0);
+
+    let skip = c.acct(&format!("/monthly-runs/{run_id}/skip-remaining"));
+    let (status, run) = c.post(&skip, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let states: Vec<&str> = run["items"].as_array().unwrap().iter().map(|i| i["state"].as_str().unwrap()).collect();
+    assert_eq!(states, ["done", "skipped", "skipped"]);
+    assert_eq!(run["progress"]["planned"], 440.0);
+    assert_eq!(run["progress"]["skipped"], 200.0);
+    assert_eq!(run["progress"]["paused"], 0.0);
+    assert_eq!(run["progress"]["pct"], 100.0);
+    assert_eq!(run["progress"]["completed"], false);
+    // Nothing left to skip: a no-op, by month key too.
+    let month = run["month"].as_str().unwrap().to_owned();
+    let (status, again) = c.post(&c.acct(&format!("/monthly-runs/{month}/skip-remaining")), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["progress"], run["progress"]);
+
+    // "Annulla": each item goes back to its previous state with the item PATCH.
+    c.patch(&item(&ids[1]), json!({ "state": "todo" })).await;
+    let (status, run) = c.patch(&item(&ids[2]), json!({ "state": "paused" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["progress"]["planned"], 620.0);
+    assert_eq!(run["progress"]["skipped"], 0.0);
+
+    // Not for another account, nor on a closed month.
+    let other = app.register("Altro salto").await;
+    let (status, _) = other.post(&skip, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    c.post(&c.acct(&format!("/monthly-runs/{run_id}/close")), json!({})).await;
+    let (status, _) = c.post(&skip, json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
 async fn cash(app: &TestApp, account_id: Uuid, category_id: Uuid, balance: i64) {
     holdings::ActiveModel {
         id: Set(Uuid::now_v7()),

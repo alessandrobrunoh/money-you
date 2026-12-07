@@ -196,6 +196,11 @@ export class PlansApi {
     return this.client.patch<RunDto>(`/accounts/${accountId}/monthly-runs/${runId}/items/${itemId}`, body);
   }
 
+  /** "Salta il resto del mese": every item not done (`todo`, `paused`) becomes `skipped`, in one call. */
+  skipRemaining(accountId: string, runId: string): Promise<RunDto> {
+    return this.client.post<RunDto>(`/accounts/${accountId}/monthly-runs/${runId}/skip-remaining`, {});
+  }
+
   /** Adds the moves as `rebalance` items to this month's run (the app never trades). */
   applyRebalance(accountId: string, request: RebalanceRequest): Promise<RebalanceAppliedDto> {
     return this.client.post<RebalanceAppliedDto>(`/accounts/${accountId}/rebalance/apply`, request);

@@ -17,7 +17,7 @@ use entity::{asset_categories, holdings, monthly_run_items, monthly_runs, plan_v
 use rust_decimal::{Decimal, RoundingStrategy};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -47,6 +47,7 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/{account_id}/monthly-runs/{run}", get(by_key))
         .route("/accounts/{account_id}/monthly-runs/{run}/items", post(add_item))
         .route("/accounts/{account_id}/monthly-runs/{run}/items/{item_id}", patch(update_item))
+        .route("/accounts/{account_id}/monthly-runs/{run}/skip-remaining", post(skip_remaining))
         .route("/accounts/{account_id}/monthly-runs/{run}/close", post(close))
 }
 
@@ -572,6 +573,66 @@ pub(super) async fn add_item(
     audit::Event::on(&ctx, "monthly_run.item_added", Some(item.id)).after(RunItemDto::from(item)).record(&txn).await?;
     txn.commit().await?;
     Ok((StatusCode::CREATED, Json(build(&state.db, run).await?)))
+}
+
+/// "Salta il resto del mese": every item that is not done (`todo` or `paused`) becomes `skipped`, in one transaction.
+/// Skipped items never carry a transaction or a goal credit, so undoing is a plain
+/// `PATCH …/items/{id}` back to each item's previous state (`todo` or `paused`).
+#[utoipa::path(
+    post,
+    path = "/accounts/{account_id}/monthly-runs/{run}/skip-remaining",
+    operation_id = "skipRemainingMonthlyRunItems",
+    tag = "plans",
+    security(("bearer" = [])),
+    params(
+        ("account_id" = Uuid, Path, description = "Conto"),
+        ("run" = String, Path, description = "Mese `YYYY-MM` oppure id del piano del mese", example = "2026-12"),
+    ),
+    responses(
+        (status = 200, description = "Voci non fatte saltate; il piano del mese aggiornato", body = RunDto),
+        (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
+        (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
+        (status = 404, description = "Conto o mese non trovato", body = crate::openapi::ErrorResponse),
+        (status = 409, description = "Il mese è chiuso", body = crate::openapi::ErrorResponse),
+    )
+)]
+pub(super) async fn skip_remaining(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((account_id, key)): Path<(Uuid, String)>,
+) -> ApiResult<Json<RunDto>> {
+    let ctx = authz::account(&state.db, &user, account_id).await?;
+    ctx.require(Permission::PlanEdit)?;
+    ctx.require_writable()?;
+    let run = resolve(&state.db, account_id, &key).await?;
+    require_open(&run)?;
+
+    let txn = state.db.begin().await?;
+    // Lock the items so a concurrent tick cannot mark one done while it is being skipped.
+    let pending = monthly_run_items::Entity::find()
+        .filter(monthly_run_items::Column::RunId.eq(run.id))
+        .filter(monthly_run_items::Column::State.is_in(["todo", "paused"]))
+        .order_by_asc(monthly_run_items::Column::Sort)
+        .lock_exclusive()
+        .all(&txn)
+        .await?;
+    if !pending.is_empty() {
+        let before: Vec<_> = pending.iter().map(|i| json!({ "id": i.id, "state": i.state })).collect();
+        let ids: Vec<Uuid> = pending.iter().map(|i| i.id).collect();
+        let skipped: Decimal = pending.iter().map(|i| i.amount).sum();
+        monthly_run_items::Entity::update_many()
+            .col_expr(monthly_run_items::Column::State, Expr::value("skipped"))
+            .filter(monthly_run_items::Column::Id.is_in(ids.clone()))
+            .exec(&txn)
+            .await?;
+        audit::Event::on(&ctx, "monthly_run.items_skipped", Some(run.id))
+            .before(json!({ "items": before }))
+            .after(json!({ "month": run.month, "itemIds": ids, "skipped": skipped }))
+            .record(&txn)
+            .await?;
+    }
+    txn.commit().await?;
+    Ok(Json(build(&state.db, run).await?))
 }
 
 /// Close the month: it becomes read-only.
