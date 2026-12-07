@@ -107,7 +107,8 @@ function statusLabel(dto: GoalDto, deadline: YearMonth | null, completion: YearM
     case 'on_track':
       return deadline ? `In linea · ${shortMonth(deadline)}` : 'In linea';
     case 'late':
-      return p.monthsLate ? `In ritardo di ${months(p.monthsLate)}` : 'In ritardo';
+      // `monthsLate` is how far the projected arrival falls after the deadline, not how late the goal is today.
+      return completion ? `Oltre la scadenza · ${shortMonth(completion)}` : 'Oltre la scadenza';
     case 'long_term':
       return deadline ? `Lungo periodo · ${deadline.year}` : 'Lungo periodo';
     case 'no_deadline':
@@ -174,7 +175,8 @@ function scenarios(dto: GoalDto, tone: GoalTone, today: YearMonth, contributions
 
   const required = p.requiredMonthly ?? 0;
   if ((p.status === 'late' || p.status === 'unfunded') && required > m) {
-    const alt = Math.ceil(required / 10) * 10;
+    // The same amount the advice text asks for ("Ti servono € 288/mese"), not a rounder one.
+    const alt = Math.ceil(required);
     list.push({
       label: `Se passi a ${eur(alt)}/mese`,
       reachedBy: arrivalLabel(monthsToTarget(dto.savedAmount, dto.targetAmount, alt, r), today, yearOnly),
@@ -281,9 +283,11 @@ function advice(
     return {
       tone: 'warning',
       icon: 'schedule',
-      title: p.monthsLate ? `In ritardo di ${months(p.monthsLate)}` : 'In ritardo',
+      title: p.monthsLate ? `Arrivi ${months(p.monthsLate)} dopo la scadenza` : 'Arrivi dopo la scadenza',
       text:
-        (completion ? `Con ${eur(m)}/mese arrivi a ${longMonth(completion)}.` : `Con ${eur(m)}/mese non arrivi al traguardo.`) +
+        (completion
+          ? `Con ${eur(m)}/mese arrivi a ${longMonth(completion)}${deadline ? `, la scadenza è ${longMonth(deadline)}` : ''}.`
+          : `Con ${eur(m)}/mese non arrivi al traguardo.`) +
         (required && deadline ? ` Ti servono ${eur(required)}/mese per arrivarci entro ${shortMonth(deadline)}.` : ''),
     };
   }
