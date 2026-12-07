@@ -11,6 +11,16 @@
   white-space: nowrap;
 }
 
+.gain {
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--mu-success);
+
+  &.down {
+    color: var(--mu-error);
+  }
+}
+
 .spin {
   animation: spin 0.9s linear infinite;
 }

@@ -19,6 +19,7 @@ import { ProfileMenu } from '../../../settings/components/profile-menu/profile-m
 import { AccountCards } from '../../components/account-cards/account-cards';
 import { AllocationCard } from '../../components/allocation-card/allocation-card';
 import { BudgetCard } from '../../components/budget-card/budget-card';
+import { AddSheet } from '../../../positions/components/add-sheet/add-sheet';
 import { maskAmount } from '../../components/mask';
 import { PlanCard } from '../../components/plan-card/plan-card';
 import { QuickLinks } from '../../components/quick-links/quick-links';
@@ -36,6 +37,7 @@ const ACCOUNT_CARDS = 3;
   selector: 'mu-home-page',
   imports: [
     AccountCards,
+    AddSheet,
     AllocationCard,
     Avatar,
     BudgetCard,
@@ -69,6 +71,8 @@ export class HomePage {
   private readonly router = inject(Router);
 
   protected readonly quickLinks = HOME_QUICK_LINKS;
+  /** "Cosa vuoi aggiungere?" behind the FAB. */
+  protected readonly addOpen = signal(false);
 
   protected readonly hidden = this.household.hideAmounts;
 

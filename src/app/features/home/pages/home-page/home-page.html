@@ -72,7 +72,8 @@
 </mu-page>
 
 @if (session.can('portfolio.write')) {
-  <a mu-fab icon="add" float="above-nav" routerLink="/positions/new" aria-label="Nuova posizione"></a>
+  <button mu-fab type="button" icon="add" float="above-nav" aria-label="Aggiungi" (click)="addOpen.set(true)"></button>
+  <mu-add-sheet [(open)]="addOpen" />
 }
 
 <mu-strong-auth-sheet />

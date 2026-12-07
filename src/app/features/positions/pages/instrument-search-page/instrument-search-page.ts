@@ -5,13 +5,16 @@ import {
   Component,
   computed,
   effect,
+  inject,
   linkedSignal,
   signal,
   viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { api } from '../../../../core/api/api-client';
-import { EuroPipe, formatPercent } from '../../../../shared/format';
+import { PortfolioStore } from '../../../../core/data/portfolio-store';
+import { PricePipe, formatPercent } from '../../../../shared/format';
+import { Button } from '../../../../shared/ui/button/button';
 import { ChipOption, ChipSet } from '../../../../shared/ui/chip/chip-set';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
@@ -61,7 +64,8 @@ interface ResultSection {
   selector: 'mu-instrument-search-page',
   imports: [
     RouterLink,
-    EuroPipe,
+    PricePipe,
+    Button,
     TopAppBar,
     Page,
     SearchBar,
@@ -78,6 +82,7 @@ interface ResultSection {
 })
 export class InstrumentSearchPage {
   private readonly searchBar = viewChild.required(SearchBar);
+  private readonly store = inject(PortfolioStore);
   /** Opening the form from here makes it step 2 of the "new position" wizard. */
   protected readonly wizard = wizardState('position');
 
@@ -91,9 +96,38 @@ export class InstrumentSearchPage {
     });
   }
 
-  protected readonly query = signal('msci world');
-  protected readonly type = signal<TypeFilter>('etf');
-  protected readonly attributes = signal<readonly Attribute[]>(['acc', 'ucits', 'lowTer']);
+  // Opens empty, with no hidden filter: the user decides what to narrow.
+  protected readonly query = signal('');
+  protected readonly type = signal<TypeFilter>('all');
+  protected readonly attributes = signal<readonly Attribute[]>([]);
+
+  /** Instruments already held in this account, shown first while the field is empty. */
+  protected readonly owned = computed<ResultRow[]>(() => {
+    const seen = new Set<string>();
+    const rows: ResultRow[] = [];
+    for (const h of this.store.holdings()) {
+      const i = h.instrument;
+      if (!i || seen.has(i.id)) continue;
+      seen.add(i.id);
+      rows.push({
+        instrument: { id: i.id, name: i.name, ticker: i.ticker, isin: i.isin, kind: i.kind } as InstrumentDto,
+        caption: [i.isin ?? i.ticker, h.platform?.name].filter(Boolean).join(' · '),
+        price: h.price,
+        terText: '',
+        terTone: 'variant',
+      });
+    }
+    return rows;
+  });
+  /** Any filter is on: offer to clear them all at once. */
+  protected readonly filtered = computed(() => this.type() !== 'all' || this.attributes().length > 0);
+  /** Only on the untouched screen: once a filter is on, the filtered catalogue comes first. */
+  protected readonly showOwned = computed(() => !this.query().trim() && !this.filtered() && this.owned().length > 0);
+
+  protected clearFilters(): void {
+    this.type.set('all');
+    this.attributes.set([]);
+  }
 
   private readonly debouncedQuery = signal(this.query());
 
@@ -136,11 +170,11 @@ export class InstrumentSearchPage {
     const policies = (['acc', 'dist'] as const).filter((p) => attrs.includes(p));
     return (this.found() ?? []).filter((i) => {
       if (type !== 'all' && instrumentType(i.kind) !== type) return false;
-      // ETF attributes: distribution policy (either selected one) and UCITS
-      if (i.kind === 'etf') {
-        if (policies.length && (!i.distribution || !policies.includes(i.distribution))) return false;
-        if (attrs.includes('ucits') && !isUcits(i)) return false;
-      }
+      // Fund attributes: they only make sense for ETFs, so any of them leaves the other kinds out.
+      if (attrs.length && i.kind !== 'etf') return false;
+      if (policies.length && (!i.distribution || !policies.includes(i.distribution))) return false;
+      if (attrs.includes('ucits') && !isUcits(i)) return false;
+      if (attrs.includes('lowTer') && !(i.terPct !== null && i.terPct < LOW_TER)) return false;
       return true;
     });
   });

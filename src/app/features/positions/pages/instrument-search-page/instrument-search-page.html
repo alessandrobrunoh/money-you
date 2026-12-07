@@ -3,7 +3,33 @@
 <mu-page [gap]="12">
   <mu-search-bar label="ISIN, ticker o nome" [(value)]="query" />
   <mu-chip-set label="Tipo di strumento" bleed [options]="typeOptions" [(value)]="type" />
+  <div class="filters-head">
+    <span class="mu-label-m mu-text-variant">Filtri per ETF</span>
+    @if (filtered()) {
+      <button mu-button="text" size="s" type="button" icon="filter_alt_off" (click)="clearFilters()">Togli filtri</button>
+    }
+  </div>
   <mu-chip-set label="Caratteristiche ETF" bleed multiple [options]="attributeOptions" [(values)]="attributes" />
+
+  @if (showOwned()) {
+    <mu-section-header title="I tuoi strumenti" subtitle="registra un altro acquisto o una vendita" />
+    <mu-list>
+      @for (r of owned(); track r.instrument.id; let i = $index) {
+        <a
+          mu-list-item
+          routerLink="/positions/new"
+          [queryParams]="{ instrument: r.instrument.id }"
+          [state]="wizard"
+          [headline]="r.instrument.name"
+          [supporting]="r.caption"
+          [value]="r.price === null ? '' : (r.price | price)"
+          valueSize="s"
+        >
+          <mu-list-icon leading icon="history" [shape]="shapes[i % shapes.length]" tone="secondary" />
+        </a>
+      }
+    </mu-list>
+  }
 
   @for (s of sections(); track s.type; let first = $first) {
     <mu-section-header [title]="s.title" [count]="first ? countLabel(count()) : undefined" />
@@ -16,7 +42,7 @@
           [state]="wizard"
           [headline]="r.instrument.name"
           [supporting]="r.caption"
-          [value]="r.price === null ? '' : (r.price | euro: { decimals: 2 })"
+          [value]="r.price === null ? '' : (r.price | price)"
           valueSize="s"
           [valueSub]="r.terText"
           [valueSubTone]="r.terTone"
@@ -31,7 +57,7 @@
       <span class="mu-title-m">Nessun risultato</span>
       <span class="mu-body-m mu-text-variant">
         Prova con l'ISIN o il ticker, togli qualche filtro oppure
-        <a routerLink="/positions/new" [state]="wizard">aggiungilo a mano</a>.
+        <a routerLink="/positions/new" [queryParams]="{ kind: 'manual' }">aggiungilo a mano</a>.
       </span>
     </div>
     }

@@ -1,4 +1,4 @@
-<mu-top-app-bar title="Nuova posizione" leading="close" backLink="/positions" />
+<mu-top-app-bar [title]="title()" leading="close" backLink="/positions" />
 
 <mu-page [gap]="14">
   <mu-step-indicator flow="position" [step]="2" [total]="2" />
@@ -75,8 +75,8 @@
     <mu-text-field label="Nome" [placeholder]="namePlaceholder()" [(value)]="name" />
     <div class="fields">
       <mu-text-field [label]="amountLabel()" inputmode="decimal" prefix="€" [error]="amountError()" [(value)]="amountText" />
-      <mu-text-field label="Data" inputmode="numeric" trailingIcon="calendar_month" [error]="dateError()" [(value)]="date" />
-      <mu-text-field label="Dettaglio (facoltativo)" [supportingText]="locationHint()" [(value)]="location" />
+      <mu-text-field label="Aperto il" type="date" [error]="dateError()" [(value)]="date" />
+      <mu-text-field label="Nota" [supportingText]="locationHint() + ' · facoltativa'" [(value)]="location" />
       @if (manualKind() === 'deposit') {
         <mu-text-field label="Tasso lordo" inputmode="decimal" suffix="%" [error]="rateError()" [(value)]="rateText" />
       }
@@ -87,7 +87,7 @@
     <div class="fields">
       <mu-text-field label="Quantità" inputmode="decimal" suffix="pz" [error]="qtyError()" [(value)]="quantity" />
       <mu-text-field label="Prezzo" inputmode="decimal" prefix="€" [error]="priceError()" [(value)]="price" />
-      <mu-text-field label="Data" inputmode="numeric" trailingIcon="calendar_month" [error]="dateError()" [(value)]="date" />
+      <mu-text-field label="Data" type="date" [error]="dateError()" [(value)]="date" />
       <mu-text-field label="Commissioni" inputmode="decimal" prefix="€" [error]="feeError()" [(value)]="commission" />
     </div>
 
@@ -120,7 +120,20 @@
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full icon="check" [disabled]="!valid() || saving()" (click)="save()">Salva posizione</button>
+  <mu-action-hint #hint [text]="missing()" />
+  <button
+    mu-button
+    size="l"
+    full
+    icon="check"
+    [reason]="missing()"
+    (blocked)="hint.flash()"
+    [attr.aria-describedby]="hint.id"
+    [disabled]="saving()"
+    (click)="save()"
+  >
+    {{ existing() ? 'Registra operazione' : 'Salva posizione' }}
+  </button>
 </mu-bottom-actions>
 
 <mu-category-sheet [(open)]="newCategoryOpen" (saved)="onCategoryCreated($event)" />
