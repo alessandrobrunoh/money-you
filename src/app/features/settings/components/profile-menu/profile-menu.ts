@@ -11,6 +11,7 @@ import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { PendingApproval, PendingApprovals } from '../../../accounts/data/pending-approvals';
 
 interface ProfileLink {
   headline: string;
@@ -39,12 +40,15 @@ interface ProfileLink {
     <button
       type="button"
       class="trigger"
-      [attr.aria-label]="'Profilo e impostazioni di ' + me.name"
+      [attr.aria-label]="'Profilo e impostazioni di ' + me.name + (approvals.count() ? ', ' + approvalsLabel() : '')"
       aria-haspopup="dialog"
       [attr.aria-expanded]="open()"
-      (click)="open.set(true)"
+      (click)="openSheet()"
     >
       <mu-avatar [initials]="me.initials" [tone]="me.tone" filled [size]="32" />
+      @if (approvals.count()) {
+        <span class="dot" aria-hidden="true"></span>
+      }
     </button>
 
     <mu-bottom-sheet [(open)]="open" ariaLabel="Profilo e impostazioni" (closed)="onClosed()">
@@ -57,6 +61,17 @@ interface ProfileLink {
           }
         </div>
       </div>
+
+      @if (approvals.items().length) {
+        <mu-section-header variant="label" title="DA APPROVARE" />
+        <mu-list surface="lowest">
+          @for (a of approvals.items(); track a.id) {
+            <button mu-list-item type="button" [headline]="a.title" [supporting]="a.detail" chevron (click)="decide(a)">
+              <mu-list-icon leading [icon]="a.kind === 'plan' ? 'rate_review' : 'draw'" tone="warning" />
+            </button>
+          }
+        </mu-list>
+      }
 
       <mu-section-header variant="label" title="CONTO" />
       <mu-list surface="lowest">
@@ -102,12 +117,24 @@ interface ProfileLink {
       @include sl.button-reset;
       @include sl.state-layer(var(--mu-on-surface));
 
+      position: relative;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       width: 48px;
       height: 48px;
       border-radius: 50%;
+    }
+    /* Something waits for my signature (PL12). */
+    .dot {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--mu-error);
+      box-shadow: 0 0 0 2px var(--mu-surface);
     }
     .who {
       display: flex;
@@ -158,15 +185,38 @@ export class ProfileMenu {
         url: `/accounts/${account.id}/members`,
       });
     }
-    links.push({ headline: 'Vista famiglia', supporting: 'Tutti i conti insieme', icon: 'family_restroom', url: '/family' });
+    links.push(
+      { headline: 'Budget del mese', supporting: 'Spese, costi fissi e prestiti', icon: 'account_balance_wallet', url: '/budget' },
+      { headline: 'Categorie', supporting: 'Come raggruppi le posizioni', icon: 'category', url: '/home/categories' },
+      { headline: 'Vista famiglia', supporting: 'Tutti i conti insieme', icon: 'family_restroom', url: '/family' },
+    );
     return links;
   });
 
+  /** One topic per row (O5: two rows both said "privacy"). */
   protected readonly settingsLinks: ProfileLink[] = [
-    { headline: 'Sicurezza e privacy', supporting: 'Password e verifica in due passaggi', icon: 'shield_lock', url: '/settings/security' },
+    { headline: 'Sicurezza', supporting: 'Password, verifica in due passaggi, dispositivi', icon: 'shield_lock', url: '/settings/security' },
     { headline: 'PIN e blocco', supporting: 'Sblocco di questo dispositivo', icon: 'pin', url: '/settings/device' },
-    { headline: 'AI e privacy', supporting: "Dove gira il modello, cosa può fare l'agente", icon: 'stars', url: '/settings/ai-privacy' },
+    { headline: 'Agente AI', supporting: "Dove gira il modello, quali dati vede, cosa può fare", icon: 'stars', url: '/settings/ai-privacy' },
   ];
+
+  /** Plans and requests waiting for my signature, on any account. */
+  protected readonly approvals = inject(PendingApprovals);
+  protected readonly approvalsLabel = computed(() => {
+    const n = this.approvals.count();
+    return n === 1 ? '1 cosa da approvare' : `${n} cose da approvare`;
+  });
+
+  protected openSheet(): void {
+    // Something may have been signed elsewhere (the plan approval screen) since the list was loaded.
+    this.approvals.reload();
+    this.open.set(true);
+  }
+
+  protected decide(item: PendingApproval): void {
+    this.next = () => void this.approvals.open(item);
+    this.open.set(false);
+  }
 
   protected go(url: string): void {
     this.next = () => void this.router.navigateByUrl(url);
