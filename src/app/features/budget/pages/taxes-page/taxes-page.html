@@ -46,8 +46,7 @@
       {{ suggestion() }}
       <ng-container actions>
         <button mu-button="text" (click)="showSuggestion.set(false)">Più tardi</button>
-        <!-- The chat can't take a prefilled question yet: this opens it empty. -->
-        <a mu-button icon="stars" routerLink="/agent/chat">Chiedi all'agente</a>
+        <a mu-button icon="stars" routerLink="/agent/chat" [queryParams]="{ q: agentQuestion() }">Chiedi all'agente</a>
       </ng-container>
     </mu-callout>
   }

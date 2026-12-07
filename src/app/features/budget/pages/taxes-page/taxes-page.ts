@@ -139,11 +139,21 @@ export class TaxesPage {
   protected readonly annualCostsPct = computed(() => this.report()?.totals?.annualCostsPct ?? 0);
 
   /** The most expensive fund, when its TER is worth a comparison. */
-  protected readonly suggestion = computed(() => {
+  private readonly costliestFund = computed(() => {
     const lines = this.report()?.fundCosts?.lines ?? [];
     const top = lines.reduce<(typeof lines)[number] | null>((a, l) => (!a || l.terPct > a.terPct ? l : a), null);
-    if (!top || top.terPct < EXPENSIVE_TER_PCT) return '';
+    return top && top.terPct >= EXPENSIVE_TER_PCT ? top : null;
+  });
+  protected readonly suggestion = computed(() => {
+    const top = this.costliestFund();
+    if (!top) return '';
     return `${top.name} costa ${formatPercent(top.terPct, { decimals: 2 })} l'anno, il TER più alto del portafoglio. Vuoi un confronto con ETF simili più economici?`;
+  });
+  /** The question the chat opens with (prefilled, not sent). */
+  protected readonly agentQuestion = computed(() => {
+    const top = this.costliestFund();
+    if (!top) return '';
+    return `${top.name} ha un TER del ${formatPercent(top.terPct, { decimals: 2 })}: ci sono ETF simili più economici?`;
   });
 
   protected readonly documents = computed(() => {
