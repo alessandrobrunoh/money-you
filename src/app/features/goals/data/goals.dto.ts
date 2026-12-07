@@ -113,9 +113,11 @@ export interface CreateGoalBody {
   holdingPolicy?: HoldingPolicyDto;
   expectedReturnPct?: number;
   savedAmount?: number;
+  /** Funding saved with the goal, atomically: a 422 (`exceeds_item`, `params.free`) creates nothing. */
+  funding?: FundingInput[];
 }
 
-export type UpdateGoalBody = Partial<Omit<CreateGoalBody, 'savedAmount'>>;
+export type UpdateGoalBody = Partial<Omit<CreateGoalBody, 'savedAmount' | 'funding'>>;
 
 export interface FundingInput {
   planItemId?: string | null;

@@ -1,10 +1,8 @@
-<mu-top-app-bar variant="large" title="Tasse e costi">
-  <button mu-icon-button icon="download" label="Esporta report" (click)="exportReport()"></button>
-</mu-top-app-bar>
+<mu-top-app-bar variant="large" title="Tasse e costi" [subtitle]="'Stime per il ' + year()" backLink="/budget" />
 
 <mu-page>
-  @if (loadError()) {
-    <mu-callout tone="error" icon="error">{{ loadError() }}</mu-callout>
+  @if (data.taxesError(); as err) {
+    <mu-error-state layout="inline" [error]="err" title="Tasse non disponibili" (retry)="data.use('taxes')" />
   }
 
   <mu-card tone="high" [radius]="36" [padding]="22" [gap]="12">
@@ -29,7 +27,7 @@
         <span class="mu-body-s mu-text-variant">anno</span>
       </mu-donut-chart>
       <div class="costs-text">
-        <h2 class="mu-title-m">Costi annui</h2>
+        <h2 class="mu-title-m">TER e bolli dell'anno</h2>
         <span class="mu-body-s mu-text-variant">{{ annualCostsPct() | pct: { decimals: 2 } }} del patrimonio</span>
       </div>
     </div>
@@ -40,6 +38,7 @@
         </mu-list-item>
       }
     </mu-list>
+    <a mu-button="text" routerLink="/costs" trailingIcon="chevron_right">Tutti i costi degli investimenti</a>
   </mu-card>
 
   @if (showSuggestion() && suggestion()) {
@@ -47,7 +46,8 @@
       {{ suggestion() }}
       <ng-container actions>
         <button mu-button="text" (click)="showSuggestion.set(false)">Più tardi</button>
-        <a mu-button routerLink="/agent/chat">Confronta</a>
+        <!-- The chat can't take a prefilled question yet: this opens it empty. -->
+        <a mu-button icon="stars" routerLink="/agent/chat">Chiedi all'agente</a>
       </ng-container>
     </mu-callout>
   }
@@ -55,23 +55,17 @@
   <mu-section-header title="Dichiarazione dei redditi" />
   <mu-list>
     @for (d of documents(); track d.id) {
-      <button mu-list-item type="button" [headline]="d.label" [supporting]="d.detail" chevron>
+      <mu-list-item [headline]="d.label" [supporting]="d.detail">
         <mu-list-icon leading [icon]="d.icon" [shape]="d.shape" />
-      </button>
+      </mu-list-item>
     }
-    <mu-list-item headline="Report per il commercialista" supporting="PDF + CSV con tutti i movimenti">
-      <mu-list-icon leading icon="download" shape="cookie" tone="primary" />
-      <button
-        trailing
-        mu-button
-        [icon]="exportState() === 'done' ? 'check' : undefined"
-        [disabled]="exportState() === 'busy'"
-        (click)="exportReport()"
-      >
-        {{ exportState() === 'idle' ? 'Esporta' : exportState() === 'busy' ? 'Preparo…' : 'Pronto' }}
-      </button>
+    <mu-list-item headline="Report per il commercialista" supporting="PDF e CSV con tutti i movimenti: in arrivo">
+      <mu-list-icon leading icon="download" shape="cookie" />
     </mu-list-item>
   </mu-list>
 
-  <p class="mu-body-s mu-text-variant disclaimer">{{ disclaimer() }}</p>
+  <details class="method">
+    <summary class="mu-label-l">Come calcoliamo le stime</summary>
+    <p class="mu-body-s mu-text-variant">{{ disclaimer() }}</p>
+  </details>
 </mu-page>

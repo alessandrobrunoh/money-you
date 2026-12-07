@@ -86,14 +86,14 @@ interface GroupView {
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
-/** "Ogni 1 del mese", "Annuale · marzo", "Giugno e novembre", "38 rate restanti su 60 · fino a gen 2030". */
+/** "Il 1° di ogni mese", "Annuale · marzo", "Giugno e novembre", "38 rate restanti su 60 · fino a gen 2030". */
 function detailOf(c: RecurringCostDto, loan: LoanDto | undefined): string {
   if (loan) {
     const end = loan.lastDueDate ? ` · fino a ${formatMonthYear(loan.lastDueDate)}` : '';
     return `${loan.remainingInstalments} rate restanti su ${loan.instalments}${end}`;
   }
   let text: string;
-  if (c.frequency === 'monthly') text = c.dueDay ? `Ogni ${c.dueDay} del mese` : 'Mensile';
+  if (c.frequency === 'monthly') text = c.dueDay ? `${c.dueDay === 1 ? 'Il 1°' : `Il ${c.dueDay}`} di ogni mese` : 'Mensile';
   else if (c.frequency === 'annual') text = `Annuale · ${monthName(c.dueMonths[0] ?? 1)}`;
   else if (c.frequency === 'semiannual') text = capitalize(joinIt(c.dueMonths.map(monthName)));
   else text = FREQUENCY_LABEL[c.frequency];
@@ -177,14 +177,14 @@ export class RecurringCostsPage {
         monthly = counted.reduce((s, c) => s + c.dto.monthlyEquivalent, 0);
         // A group with only yearly costs reads better per year ("Tasse € 3.120/anno").
         const perYear = counted.length > 0 && counted.every((c) => c.frequency === 'yearly');
-        badge = perYear ? `${formatEuro(monthly * 12)}/anno` : `${formatEuro(monthly)}/mese`;
+        badge = perYear ? formatEuro(monthly * 12, { per: 'anno' }) : formatEuro(monthly, { per: 'mese' });
       } else if (f === 'monthly') {
         monthly = counted.reduce((s, c) => s + c.amount, 0);
-        badge = `${formatEuro(monthly)}/mese`;
+        badge = formatEuro(monthly, { per: 'mese' });
       } else {
         const yearly = counted.reduce((s, c) => s + c.amount, 0);
         monthly = yearly / 12;
-        badge = `${formatEuro(yearly)}/anno`;
+        badge = formatEuro(yearly, { per: 'anno' });
       }
       return { group, items, badge, monthly };
     }).filter((g) => g.items.length > 0);
@@ -231,7 +231,7 @@ export class RecurringCostsPage {
   });
 
   protected amountLabel(item: RecurringCost): string {
-    return item.frequency === 'yearly' ? `${formatEuro(item.amount)}/a` : formatEuro(item.amount);
+    return item.frequency === 'yearly' ? formatEuro(item.amount, { per: 'anno' }) : formatEuro(item.amount);
   }
 
   // ---------- create / edit ----------

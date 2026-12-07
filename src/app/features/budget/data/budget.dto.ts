@@ -13,7 +13,10 @@ export interface BudgetSummaryDto {
   settingsFrom: string | null;
   expectedIncome: number;
   variableBudget: number;
+  /** Fixed costs that fall due in this month (non-monthly ones only in their months). */
   fixedCostsTotal: number;
+  /** Monthly average of the fixed costs over a year: the "Costi ricorrenti" total. */
+  fixedCostsMonthlyAverage: number;
   fixedCosts: FixedCostItemDto[];
   fixedCostsPctOfIncome: number;
   categories: CategoryUsageDto[];
@@ -65,7 +68,30 @@ export interface BudgetCategoryDto {
   sort: number;
 }
 
-export type CostGroup = 'home' | 'utilities' | 'subscriptions' | 'insurance' | 'loans' | 'taxes' | 'investing' | 'other';
+/** `GET /accounts/{id}/expenses?month=`: newest first. */
+export interface ExpenseDto {
+  id: string;
+  /** `YYYY-MM-DD`. */
+  day: string;
+  /** EUR, positive. */
+  amount: number;
+  description: string;
+  budgetCategoryId: string | null;
+  source: 'manual' | 'sync' | 'import';
+  createdBy: string | null;
+  createdAt: string;
+}
+
+/** Body of `POST /accounts/{id}/expenses` (and, partially, `PATCH …/expenses/{id}`). */
+export interface ExpenseInput {
+  day: string;
+  amount: number;
+  /** 1–200 characters. */
+  description: string;
+  budgetCategoryId: string | null;
+}
+
+export type CostGroup ='home' | 'utilities' | 'subscriptions' | 'insurance' | 'loans' | 'taxes' | 'investing' | 'other';
 export type CostFrequencyDto = 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'annual';
 
 /** How many due months each frequency needs (`monthly` needs none). Mirrors `recurring::due_month_count`. */

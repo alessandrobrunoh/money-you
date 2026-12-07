@@ -1,41 +1,58 @@
 <mu-top-app-bar variant="large" [title]="'Budget di ' + monthName()" subtitle="Entrate, spese e limiti">
   @if (canEdit()) {
-    <button mu-icon-button icon="edit" label="Modifica budget" (click)="openMonthSheet()"></button>
+    <button mu-icon-button icon="edit" label="Modifica entrate e budget" (click)="openMonthSheet()"></button>
   }
 </mu-top-app-bar>
 
 <mu-page>
-  @if (loadError()) {
-    <mu-callout tone="error" icon="error">{{ loadError() }}</mu-callout>
+  @if (data.budgetError(); as err) {
+    <mu-error-state layout="inline" [error]="err" title="Budget non disponibile" (retry)="data.reloadBudget()" />
   }
 
-  <mu-card tone="primary" [radius]="36" [padding]="22">
-    <div class="hero-row">
-      <div class="hero-text">
-        <span class="mu-title-s">Restano da spendere</span>
-        <mu-amount [value]="remaining()" size="xl" />
-        <span class="mu-body-s">su {{ variableBudget() | euro }} di budget variabile</span>
+  @if (needsSetup()) {
+    <mu-card tone="high" [radius]="36" [padding]="22" [gap]="12">
+      <mu-media title="Imposta entrate e budget" titleSize="m" subtitle="Per sapere quanto puoi spendere e quanto resta da investire">
+        <mu-list-icon leading icon="tune" shape="cookie" tone="primary" filled [size]="48" />
+      </mu-media>
+      <span class="mu-body-m">
+        Indica quanto entra ogni mese e quanto vuoi spendere al massimo in spese variabili. I costi fissi li prendiamo
+        dai costi ricorrenti.
+      </span>
+      @if (canEdit()) {
+        <button mu-button size="m" icon="tune" (click)="openMonthSheet()">Imposta il budget</button>
+      }
+    </mu-card>
+  } @else if (summary()) {
+    <mu-card tone="primary" [radius]="36" [padding]="22">
+      <div class="hero-row">
+        <div class="hero-text">
+          <span class="mu-title-s">{{ overBudget() ? 'Budget superato di' : 'Restano da spendere' }}</span>
+          <mu-amount [value]="overBudget() ? spent() - variableBudget() : remaining()" size="xl" />
+          <span class="mu-body-s">su {{ variableBudget() | euro }} di budget variabile</span>
+        </div>
+        <mu-progress-ring
+          [value]="spentPct()"
+          [size]="96"
+          [thickness]="7.68"
+          [color]="heroColor()"
+          trackColor="var(--mu-tint-track)"
+          ariaLabel="Budget variabile speso"
+          [valueText]="(spent() | euro) + ' su ' + (variableBudget() | euro) + ', ' + daysLeftText()"
+        >
+          <span class="ring-value">{{ daysLeft() }}</span>
+          <span class="ring-label">{{ daysLeft() === 1 ? 'giorno' : 'giorni' }}<br />{{ daysLeft() === 1 ? 'rimasto' : 'rimasti' }}</span>
+        </mu-progress-ring>
       </div>
-      <mu-progress-ring
+      <mu-progress-bar
         [value]="spentPct()"
-        [size]="96"
-        [thickness]="7.68"
+        wavy
+        [color]="heroColor()"
         trackColor="var(--mu-tint-track)"
         ariaLabel="Budget variabile speso"
-        [valueText]="(spent() | euro) + ' su ' + (variableBudget() | euro) + ', ' + daysPassed() + ' giorni passati'"
-      >
-        <span class="ring-value">{{ daysPassed() }}</span>
-        <span class="mu-body-s mu-text-variant">giorni</span>
-      </mu-progress-ring>
-    </div>
-    <mu-progress-bar
-      [value]="spentPct()"
-      wavy
-      trackColor="var(--mu-tint-track)"
-      ariaLabel="Budget variabile speso"
-    />
-    <span class="mu-body-s">Speso {{ spent() | euro }} · {{ daysPassed() }} giorni passati su {{ daysInMonth() }}</span>
-  </mu-card>
+      />
+      <span class="mu-body-s">Speso {{ spent() | euro }} · {{ daysLeftText() }}</span>
+    </mu-card>
+  }
 
   <mu-section-header title="Il mese in breve" />
   <mu-list>
@@ -43,20 +60,23 @@
       headline="Entrate previste"
       [supporting]="incomeNote()"
       [value]="income() | euro"
-      valueTone="success"
     >
       <mu-list-icon leading icon="south_west" tone="success" />
     </mu-list-item>
-    <mu-list-item
+    <a
+      mu-list-item
+      routerLink="/budget/recurring"
       headline="Costi fissi"
       [supporting]="fixedCostsNote()"
       [value]="-fixedCosts() | euro"
+      [valueSub]="'media ' + (fixedCostsAverage() | euro: { per: 'mese' })"
+      chevron
     >
       <mu-list-icon leading icon="home" shape="square" />
-    </mu-list-item>
+    </a>
     <mu-list-item
       headline="Budget variabile"
-      supporting="Tetto per le categorie"
+      supporting="Tetto delle spese di tutti i giorni"
       [value]="-variableBudget() | euro"
     >
       <mu-list-icon leading icon="shopping_bag" shape="flower" />
@@ -65,7 +85,7 @@
       headline="Risparmio previsto → investimenti"
       [supporting]="savingsNote()"
       [value]="savings() | euro"
-      [valueTone]="savings() > 0 ? 'success' : 'error'"
+      [valueTone]="savings() < 0 ? 'error' : 'default'"
     >
       <mu-list-icon leading icon="savings" shape="cookie" [tone]="savings() > 0 ? 'success' : 'error'" />
     </mu-list-item>
@@ -103,17 +123,21 @@
     }
   }
 
-  @if (canEdit()) {
-    <mu-section-header title="Categorie · tetto in €" action="Modifica" (actionClick)="openCapsSheet()" />
-  } @else {
-    <mu-section-header title="Categorie · tetto in €" />
-  }
+  <mu-section-header
+    title="Categorie di spesa"
+    subtitle="Speso e tetto del mese"
+    [action]="canEdit() && rows().length ? 'Modifica tetti' : ''"
+    (actionClick)="openCapsSheet()"
+  />
   <mu-list>
     @for (c of rows(); track c.id) {
-      <mu-list-item
+      <a
+        mu-list-item
+        routerLink="/budget/expenses"
+        [queryParams]="{ category: c.id }"
         [headline]="c.label"
         [value]="c.spent | euro"
-        [valueSub]="'di ' + c.cap"
+        [valueSub]="'di ' + (c.cap | euro)"
         [valueTone]="c.state === 'over' ? 'error' : 'default'"
         [tone]="c.state === 'over' ? 'error' : 'default'"
       >
@@ -125,31 +149,107 @@
           [color]="barColor[c.state]"
           [ariaLabel]="c.label + ': ' + (c.spent | euro) + ' di ' + (c.cap | euro)"
         />
-      </mu-list-item>
+      </a>
     } @empty {
-      <mu-list-item headline="Nessuna categoria" supporting="Aggiungi le categorie per tenere d'occhio le spese">
-        <mu-list-icon leading icon="category" />
-      </mu-list-item>
+      @if (summary()) {
+        <mu-list-item headline="Nessuna categoria di spesa" supporting="Le categorie aiutano a tenere d'occhio le spese">
+          <mu-list-icon leading icon="category" />
+        </mu-list-item>
+      }
     }
   </mu-list>
   @if (unassignedText(); as text) {
     <mu-callout tone="secondary" variant="plain" icon="info">{{ text }}</mu-callout>
   }
 
-  @if (summary()) {
+  <mu-section-header
+    title="Ultime spese"
+    [action]="expenseCount() ? 'Tutte (' + expenseCount() + ')' : ''"
+    actionLink="/budget/expenses"
+  />
+  <mu-list>
+    @for (e of recentExpenses(); track e.expense.id) {
+      <button
+        mu-list-item
+        type="button"
+        [headline]="e.expense.description"
+        [supporting]="e.supporting"
+        [value]="e.expense.amount | euro: { decimals: 2 }"
+        [attr.aria-label]="'Modifica ' + e.expense.description"
+        (click)="editExpense(e.expense)"
+      >
+        <mu-list-icon leading [icon]="e.icon" />
+      </button>
+    } @empty {
+      @if (data.expensesLoaded()) {
+        <mu-list-item headline="Nessuna spesa questo mese" supporting="Segna le spese per vedere quanto resta del budget">
+          <mu-list-icon leading icon="receipt_long" />
+        </mu-list-item>
+      }
+    }
+  </mu-list>
+
+  @if (summary() && income() > 0) {
     <mu-callout [tone]="fixedCostsPct() > fixedCostsTargetPct ? 'warning' : 'secondary'" icon="trending_up">
-      Costi fissi al {{ fixedCostsPct() | pct }} delle entrate. Obiettivo: non oltre il {{ fixedCostsTargetPct }}% delle
-      entrate.
+      I costi fissi di questo mese sono il {{ fixedCostsPct() | pct }} delle entrate. Meglio non superare il
+      {{ fixedCostsTargetPct }}%.
     </mu-callout>
   }
+
+  <mu-section-header title="Costi e tasse" />
+  <mu-list>
+    <a
+      mu-list-item
+      routerLink="/budget/recurring"
+      headline="Costi ricorrenti"
+      supporting="Affitto, bollette, abbonamenti, rate"
+      [value]="fixedCostsAverage() | euro: { per: 'mese' }"
+      valueSize="s"
+      chevron
+    >
+      <mu-list-icon leading icon="event_repeat" shape="square" />
+    </a>
+    <a
+      mu-list-item
+      routerLink="/costs"
+      headline="Costi degli investimenti"
+      supporting="Commissioni, TER e bolli"
+      chevron
+    >
+      <mu-list-icon leading icon="receipt" shape="gem" />
+    </a>
+    <a mu-list-item routerLink="/taxes" headline="Tasse e costi" supporting="Imposte su guadagni e bolli dell'anno" chevron>
+      <mu-list-icon leading icon="account_balance" shape="cookie4" />
+    </a>
+  </mu-list>
 </mu-page>
 
-<mu-bottom-sheet [(open)]="monthSheetOpen" title="Modifica budget">
+@if (canEdit() && !needsSetup()) {
+  <button mu-fab icon="add" label="Aggiungi spesa" float="above-nav" (click)="addExpense()"></button>
+}
+
+<mu-expense-sheet [(open)]="expenseSheetOpen" [expense]="editingExpense()" [categories]="expenseCategories()" />
+
+<mu-bottom-sheet [(open)]="monthSheetOpen" title="Entrate e budget">
   <p class="mu-body-m mu-text-variant sheet-intro">
-    Entrate e budget variabile di {{ monthName() }}. I mesi successivi senza valori propri li riprendono.
+    Valgono per {{ monthName() }} e per i mesi successivi, finché non li cambi.
   </p>
-  <mu-text-field label="Entrate previste" inputmode="decimal" prefix="€" strong [(value)]="incomeText" />
-  <mu-text-field label="Budget variabile" inputmode="decimal" prefix="€" strong [(value)]="budgetText" />
+  <mu-text-field
+    label="Entrate previste"
+    inputmode="decimal"
+    prefix="€"
+    strong
+    supportingText="Stipendio e altre entrate del mese"
+    [(value)]="incomeText"
+  />
+  <mu-text-field
+    label="Budget variabile"
+    inputmode="decimal"
+    prefix="€"
+    strong
+    supportingText="Il massimo per spesa, trasporti, svago e le altre spese di tutti i giorni"
+    [(value)]="budgetText"
+  />
   @if (monthError()) {
     <span class="action-error">{{ monthError() }}</span>
   }

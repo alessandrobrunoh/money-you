@@ -63,14 +63,15 @@ export const SCREENS: ScreenDef[] = [
 
   // 4 · Piani
   { code: '4.1', title: 'I miei piani', path: 'plans', nav: true, tab: 'plans', load: () => import('../../features/plans/pages/plans-page/plans-page').then((m) => m.PlansPage) },
-  { code: '4.2', title: 'Nuovo piano · Allocazione', path: 'plans/new', nav: false, load: () => import('../../features/plans/pages/plan-builder-page/plan-builder-page').then((m) => m.PlanBuilderPage) },
+  { code: '4.2', title: 'Nuovo piano · Versamenti mensili', path: 'plans/new', nav: false, load: () => import('../../features/plans/pages/plan-builder-page/plan-builder-page').then((m) => m.PlanBuilderPage) },
   { code: '4.3', title: 'Approva piano', path: 'plans/approve', nav: false, load: () => import('../../features/plans/pages/plan-approval-page/plan-approval-page').then((m) => m.PlanApprovalPage) },
   { code: '4.4', title: 'Piano mensile', path: 'plans/monthly', nav: true, tab: 'plans', load: () => import('../../features/plans/pages/monthly-plan-page/monthly-plan-page').then((m) => m.MonthlyPlanPage) },
-  { code: '4.5', title: 'Target', path: 'plans/targets', nav: false, load: () => import('../../features/plans/pages/targets-page/targets-page').then((m) => m.TargetsPage) },
+  { code: '4.5', title: 'Target del patrimonio', path: 'plans/targets', nav: false, load: () => import('../../features/plans/pages/targets-page/targets-page').then((m) => m.TargetsPage) },
   { code: '4.6', title: 'Ribilancia', path: 'plans/rebalance', nav: false, load: () => import('../../features/plans/pages/rebalance-page/rebalance-page').then((m) => m.RebalancePage) },
 
   // 5 · Budget, costi e tasse
   { code: '5.1', title: 'Budget mensile', path: 'budget', nav: true, tab: 'home', load: () => import('../../features/budget/pages/budget-page/budget-page').then((m) => m.BudgetPage) },
+  { code: '5.7', title: 'Spese del mese', path: 'budget/expenses', nav: true, tab: 'home', load: () => import('../../features/budget/pages/expenses-page/expenses-page').then((m) => m.ExpensesPage) },
   { code: '5.2', title: 'Costi ricorrenti', path: 'budget/recurring', nav: true, tab: 'home', load: () => import('../../features/budget/pages/recurring-costs-page/recurring-costs-page').then((m) => m.RecurringCostsPage) },
   { code: '5.3', title: 'Dettaglio prestito', path: 'budget/loans/:id', example: 'budget/loans/auto', nav: false, load: () => import('../../features/budget/pages/loan-detail-page/loan-detail-page').then((m) => m.LoanDetailPage) },
   { code: '5.4', title: 'Tasse e costi', path: 'taxes', nav: true, tab: 'home', load: () => import('../../features/budget/pages/taxes-page/taxes-page').then((m) => m.TaxesPage) },

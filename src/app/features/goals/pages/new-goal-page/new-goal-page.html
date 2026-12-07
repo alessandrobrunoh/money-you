@@ -39,6 +39,7 @@
         trailingIcon="calendar_month"
         trailingAction
         trailingLabel="Scegli la scadenza"
+        placeholder="Scegli"
         [value]="deadlineLabel()"
         (trailingClick)="deadlineMenu.toggle()"
       />
@@ -81,16 +82,21 @@
       [step]="10"
       [format]="euro"
       [labels]="sliderLabels()"
-      [(value)]="monthly"
+      [disabled]="sliderMax() <= 0"
+      [value]="monthly()"
+      (valueChange)="setMonthly($event)"
     />
+    @if (freeText()) {
+      <p class="mu-body-s mu-text-variant free">{{ freeText() }}</p>
+    }
   </mu-card>
 
   <mu-card [tone]="planTone()" [radius]="32" [gap]="10" aria-live="polite">
     <div class="plan-head">
       <mu-list-icon
-        [icon]="planOk() ? 'event_available' : 'event_busy'"
+        [icon]="!plan() ? 'event' : planOk() ? 'event_available' : 'event_busy'"
         shape="cookie"
-        [tone]="planTone()"
+        [tone]="!plan() ? 'glass' : planOk() ? 'success' : 'warning'"
         filled
         [size]="44"
         [iconSize]="22"
@@ -98,14 +104,16 @@
       <span class="plan-title">{{ planTitle() }}</span>
     </div>
     <p class="mu-body-m plan-text">{{ planText() }}</p>
-    <mu-progress-bar
-      [value]="plan().progress"
-      [thickness]="10"
-      [color]="planColor()"
-      trackColor="var(--mu-tint-glass)"
-      [target]="100"
-      ariaLabel="Tempo per arrivarci rispetto alla scadenza"
-    />
+    @if (plan(); as p) {
+      <mu-progress-bar
+        [value]="p.progress"
+        [thickness]="10"
+        [color]="planColor()"
+        trackColor="var(--mu-tint-glass)"
+        [target]="100"
+        ariaLabel="Tempo per arrivarci rispetto alla scadenza"
+      />
+    }
   </mu-card>
 
   @if (error(); as err) {
@@ -114,5 +122,17 @@
 </mu-page>
 
 <mu-bottom-actions>
-  <button mu-button size="l" full [disabled]="!canCreate()" (click)="create()">{{ submitLabel() }}</button>
+  <mu-action-hint #hint [text]="reason()" />
+  <button
+    mu-button
+    size="l"
+    full
+    [reason]="reason()"
+    [disabled]="busy()"
+    [attr.aria-describedby]="hint.id"
+    (blocked)="hint.flash()"
+    (click)="create()"
+  >
+    {{ submitLabel() }}
+  </button>
 </mu-bottom-actions>

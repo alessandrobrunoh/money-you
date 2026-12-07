@@ -1,12 +1,26 @@
 <mu-bottom-sheet [(open)]="open" [title]="isEdit() ? 'Modifica costo' : 'Nuovo costo'">
-  <mu-text-field label="Nome" [maxlength]="120" strong [(value)]="label" />
-  <mu-text-field label="Importo" inputmode="decimal" prefix="€" strong [(value)]="amount" />
+  <mu-text-field label="Nome" placeholder="Es. Affitto" [maxlength]="120" strong [error]="errors().label" [(value)]="label" />
+  <mu-text-field
+    label="Importo"
+    inputmode="decimal"
+    prefix="€"
+    strong
+    [supportingText]="neededMonths() > 0 ? 'Quanto paghi a ogni scadenza' : ''"
+    [error]="errors().amount"
+    [(value)]="amount"
+  />
 
   <div class="selects">
     @if (cost()?.costGroup !== 'loans') {
-      <mu-select label="Tipo" [options]="groupOptions" [(value)]="group" />
+      <div class="select-field">
+        <span class="mu-label-m mu-text-variant">Tipo</span>
+        <mu-select label="Tipo" [options]="groupOptions" [(value)]="group" />
+      </div>
     }
-    <mu-select label="Periodicità" [options]="frequencyOptions" [(value)]="frequency" />
+    <div class="select-field">
+      <span class="mu-label-m mu-text-variant">Ogni quanto</span>
+      <mu-select label="Ogni quanto" [options]="frequencyOptions" [(value)]="frequency" />
+    </div>
   </div>
 
   @if (neededMonths() > 0) {
@@ -25,7 +39,17 @@
     </div>
   }
 
-  <mu-text-field label="Giorno di addebito" inputmode="numeric" placeholder="1–31" [(value)]="dueDay" />
+  @if (errors().months) {
+    <span class="action-error" role="alert">{{ errors().months }}</span>
+  }
+
+  <mu-text-field
+    label="Giorno di addebito (facoltativo)"
+    inputmode="numeric"
+    supportingText="Un numero da 1 a 31, es. 15"
+    [error]="errors().day"
+    [(value)]="dueDay"
+  />
 
   <mu-list surface="lowest">
     <mu-list-item headline="Importo stimato" supporting="Bollette e spese che cambiano" headlineStyle="dense">

@@ -1,12 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { errorMessage } from '../../../../core/api/api-error';
 import { ChartSegment, DonutChart, StackedBar } from '../../../../shared/charts';
 import { EuroPipe, PercentPipe, formatEuro, formatPercent } from '../../../../shared/format';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
-import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
+import { ErrorState } from '../../../../shared/ui/error-state/error-state';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
@@ -62,8 +61,8 @@ function gainDetail(l: GainLineDto): string {
     Callout,
     Card,
     DonutChart,
+    ErrorState,
     EuroPipe,
-    IconButton,
     List,
     ListIcon,
     ListItem,
@@ -79,14 +78,13 @@ function gainDetail(l: GainLineDto): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TaxesPage {
-  private readonly data = inject(BudgetApi);
+  protected readonly data = inject(BudgetApi);
 
   constructor() {
     this.data.use('taxes');
   }
 
   private readonly report = this.data.taxes;
-  protected readonly loadError = computed(() => (this.data.taxesError() ? errorMessage(this.data.taxesError()) : ''));
   protected readonly year = computed(() => this.report()?.year ?? this.data.year);
 
   /** Losses that can still offset gains: carried forward by the server when available, else this year's net losses. */
@@ -167,19 +165,12 @@ export class TaxesPage {
   );
 
   protected readonly showSuggestion = signal(true);
-  protected readonly exportState = signal<'idle' | 'busy' | 'done'>('idle');
 
+  /** Small yearly amounts: whole euros or cents, never one decimal. */
   protected oneDecimal(v: number): string {
     return formatEuro(v, { decimals: 'auto' });
   }
 
-  /**
-   * Local fallback: the API has no accountant report export yet (no `/accounts/{id}/taxes/export`), so this only
-   * plays the mockup's busy → done states.
-   */
-  protected exportReport(): void {
-    if (this.exportState() !== 'idle') return;
-    this.exportState.set('busy');
-    setTimeout(() => this.exportState.set('done'), 900);
-  }
+  // The accountant report has no export endpoint yet (`/accounts/{id}/taxes/export`): the row says "in arrivo"
+  // instead of pretending to export.
 }

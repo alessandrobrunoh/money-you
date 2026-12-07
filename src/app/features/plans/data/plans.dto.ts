@@ -146,13 +146,21 @@ export interface RunItemDto {
 }
 
 export interface RunProgressDto {
+  /** Σ amounts of the items that are not skipped. */
   planned: number;
   done: number;
   remaining: number;
+  /** Σ amounts of the skipped items: plan money this month will not invest. */
+  skipped: number;
+  /** Over the items that are not skipped, so a month can be at 100% and still not `completed`. */
   pct: number;
   itemsDone: number;
+  /** Items that are not skipped. */
   itemsTotal: number;
+  /** Every item done and none skipped: the one definition of a completed month (also used by Statistiche). */
   completed: boolean;
+  /** The month is over (or closed) and not `completed`: "sotto il piano". */
+  underPlan: boolean;
   daysLeft: number;
 }
 
@@ -252,6 +260,19 @@ export interface InstrumentDto {
   ticker: string;
   /** `etf`, `etc`, `stock`, `bond`, `crypto`… */
   kind: string;
+  /** Key of the portfolio category the instrument usually goes to (`etf-core`, `crypto`…). */
+  defaultCategory?: string | null;
+}
+
+/** `GET /accounts/{a}/categories`: the account's asset categories, with the role presets rely on. */
+export interface AssetCategoryDto {
+  id: string;
+  key: string;
+  label: string;
+  color: string;
+  sort: number;
+  /** `cash`, `equity`, `bond`, `thematic`, `crypto`, `trading`, `commodity`, `real_estate`, `other`. */
+  role: string;
 }
 
 /** `GET /platforms` (global catalog). */

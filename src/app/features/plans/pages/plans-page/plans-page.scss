@@ -50,6 +50,17 @@
   flex: 1 1 0;
 }
 
+.split-label {
+  opacity: 0.8;
+}
+
+.bar {
+  flex-shrink: 0;
+  width: 12px;
+  height: 40px;
+  border-radius: 5px;
+}
+
 .donut-value {
   font-size: 24px;
   line-height: normal;

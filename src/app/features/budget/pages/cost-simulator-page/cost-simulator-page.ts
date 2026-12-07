@@ -1,10 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { Legend, LegendItem, LineChart, LineSeries } from '../../../../shared/charts';
 import { EuroPipe, formatEuro, formatPercent } from '../../../../shared/format';
-import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
-import { Button } from '../../../../shared/ui/button/button';
 import { Card } from '../../../../shared/ui/card/card';
 import { Checkbox } from '../../../../shared/ui/checkbox/checkbox';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
@@ -22,6 +19,7 @@ import {
   CostParams,
   DEFAULT_RATE_PCT,
   DEFAULT_YEARS,
+  REAL_VALUES_LABEL,
   SimInputs,
   includedCosts,
   scenariosFor,
@@ -52,8 +50,6 @@ const FIELD_LIMITS: Record<keyof SimInputs, [number, number]> = {
 @Component({
   selector: 'mu-cost-simulator-page',
   imports: [
-    BottomActions,
-    Button,
     Card,
     Checkbox,
     EuroPipe,
@@ -64,7 +60,6 @@ const FIELD_LIMITS: Record<keyof SimInputs, [number, number]> = {
     ListIcon,
     ListItem,
     Page,
-    RouterLink,
     SectionHeader,
     Switch,
     TextField,
@@ -145,8 +140,12 @@ export class CostSimulatorPage {
     return { initial: read('initial'), monthly: read('monthly'), rate: read('rate'), years: Math.round(read('years')) };
   });
 
+  /** Off by default: nominal euros, so inflation never looks like a cost. */
+  protected readonly real = signal(false);
+  protected readonly realLabel = REAL_VALUES_LABEL;
+
   protected readonly result = computed(() =>
-    simulate(this.inputs(), this.params(), this.scenarios(), this.included(), this.active()),
+    simulate(this.inputs(), this.params(), this.scenarios(), this.included(), this.active(), this.real()),
   );
 
   protected readonly series = computed<LineSeries[]>(() => [
@@ -189,6 +188,7 @@ export class CostSimulatorPage {
     }
     this.included.set(new Set(this.costs().map((c) => c.id)));
     this.active.set(new Set(this.scenarios().filter((s) => s.on).map((s) => s.id)));
+    this.real.set(false);
   }
 }
 

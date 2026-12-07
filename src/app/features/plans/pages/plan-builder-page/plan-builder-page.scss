@@ -21,10 +21,25 @@
   gap: 2px;
 }
 
-.caption {
+.amount-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.caption,
+.balance {
   font-size: 12px;
   line-height: normal;
   letter-spacing: 0.3px;
+}
+
+.balance {
+  font-weight: 600;
+}
+
+.sheet-note {
+  margin: 0;
 }
 
 .ring-value {
@@ -68,6 +83,10 @@
   line-height: normal;
   letter-spacing: 0.2px;
   text-decoration: none;
+  font-family: inherit;
+  text-align: start;
+  border: none;
+  cursor: pointer;
   transition: background-color var(--mu-dur-short) linear;
 
   &:hover {

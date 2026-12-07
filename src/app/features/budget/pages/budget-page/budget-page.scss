@@ -24,6 +24,14 @@
   color: var(--mu-on-surface);
 }
 
+.ring-label {
+  font-size: 11px;
+  line-height: 13px;
+  letter-spacing: 0.3px;
+  text-align: center;
+  color: var(--mu-on-surface-variant);
+}
+
 .cap-bar {
   width: 170px;
   max-width: 100%;

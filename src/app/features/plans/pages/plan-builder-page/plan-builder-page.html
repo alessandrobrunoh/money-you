@@ -1,14 +1,18 @@
 <mu-top-app-bar [title]="title()" leading="close" backLink="/plans" leadingLabel="Chiudi la bozza">
-  <button mu-icon-button icon="more_vert" label="Altre opzioni" (click)="menuItems().length && menu.toggle()"></button>
-  <mu-menu #menu [items]="menuItems()" align="end" label="Altre opzioni" (itemSelect)="onMenu($event.value)" />
+  @if (menuItems().length) {
+    <button mu-icon-button icon="more_vert" label="Altre opzioni" (click)="menu.toggle()"></button>
+    <mu-menu #menu [items]="menuItems()" align="end" label="Altre opzioni" (itemSelect)="onMenu($event.value)" />
+  }
 </mu-top-app-bar>
 
 <mu-page>
-  <mu-step-indicator flow="plan" [step]="1" [total]="2" label="cosa compri ogni mese" />
+  @if (inWizard) {
+    <mu-step-indicator flow="plan" [step]="1" [total]="2" label="versamenti mensili" />
+  }
 
   @if (notDraft(); as v) {
     <mu-callout tone="secondary" icon="info">
-      La versione v{{ v.number }} non è più una bozza e non si può modificare.
+      Questa versione non è più una bozza e non si può modificare.
       <a routerLink="/plans/approve" [queryParams]="{ id: v.id }">Vai al confronto</a>
     </mu-callout>
   }
@@ -17,32 +21,42 @@
     <div class="amount-row">
       <div class="amount-text">
         <span class="mu-label-l">Ogni mese dividi</span>
-        <mu-amount [value]="monthly()" size="xl" />
+        <div class="amount-line">
+          <mu-amount [value]="monthly()" size="xl" />
+          @if (canEdit()) {
+            <button mu-icon-button icon="edit" [size]="40" label="Cambia quanto dividi ogni mese" (click)="editMonthly()"></button>
+          }
+        </div>
         @if (freeBudget() !== null) {
-          <span class="caption">di {{ freeBudget() | euro }} liberi dal budget</span>
+          <span class="caption">{{ freeBudget() | euro }} liberi dal budget</span>
         }
       </div>
       <mu-progress-ring
         [value]="allocated()"
         [size]="84"
-        [color]="allocated() === 100 ? 'var(--mu-success)' : 'var(--mu-warning)'"
+        [color]="balanced() ? 'var(--mu-success)' : 'var(--mu-warning)'"
         trackColor="var(--mu-surface-container-lowest)"
-        ariaLabel="Quota allocata"
+        ariaLabel="Quota divisa tra le voci"
       >
         <span class="ring-value">{{ allocated() | pct: { decimals: 0 } }}</span>
-        <span class="ring-label">allocato</span>
+        <span class="ring-label">diviso</span>
       </mu-progress-ring>
     </div>
-    <mu-stacked-bar [segments]="segments()" ariaLabel="Divisione della bozza" />
+    <mu-stacked-bar [segments]="segments()" ariaLabel="Divisione dei versamenti mensili" />
+    <span class="balance" aria-live="polite">{{ balanceText() }}</span>
   </mu-card>
 
   <mu-list>
     @for (row of rows(); track row.key) {
-      <mu-list-item
+      <button
+        mu-list-item
+        type="button"
+        [disabled]="!canEdit()"
         [headline]="row.name"
         [supporting]="row.detail"
-        [value]="row.pct | pct: { decimals: 0 }"
-        [valueSub]="(monthly() * row.pct) / 100 | euro"
+        [value]="row.pct | pct: { decimals: row.pct % 1 ? 1 : 0 }"
+        [valueSub]="row.amount | euro"
+        (click)="openRow(row.key)"
       >
         <span leading class="bar" [style.background]="row.color" aria-hidden="true"></span>
         <mu-progress-bar
@@ -54,28 +68,99 @@
           [color]="row.color"
           [ariaLabel]="row.name"
         />
-      </mu-list-item>
+      </button>
     }
   </mu-list>
 
-  <a class="add" routerLink="/positions/search">
-    <mu-icon name="add_circle" [size]="24" />
-    <span>Aggiungi ETF, indice, azione, crypto, bond…</span>
-  </a>
+  @if (canEdit()) {
+    <button class="add" type="button" (click)="openRow(null)">
+      <mu-icon name="add_circle" [size]="24" />
+      <span>Aggiungi ETF, indice, azione, crypto, bond…</span>
+    </button>
 
-  <mu-chip-set
-    label="Parti da un modello"
-    [options]="templateOptions"
-    [required]="false"
-    [(value)]="template"
-  />
+    <mu-chip-set
+      label="Parti da un modello"
+      [options]="templateOptions"
+      [required]="false"
+      [(value)]="templateChip"
+      (valueChange)="chooseTemplate($event)"
+    />
+  }
 </mu-page>
 
 <mu-bottom-actions>
   @if (error(); as err) {
     <mu-callout tone="error" variant="plain" icon="error">{{ err }}</mu-callout>
   }
-  <button mu-button size="l" full type="button" [disabled]="!canContinue()" (click)="continue()">
+  <mu-action-hint #hint [text]="reason()" />
+  <button
+    mu-button
+    size="l"
+    full
+    type="button"
+    [reason]="reason()"
+    [disabled]="busy()"
+    [attr.aria-describedby]="hint.id"
+    (blocked)="hint.flash()"
+    (click)="continue()"
+  >
     Continua · confronta con l'attuale
   </button>
 </mu-bottom-actions>
+
+<mu-plan-item-sheet
+  [(open)]="sheetOpen"
+  [item]="editingInput()"
+  [monthly]="monthly()"
+  [free]="freePct()"
+  [categories]="categories()"
+  [platforms]="platforms()"
+  [instruments]="instruments()"
+  (saved)="saveRow($event)"
+  (removed)="removeRow()"
+/>
+
+<mu-bottom-sheet [(open)]="monthlyOpen" title="Ogni mese dividi">
+  <mu-text-field
+    label="Importo mensile"
+    inputmode="decimal"
+    prefix="€"
+    placeholder="0"
+    strong
+    [error]="monthlyError()"
+    [supportingText]="freeBudget() !== null ? (freeBudget() | euro) + ' liberi dal budget di questo mese' : ''"
+    [(value)]="monthlyText"
+  />
+  <p class="mu-body-s mu-text-variant sheet-note">
+    Le voci in percentuale seguono il nuovo totale; quelle a importo fisso restano uguali.
+  </p>
+  <mu-action-hint #monthlyHint [text]="monthlyReason()" />
+  <ng-container actions>
+    <button mu-button="text" type="button" (click)="monthlyOpen.set(false)">Annulla</button>
+    <button
+      mu-button
+      size="m"
+      type="button"
+      [reason]="monthlyReason()"
+      [attr.aria-describedby]="monthlyHint.id"
+      (blocked)="monthlyHint.flash()"
+      (click)="saveMonthly()"
+    >
+      Fatto
+    </button>
+  </ng-container>
+</mu-bottom-sheet>
+
+<mu-bottom-sheet [(open)]="confirmOpen" title="Sostituire le voci?">
+  <p class="mu-body-m sheet-note">
+    @if (pendingTemplate()) {
+      Il modello «{{ pendingLabel() }}» prende il posto delle voci che hai modificato.
+    } @else {
+      Torni alle voci salvate nella bozza: le modifiche fatte qui si perdono.
+    }
+  </p>
+  <ng-container actions>
+    <button mu-button="text" type="button" (click)="confirmOpen.set(false)">Annulla</button>
+    <button mu-button size="m" type="button" (click)="applyTemplate(pendingTemplate())">Sostituisci</button>
+  </ng-container>
+</mu-bottom-sheet>

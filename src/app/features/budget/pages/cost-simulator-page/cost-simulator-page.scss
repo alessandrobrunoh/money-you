@@ -24,7 +24,7 @@
   white-space: nowrap;
 
   &.muted {
-    color: rgb(33 0 93 / 67%);
+    color: color-mix(in srgb, var(--mu-on-primary-container) 67%, transparent);
   }
 }
 

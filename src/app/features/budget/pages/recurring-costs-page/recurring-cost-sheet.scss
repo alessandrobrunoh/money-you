@@ -1,7 +1,13 @@
 .selects {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 16px;
+}
+
+.select-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .months {

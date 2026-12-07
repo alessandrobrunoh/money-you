@@ -71,10 +71,12 @@
   letter-spacing: 0.2px;
 }
 
-.target-value {
-  font-weight: 600;
-  letter-spacing: 0.1px;
-  color: var(--mu-primary);
+.explainer {
+  margin: 0;
+
+  a {
+    color: var(--mu-primary);
+  }
 }
 
 .status {
