@@ -5,7 +5,9 @@ import { filter, firstValueFrom } from 'rxjs';
 import { ApiClient, api } from '../api/api-client';
 import { ApiError } from '../api/api-error';
 import { MeAccount, Me, MfaChallenge, Permission, TokenResponse } from '../api/models';
-import { StoredTokens, tokenStorage } from './token-storage';
+import { OfflineCache } from '../offline/offline-cache';
+import { OfflineStatus } from '../offline/offline-status';
+import { StoredTokens, tokenStorage, tokenUserId } from './token-storage';
 
 export type LoginResult = { kind: 'ok' } | { kind: 'mfa'; mfaToken: string };
 
@@ -104,6 +106,8 @@ export class SessionService {
   private readonly router = inject(Router);
   /** Bypasses interceptors: used for refresh so it can't loop through `authInterceptor`. */
   private readonly rawHttp = new HttpClient(inject(HttpBackend));
+  private readonly offlineCache = inject(OfflineCache);
+  private readonly offlineStatus = inject(OfflineStatus);
 
   private readonly tokens = signal<StoredTokens | null>(tokenStorage.read());
   readonly me = signal<Me | null>(null);
@@ -112,6 +116,8 @@ export class SessionService {
 
   readonly isAuthenticated = computed(() => this.tokens() !== null && this.me() !== null);
   readonly accessToken = computed(() => this.tokens()?.accessToken ?? null);
+  /** The user the stored tokens belong to (`sub` of the access token), known before `/auth/me` answers. */
+  readonly userId = computed(() => tokenUserId(this.tokens()?.accessToken));
 
   /** True when the stored access token is expired or about to be (30 s margin for clock skew and latency). */
   accessTokenStale(): boolean {
@@ -140,6 +146,12 @@ export class SessionService {
       if (!this.locked() || LOCK_FREE.test(e.url)) return;
       void this.router.navigate(['/unlock'], { queryParams: { returnUrl: e.url } });
     });
+    if (typeof window !== 'undefined') {
+      // Back online after using cached data: refresh tokens and profile now (a revoked session ends here).
+      window.addEventListener('online', () => {
+        if (this.tokens()) void this.loadMe().catch(() => undefined);
+      });
+    }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => this.onVisibilityChange());
     }
@@ -183,12 +195,16 @@ export class SessionService {
   /** Startup: reload the profile if a session is stored. Never throws. */
   async restore(): Promise<void> {
     if (!this.tokens()) return;
+    const userId = this.userId();
+    if (userId) await this.offlineCache.claim(userId);
     try {
+      // Offline, `/auth/me` comes from the encrypted cache, so the user stays signed in (see `offlineInterceptor`).
       await this.loadMe();
       // Reopening the app with a saved session asks for the device PIN first (D8).
       if (this.devicePin()) this.locked.set(true);
-    } catch {
-      this.clear();
+    } catch (err) {
+      // Offline with nothing cached: keep the tokens for when the network is back.
+      if (ApiError.from(err).code !== 'network') this.clear();
     }
   }
 
@@ -352,14 +368,23 @@ export class SessionService {
     this.tokens.set(tokenStorage.write(res));
     this.activeAccountId.set(null);
     this.locked.set(false);
+    // Another user's offline cache (and key) must not survive this user signing in.
+    const userId = this.userId();
+    if (userId) await this.offlineCache.claim(userId);
     await this.loadMe();
   }
 
+  /**
+   * End the session on this device: tokens, profile and the encrypted offline cache with its key (logout, revoked
+   * session, refresh refused, account gone).
+   */
   private clear(): void {
     tokenStorage.clear();
     this.tokens.set(null);
     this.me.set(null);
     this.activeAccountId.set(null);
     this.locked.set(false);
+    this.offlineStatus.reset();
+    void this.offlineCache.wipe();
   }
 }

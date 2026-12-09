@@ -13,6 +13,7 @@ import { provideRouter, withComponentInputBinding, withInMemoryScrolling, withVi
 import { provideServiceWorker } from '@angular/service-worker';
 import { routes } from './app.routes';
 import { authInterceptor } from './core/auth/auth.interceptor';
+import { offlineInterceptor } from './core/offline/offline.interceptor';
 import { SessionService } from './core/auth/session';
 import { provideAppUpdates } from './core/pwa/app-updates';
 
@@ -21,7 +22,8 @@ registerLocaleData(localeIt);
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
-    provideHttpClient(withFetch(), withInterceptors([authInterceptor])),
+    // The offline interceptor wraps the auth one, so it sees the final outcome (after any token refresh).
+    provideHttpClient(withFetch(), withInterceptors([offlineInterceptor, authInterceptor])),
     // Restore the saved session (refreshing tokens if needed) before the first navigation runs the guards.
     provideAppInitializer(() => inject(SessionService).restore()),
     provideRouter(
@@ -32,7 +34,8 @@ export const appConfig: ApplicationConfig = {
       withInMemoryScrolling({ scrollPositionRestoration: 'enabled', anchorScrolling: 'enabled' }),
     ),
     { provide: LOCALE_ID, useValue: 'it-IT' },
-    // PWA: app shell, assets and fonts work offline; API calls are never cached (financial data stays on the server).
+    // PWA: app shell, every lazy chunk, assets and fonts work offline. The service worker never caches API calls:
+    // the read cache of API answers is `OfflineCache`, encrypted in IndexedDB (see `offlineInterceptor`).
     provideServiceWorker('ngsw-worker.js', {
       enabled: !isDevMode(),
       registrationStrategy: 'registerWhenStable:30000',

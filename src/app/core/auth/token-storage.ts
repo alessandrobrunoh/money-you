@@ -10,6 +10,19 @@ export interface StoredTokens {
 
 const KEY = 'mu.session';
 
+/** The user id (`sub` claim) of an access token, read without verifying it (the server does that). */
+export function tokenUserId(accessToken: string | null | undefined): string | null {
+  const payload = accessToken?.split('.')[1];
+  if (!payload) return null;
+  try {
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(payload.length / 4) * 4, '='));
+    const sub = (JSON.parse(json) as { sub?: unknown }).sub;
+    return typeof sub === 'string' && sub ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Where the session's tokens live between reloads.
  *

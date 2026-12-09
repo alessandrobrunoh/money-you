@@ -155,6 +155,9 @@ export class ErrorState {
       return { ...base, title: this.notFoundTitle() ?? base.title, text: this.notFoundText() ?? base.text };
     }
     if (kind === 'failed') return { ...base, title: this.title() ?? base.title };
+    if (kind === 'offline' && ApiError.from(this.error()).offline === 'uncached') {
+      return { ...base, text: 'Questi dati non sono ancora salvati sul dispositivo: aprili una volta online per vederli anche offline.' };
+    }
     return base;
   });
 }
