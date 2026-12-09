@@ -12,6 +12,7 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { ProgressBar, ProgressRing, StackedBar } from '../../../../shared/charts';
 import { EuroPipe, PercentPipe, formatEuro, formatInputAmount } from '../../../../shared/format';
 import { ActionHint } from '../../../../shared/ui/action-hint/action-hint';
@@ -145,6 +146,7 @@ let nextKey = 0;
 })
 export class PlanBuilderPage {
   private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly session = inject(SessionService);
   private readonly api = inject(PlansApi);
   /** The stepper only makes sense when the person came through "Nuovo piano" / "Continua la bozza". */
@@ -460,7 +462,7 @@ export class PlanBuilderPage {
     this.error.set(null);
     try {
       await this.api.removeDraft(account, draft.id);
-      void this.router.navigateByUrl('/plans');
+      this.nav.finish('/plans');
     } catch (err) {
       this.error.set(errorMessage(err));
     } finally {

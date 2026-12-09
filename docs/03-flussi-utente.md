@@ -168,7 +168,7 @@ sequenceDiagram
 | Open banking PSD2 | 3.1 → 3.2 → consenso banca | Registrato con scadenza del consenso a 180 giorni; "Rinnova" sposta la scadenza dal browser; nessun consenso reale |
 | Import screenshot con AI | 3.1 → 3.7 | La lettura è simulata (righe da un esempio fisso in `ai-import.fallback.ts`); revisione e salvataggio sono reali (`/imports`, `/imports/{id}/confirm`) e creano le posizioni |
 | Import CSV | — | Il backend sa leggere un CSV (`POST /accounts/{id}/imports/csv`) ma il frontend non lo chiama ancora |
-| Manuale | 3.3 / 2.1 "+" / 2.6 → 3.5 cerca strumento → 3.6 | Acquisto/vendita/PAC/regalo, liquidità, depositi e altri beni salvati sul server (`portfolio.write`); anteprima di tasse e commissioni calcolata nel browser |
+| Manuale | 3.3 / 2.1 "+" → 3.5 cerca strumento → 3.6 | Acquisto/vendita/PAC/regalo, liquidità, depositi e altri beni salvati sul server (`portfolio.write`); anteprima di tasse e commissioni calcolata nel browser |
 
 ## J7 · Un obiettivo
 
@@ -230,8 +230,10 @@ revocarne uno (`DELETE /auth/sessions/{id}`).
 
 Il caso inverso è risolto: dato che sessioni e dispositivi stanno sul server, si può fare da **qualunque dispositivo
 con una sessione attiva** (un altro telefono, il browser). Anche cambiare o reimpostare la password disconnette gli
-altri dispositivi. Non esiste invece una cancellazione remota dei dati locali del telefono rubato (PIN, profili), che
-pesa poco perché le risposte dell'API non sono mai in cache.
+altri dispositivi. Non esiste invece una cancellazione remota dei dati locali del telefono rubato (PIN, profili, cache
+offline): la cache cifrata delle risposte viene cancellata alla prima apertura online, quando il refresh viene
+rifiutato; finché il telefono resta offline chi lo sblocca può consultarla (vedi
+[Uso offline](01-architettura-frontend.md#uso-offline)).
 
 ## J12 · Cambiare conto attivo
 

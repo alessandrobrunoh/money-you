@@ -130,9 +130,9 @@
       <button mu-button size="l" full type="button" icon="verified_user"[disabled]="busy()" (click)="submit()">
         {{ canSelfSign() ? 'Approva e invia' : 'Invia per approvazione' }}
       </button>
-      <a mu-button="text" size="m" full routerLink="/plans/new" [queryParams]="{ id: plan()?.id }" [state]="wizard">
+      <button mu-button="text" size="m" full type="button" (click)="nav.finish('/plans/new?id=' + plan()?.id, { state: wizard })">
         Torna alla bozza
-      </a>
+      </button>
     }
     @case ('sign') {
       <button mu-button size="l" full type="button" icon="verified_user"[disabled]="busy()" (click)="approve()">
@@ -149,11 +149,11 @@
           Ritira la proposta
         </button>
       } @else {
-        <a mu-button="text" size="m" full routerLink="/plans">Torna ai piani</a>
+        <button mu-button="text" size="m" full type="button" (click)="nav.finish('/plans')">Torna ai piani</button>
       }
     }
     @default {
-      <a mu-button size="l" full routerLink="/plans">Torna ai piani</a>
+      <button mu-button size="l" full type="button" (click)="nav.finish('/plans')">Torna ai piani</button>
     }
   }
 </mu-bottom-actions>

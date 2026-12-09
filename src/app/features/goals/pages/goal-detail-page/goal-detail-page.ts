@@ -1,7 +1,8 @@
 import { httpResource } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { api } from '../../../../core/api/api-client';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
 import { LineChart, LineSeries, ProgressRing, ReferenceLine } from '../../../../shared/charts';
@@ -57,7 +58,7 @@ const PENDING_TEXT = 'Serve la firma degli altri titolari del conto: la modifica
 export class GoalDetailPage {
   protected readonly store = inject(GoalsStore);
   private readonly session = inject(SessionService);
-  private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
 
   /** Route param `:id` (goal UUID). */
   readonly id = input<string>();
@@ -193,7 +194,7 @@ export class GoalDetailPage {
     try {
       await this.store.remove(g.accountId, g.id);
       this.deleteOpen.set(false);
-      void this.router.navigate(['/goals']);
+      this.nav.finish('/goals');
     } catch (err) {
       this.actionError.set(errorMessage(err));
     } finally {
@@ -210,7 +211,7 @@ export class GoalDetailPage {
       const res = await this.store.archive(g.accountId, g.id);
       this.archiveOpen.set(false);
       if (res.kind === 'pending') this.pendingText.set(PENDING_TEXT);
-      else void this.router.navigate(['/goals']);
+      else this.nav.finish('/goals');
     } catch (err) {
       this.actionError.set(errorMessage(err));
     } finally {

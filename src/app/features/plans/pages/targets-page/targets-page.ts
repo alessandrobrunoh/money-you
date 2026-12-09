@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, sig
 import { Router, RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { DonutChart } from '../../../../shared/charts';
 import { formatNumber } from '../../../../shared/format';
@@ -58,6 +59,7 @@ const TOLERANCE = { max: 5, step: 0.5 };
 export class TargetsPage {
   private readonly store = inject(PortfolioStore);
   private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly session = inject(SessionService);
   private readonly api = inject(PlansApi);
   private readonly auth = viewChild.required(StrongAuthSheet);
@@ -160,7 +162,7 @@ export class TargetsPage {
         return;
       }
       this.store.reload();
-      void this.router.navigateByUrl('/plans');
+      this.nav.finish('/plans');
     } catch (err) {
       this.error.set(errorMessage(err));
     } finally {

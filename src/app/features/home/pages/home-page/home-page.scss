@@ -3,6 +3,35 @@
   flex-direction: column;
 }
 
+/* Phones and tablets: one column, the wrappers don't exist for layout. */
+.column {
+  display: contents;
+}
+
+/*
+ * Wide windows (≥ 1000px, next to the navigation rail, column ≥ 808px): money on the left, allocation / accounts /
+ * shortcuts on the right. Below that each column would be narrower than a phone, so Home stays one column.
+ */
+@media (min-width: 1000px) {
+  .home-layout {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 14px 24px;
+  }
+
+  .greeting {
+    grid-column: 1 / -1;
+  }
+
+  .column {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+  }
+}
+
 .account-chip {
   display: inline-flex;
   align-items: center;

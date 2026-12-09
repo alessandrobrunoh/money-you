@@ -35,7 +35,7 @@ Tutte le chiamate seguono il conto attivo (`SessionService.activeAccountId`) e s
 (`PositionsApi.canWrite`, che usa `session.can('portfolio.write')`): proprietario, co-titolare e tutore lo hanno, sola lettura e
 beneficiario no. Il server applica comunque lo stesso controllo.
 
-La 3.6 e la 3.5 sono raggiungibili anche da Home (2.1), da Mercati (2.5/2.6) e dal costruttore del piano (4.2).
+La 3.6 e la 3.5 sono raggiungibili anche da Home (2.1) e dal costruttore del piano (4.2).
 
 ## Schermate
 
@@ -196,7 +196,7 @@ La 3.6 e la 3.5 sono raggiungibili anche da Home (2.1), da Mercati (2.5/2.6) e d
 - **Logica e regole**: il tipo si traduce nel parametro `kind` del server (`etp` → `etc`); "Altro" (fondi, liquidità) filtra nel client.
   I filtri di politica (acc/dist, in OR tra loro) e UCITS si applicano **nel client e solo agli ETF**; UCITS si ricava dal nome o dal
   paese dell'ISIN, perché il catalogo non ha il campo. **Il chip "TER < 0,25%" non filtra**: colora solo il TER.
-- Ingressi: 2.5 (lente), 3.3 (lente), 4.2 costruttore del piano ("Aggiungi ETF, indice…"). Da quest'ultimo, scegliere un risultato
+- Ingressi: 3.3 (lente), 4.2 costruttore del piano ("Aggiungi ETF, indice…"). Da quest'ultimo, scegliere un risultato
   porta a **registrare un acquisto** invece di aggiungere lo strumento al piano.
 
 ### 3.6 Nuova posizione — `/positions/new?instrument=<id>&platform=<id>`
@@ -294,8 +294,6 @@ flowchart TD
   search -->|"risultato ?instrument"| newpos
   search -->|"aggiungilo a mano"| newpos
   newpos -->|"Salva posizione"| detail
-  markets["2.5 Mercati"] -->|"lente"| search
-  marketDetail["2.6 Mercato asset"] -->|"Nuovo acquisto"| newpos
   planBuilder["4.2 Nuovo piano"] -->|"Aggiungi ETF..."| search
   alloc["2.2 Dettaglio allocazione"] -->|"Tutte le posizioni"| positions
   report["Report dell'agente"] -.->|"azione verso /connections"| connections["3.1 Collegamenti"]

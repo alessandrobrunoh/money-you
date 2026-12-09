@@ -109,7 +109,7 @@ export class ProfilePickerPage {
 
   protected async pick(p: PickerProfile): Promise<void> {
     if (p.current) {
-      await this.router.navigateByUrl(this.session.locked() ? '/unlock' : '/home');
+      await this.router.navigateByUrl(this.session.locked() ? '/unlock' : '/home', { replaceUrl: true });
       return;
     }
     await this.session.logout();

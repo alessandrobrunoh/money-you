@@ -1,82 +1,192 @@
-import { DOCUMENT, Injectable, computed, inject, signal } from '@angular/core';
+import { DOCUMENT, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import {
+  APPEARANCE_STORAGE_KEY,
+  Appearance,
+  ContrastLevel,
+  DEFAULT_APPEARANCE,
+  THEME_CSS_STORAGE_KEY,
+  THEME_CSS_VERSION,
+  THEME_STORAGE_KEY,
+  THEME_STYLE_ID,
+  ThemeColor,
+  ThemeContrast,
+  ThemePreference,
+  ThemeVariant,
+  isDefaultAppearance,
+  parseAppearance,
+} from './theme-config';
 
-/** Appearance chosen on this device: follow the system, or force light or dark. */
-export type ThemePreference = 'system' | 'light' | 'dark';
+export * from './theme-config';
 
-/** `localStorage` key, also read by the inline script in `index.html` so the first paint has the right colours. */
-export const THEME_STORAGE_KEY = 'mu-theme';
+type Generator = typeof import('./dynamic-theme');
 
-/** Browser chrome colour (status bar, task switcher) per scheme: the app surface. */
-const THEME_COLOR = { light: '#fef7ff', dark: '#141218' } as const;
-
-export const THEME_OPTIONS: readonly { value: ThemePreference; label: string; icon: string }[] = [
-  { value: 'system', label: 'Sistema', icon: 'brightness_auto' },
-  { value: 'light', label: 'Chiaro', icon: 'light_mode' },
-  { value: 'dark', label: 'Scuro', icon: 'dark_mode' },
-];
+/** `theme-color` of the default palette (surface), as in `index.html` and the manifest. */
+const DEFAULT_THEME_COLOR = { light: '#fdf7ff', dark: '#141218' } as const;
 
 /**
- * Light / dark appearance, stored per device (not per account: two people sharing a phone see the same theme).
+ * Appearance of the app on this device (not per account: two people sharing a phone see the same theme):
+ * light / dark and the Material You colours (seed, style, contrast).
  *
- * `system` removes `data-theme` from `<html>`, so `styles.scss` follows `prefers-color-scheme`; `light` and `dark` set
- * it and win over the system. The `theme-color` metas follow, so the browser chrome matches the app.
+ * - **Light / dark**: `system` removes `data-theme` from `<html>`, so the CSS follows `prefers-color-scheme`;
+ *   `light` and `dark` set it and win over the system.
+ * - **Colours**: the M3 scheme is generated from the seed (`dynamic-theme.ts`, loaded lazily) and written as a
+ *   `<style id="mu-dynamic-theme">` that overrides the static `--mu-*` tokens of `styles.scss`, for light and dark at
+ *   once (plus a high-contrast set under `prefers-contrast: more` when contrast is `system`). Changes apply live.
+ * - The stylesheet and the `theme-color` values are cached in `localStorage` (`mu-theme-css`); the inline script in
+ *   `index.html` injects them before the first paint, so there is no flash of the default purple.
  *
  * @example
  * protected readonly theme = inject(ThemeService);
  * <mu-button-group label="Tema" [options]="themeOptions" [value]="theme.preference()" (valueChange)="theme.set($event)" />
+ * theme.setColor({ source: 'preset', seed: '#2f6fed' });
+ * theme.setVariant('vibrant');
  * theme.scheme()   // 'light' | 'dark' actually shown now (for canvas or chart code that can't use CSS tokens)
  */
 @Injectable({ providedIn: 'root' })
 export class ThemeService {
   private readonly document = inject(DOCUMENT);
-  private readonly media = this.document.defaultView?.matchMedia?.('(prefers-color-scheme: dark)');
-  private readonly systemDark = signal(this.media?.matches ?? false);
+  private readonly darkMedia = this.document.defaultView?.matchMedia?.('(prefers-color-scheme: dark)');
+  private readonly contrastMedia = this.document.defaultView?.matchMedia?.('(prefers-contrast: more)');
+  private readonly systemDark = signal(this.darkMedia?.matches ?? false);
+  private readonly systemMoreContrast = signal(this.contrastMedia?.matches ?? false);
 
-  /** What the person picked on this device. */
-  readonly preference = signal<ThemePreference>(this.read());
+  /** Light / dark picked on this device. */
+  readonly preference = signal<ThemePreference>(this.readPreference());
   /** The scheme on screen now. */
   readonly scheme = computed<'light' | 'dark'>(() => {
     const p = this.preference();
     return p === 'system' ? (this.systemDark() ? 'dark' : 'light') : p;
   });
 
+  /** Seed colour, style and contrast picked on this device. */
+  readonly appearance = signal<Appearance>(this.readAppearance());
+  /** Contrast level rendered now (`system` resolves to high while the device asks for more contrast). */
+  readonly contrastLevel = computed<ContrastLevel>(() => {
+    const c = this.appearance().contrast;
+    return c === 'system' ? (this.systemMoreContrast() ? 'high' : 'standard') : c;
+  });
+  readonly isDefault = computed(() => isDefaultAppearance(this.appearance()));
+
+  private generator: Promise<Generator> | null = null;
+  /** Surface colours for the `theme-color` metas: cached ones until the scheme is generated. */
+  private readonly meta = signal<{ light: string; dark: string }>(this.readCachedMeta());
+
   constructor() {
-    this.media?.addEventListener('change', (e) => {
-      this.systemDark.set(e.matches);
-      this.apply();
+    this.darkMedia?.addEventListener('change', (e) => this.systemDark.set(e.matches));
+    this.contrastMedia?.addEventListener('change', (e) => this.systemMoreContrast.set(e.matches));
+    effect(() => this.applyScheme());
+    effect(() => {
+      const a = this.appearance();
+      untracked(() => void this.applyColors(a));
     });
-    this.apply();
   }
 
+  /** Light / dark / system. */
   set(preference: ThemePreference): void {
     this.preference.set(preference);
-    try {
-      if (preference === 'system') localStorage.removeItem(THEME_STORAGE_KEY);
-      else localStorage.setItem(THEME_STORAGE_KEY, preference);
-    } catch {
-      // Private mode or blocked storage: the choice still applies until the app is closed.
-    }
-    this.apply();
+    this.write(THEME_STORAGE_KEY, preference === 'system' ? null : preference);
   }
 
-  private read(): ThemePreference {
-    try {
-      const v = localStorage.getItem(THEME_STORAGE_KEY);
-      return v === 'light' || v === 'dark' ? v : 'system';
-    } catch {
-      return 'system';
-    }
+  setColor(color: ThemeColor): void {
+    this.update({ color });
   }
 
-  private apply(): void {
+  setVariant(variant: ThemeVariant): void {
+    this.update({ variant });
+  }
+
+  setContrast(contrast: ThemeContrast): void {
+    this.update({ contrast });
+  }
+
+  /** Remembers the colours extracted from a photo, so they stay on offer. */
+  setImageColors(imageColors: string[]): void {
+    this.update({ imageColors });
+  }
+
+  /** Back to "Predefinito", Tonal spot and system contrast (photo colours stay on offer). */
+  resetAppearance(): void {
+    this.update({ ...DEFAULT_APPEARANCE, imageColors: this.appearance().imageColors });
+  }
+
+  /** The colour generator, loaded on first use (also by the Aspetto screen for previews). */
+  loadGenerator(): Promise<Generator> {
+    return (this.generator ??= import('./dynamic-theme'));
+  }
+
+  private update(patch: Partial<Appearance>): void {
+    const next = { ...this.appearance(), ...patch };
+    this.appearance.set(next);
+    this.write(APPEARANCE_STORAGE_KEY, isDefaultAppearance(next) && !next.imageColors.length ? null : JSON.stringify(next));
+  }
+
+  private async applyColors(a: Appearance): Promise<void> {
+    let gen: Generator;
+    try {
+      gen = await this.loadGenerator();
+    } catch {
+      return; // Offline before the chunk was cached: the static (or cached) tokens stay.
+    }
+    if (a !== this.appearance()) return; // A newer choice is on its way.
+    const { css, meta } = gen.generateTheme({ seed: a.color.seed, variant: a.variant, contrast: a.contrast });
+    let style = this.document.getElementById(THEME_STYLE_ID);
+    if (!style) {
+      style = this.document.createElement('style');
+      style.id = THEME_STYLE_ID;
+      this.document.head.appendChild(style);
+    }
+    if (style.textContent !== css) style.textContent = css;
+    this.meta.set(meta);
+    this.write(THEME_CSS_STORAGE_KEY, JSON.stringify({ v: THEME_CSS_VERSION, css, ...meta }));
+  }
+
+  /** `data-theme` on `<html>` and the `theme-color` metas (browser / PWA chrome = the generated surface). */
+  private applyScheme(): void {
     const root = this.document.documentElement;
     const p = this.preference();
     if (p === 'system') delete root.dataset['theme'];
     else root.dataset['theme'] = p;
+    const meta = this.meta();
     // index.html has one theme-color meta per scheme (media queries); a forced theme overrides both.
-    for (const meta of Array.from(this.document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))) {
-      const own = meta.media.includes('dark') ? 'dark' : 'light';
-      meta.content = THEME_COLOR[p === 'system' ? own : p];
+    for (const el of Array.from(this.document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))) {
+      const own = el.media.includes('dark') ? 'dark' : 'light';
+      el.content = meta[p === 'system' ? own : p];
+    }
+  }
+
+  private readPreference(): ThemePreference {
+    const v = this.read(THEME_STORAGE_KEY);
+    return v === 'light' || v === 'dark' ? v : 'system';
+  }
+
+  private readAppearance(): Appearance {
+    return parseAppearance(this.read(APPEARANCE_STORAGE_KEY));
+  }
+
+  private readCachedMeta(): { light: string; dark: string } {
+    try {
+      const c = JSON.parse(this.read(THEME_CSS_STORAGE_KEY) ?? 'null') as { v?: number; light?: string; dark?: string } | null;
+      if (c?.v === THEME_CSS_VERSION && c.light && c.dark) return { light: c.light, dark: c.dark };
+    } catch {
+      // Corrupt cache: fall back to the default surfaces.
+    }
+    return DEFAULT_THEME_COLOR;
+  }
+
+  private read(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  private write(key: string, value: string | null): void {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    } catch {
+      // Private mode or blocked storage: the choice still applies until the app is closed.
     }
   }
 }

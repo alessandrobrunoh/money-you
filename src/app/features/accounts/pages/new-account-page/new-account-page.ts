@@ -132,16 +132,16 @@ export class NewAccountPage {
       this.household.switchTo(account.id);
       switch (t.value) {
         case 'joint':
-          await this.router.navigate(['/accounts', account.id, 'invite']);
+          await this.router.navigate(['/accounts', account.id, 'invite'], { replaceUrl: true });
           break;
         case 'readonly':
-          await this.router.navigate(['/accounts', account.id, 'invite'], { queryParams: { role: 'readonly' } });
+          await this.router.navigate(['/accounts', account.id, 'invite'], { queryParams: { role: 'readonly' }, replaceUrl: true });
           break;
         case 'child':
-          await this.router.navigate(['/accounts', 'child', account.id]);
+          await this.router.navigate(['/accounts', 'child', account.id], { replaceUrl: true });
           break;
         default:
-          await this.router.navigateByUrl('/home');
+          await this.router.navigateByUrl('/home', { replaceUrl: true });
       }
     } catch (err) {
       this.error.set(errorMessage(err));

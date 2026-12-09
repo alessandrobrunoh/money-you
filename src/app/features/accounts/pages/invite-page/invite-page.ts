@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal, viewChild } from '@angular/core';
-import { Router } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
 import { formatDay } from '../../../../shared/format';
@@ -53,7 +53,7 @@ export class InvitePage {
   private readonly household = inject(HouseholdStore);
   private readonly session = inject(SessionService);
   private readonly api = inject(AccountsApi);
-  private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly document = inject(DOCUMENT);
   private readonly snackbar = inject(Snackbar);
   private readonly auth = viewChild.required(StrongAuthSheet);
@@ -221,6 +221,6 @@ export class InvitePage {
   /** Close the "invito creato" sheet and go back to the members screen. */
   protected done(): void {
     this.created.set(null);
-    void this.router.navigate(['/accounts', this.id(), 'members']);
+    this.nav.finish(`/accounts/${this.id()}/members`);
   }
 }

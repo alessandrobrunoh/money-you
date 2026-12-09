@@ -101,7 +101,7 @@ export class LoginPage {
         await this.router.navigate(['/login/2fa'], { queryParams: { returnUrl }, state: { mfaToken: result.mfaToken } });
       } else {
         this.profiles.remember(this.session.me());
-        await this.router.navigateByUrl(returnUrl);
+        await this.router.navigateByUrl(returnUrl, { replaceUrl: true });
       }
     } catch (err) {
       this.serverError.set(authErrorMessage(err, 'login'));
