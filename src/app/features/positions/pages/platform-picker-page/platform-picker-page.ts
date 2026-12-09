@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { errorMessage } from '../../../../core/api/api-error';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
@@ -85,6 +86,7 @@ interface VisibleSection {
 export class PlatformPickerPage {
   private readonly positions = inject(PositionsApi);
   private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly snackbar = inject(Snackbar);
 
   protected readonly query = signal('');
@@ -252,7 +254,7 @@ export class PlatformPickerPage {
             }
           : {}),
       });
-      this.router.navigate(['/connections']);
+      this.nav.finish('/connections');
     } catch (err) {
       this.connectError.set(errorMessage(err));
     } finally {

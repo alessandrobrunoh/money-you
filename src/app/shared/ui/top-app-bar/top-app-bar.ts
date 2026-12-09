@@ -1,6 +1,5 @@
 import { booleanAttribute, ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
-import { Location } from '@angular/common';
-import { Router, RouterLink } from '@angular/router';
+import { NavigationHistory } from '../../../core/navigation/navigation-history';
 import { IconButton } from '../icon-button/icon-button';
 
 export type TopAppBarLeading = 'back' | 'close' | 'none';
@@ -16,8 +15,10 @@ export type TopAppBarLeading = 'back' | 'close' | 'none';
  *   (3.1 "Collegamenti", 4.1 "I miei piani", 1.8 "Sicurezza e privacy").
  *
  * Leading: `back` (arrow) / `close` (×) / `none` (12px spacer, used by tab roots). The button
- * navigates to `backLink` when set, otherwise goes back in history (falling back to `/home` on a
- * fresh load). Set `[handleLeading]="false"` and listen to `(leadingClick)` to take over.
+ * goes back in history when the screen was reached inside the app (`NavigationHistory`); on a deep
+ * link or a fresh tab it *replaces* the screen with `backLink` (default `/home`). It never pushes a
+ * new entry, so the arrow and the browser / Android back can't loop between a child and its
+ * parent. Set `[handleLeading]="false"` and listen to `(leadingClick)` to take over.
  *
  * Slots:
  * - default → trailing actions: `<button mu-icon-button icon="more_vert" label="Altro">`
@@ -44,7 +45,7 @@ export type TopAppBarLeading = 'back' | 'close' | 'none';
  */
 @Component({
   selector: 'mu-top-app-bar',
-  imports: [IconButton, RouterLink],
+  imports: [IconButton],
   templateUrl: './top-app-bar.html',
   styleUrl: './top-app-bar.scss',
   host: {
@@ -54,8 +55,7 @@ export type TopAppBarLeading = 'back' | 'close' | 'none';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TopAppBar {
-  private readonly location = inject(Location);
-  private readonly router = inject(Router);
+  private readonly history = inject(NavigationHistory);
 
   /** Title text. */
   readonly title = input('');
@@ -71,7 +71,7 @@ export class TopAppBar {
   readonly subtitle = input('');
   /** Leading control. Default `back`. */
   readonly leading = input<TopAppBarLeading>('back');
-  /** Route for the leading button (renders a link). Default: history back. */
+  /** Parent screen: where the leading button goes when there is no in-app entry to go back to. Default `/home`. */
   readonly backLink = input<string | undefined>(undefined);
   /** Accessible label of the leading button. Default "Indietro" / "Chiudi". */
   readonly leadingLabel = input<string | undefined>(undefined);
@@ -90,12 +90,6 @@ export class TopAppBar {
 
   protected onLeading(): void {
     this.leadingClick.emit();
-    if (!this.handleLeading() || this.backLink()) return;
-    const state = this.location.getState() as { navigationId?: number } | null;
-    if ((state?.navigationId ?? 1) > 1) {
-      this.location.back();
-    } else {
-      void this.router.navigateByUrl('/home');
-    }
+    if (this.handleLeading()) this.history.back(this.backLink() || undefined);
   }
 }

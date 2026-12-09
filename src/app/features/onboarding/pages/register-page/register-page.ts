@@ -97,7 +97,7 @@ export class RegisterPage {
         householdName: this.householdName().trim() || undefined,
       });
       this.profiles.remember(this.session.me());
-      await this.router.navigateByUrl(this.returnUrl() || '/onboarding/plan');
+      await this.router.navigateByUrl(this.returnUrl() || '/onboarding/plan', { replaceUrl: true });
     } catch (err) {
       this.serverError.set(authErrorMessage(err, 'register'));
     } finally {

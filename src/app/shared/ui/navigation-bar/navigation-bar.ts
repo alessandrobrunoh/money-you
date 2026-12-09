@@ -1,5 +1,5 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
+import { NavigationHistory } from '../../../core/navigation/navigation-history';
 import { Icon } from '../icon/icon';
 
 export interface NavigationBarItem {
@@ -11,18 +11,21 @@ export interface NavigationBarItem {
 
 /**
  * M3 navigation bar (bottom). Active item gets the secondary-container pill.
+ * Tabs open through `NavigationHistory.selectTab` (Android behaviour: tabs replace each other, back from a tab
+ * root goes to Home, back from Home leaves).
  *
  * <mu-navigation-bar [items]="tabs" [active]="'home'" />
  */
 @Component({
   selector: 'mu-navigation-bar',
-  imports: [RouterLink, Icon],
+  imports: [Icon],
   template: `
     <nav aria-label="Navigazione principale">
       @for (item of items(); track item.id) {
         <a
           class="item"
-          [routerLink]="item.link"
+          [href]="item.link"
+          (click)="select($event, item)"
           [class.active]="item.id === active()"
           [attr.aria-current]="item.id === active() ? 'page' : null"
         >
@@ -98,6 +101,15 @@ export interface NavigationBarItem {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class NavigationBar {
+  private readonly history = inject(NavigationHistory);
+
   readonly items = input.required<NavigationBarItem[]>();
   readonly active = input<string | undefined>(undefined);
+
+  /** Plain click: open the tab without stacking tabs in history. Modified clicks (new tab/window) stay native. */
+  protected select(e: MouseEvent, item: NavigationBarItem): void {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    this.history.selectTab(item.link);
+  }
 }

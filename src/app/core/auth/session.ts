@@ -296,7 +296,7 @@ export class SessionService {
       // The session may already be gone; sign out locally anyway.
     }
     this.clear();
-    await this.router.navigateByUrl('/login');
+    await this.router.navigateByUrl('/login', { replaceUrl: true });
   }
 
   async loadMe(): Promise<Me> {

@@ -66,7 +66,11 @@ Aree: `onboarding`, `settings`, `home`, `insights`, `positions`, `plans`, `budge
   1.4c Nuova password (`/reset-password`), 1.4d Conferma email (`/verify-email`).
 - `app.routes.ts` genera una route per schermata con `data: { code, nav, tab }` e la guardia giusta
   (vedi [Guardie](#guardie)); `''` → `/home`, `**` → `/home`.
-- La shell legge `data.nav/tab` della route attiva e mostra `mu-navigation-bar` (Home, Posizioni, Agente, Obiettivi).
+- La shell legge `data.nav/tab` della route attiva e mostra `mu-navigation-bar` (Home, Posizioni, Piani, Obiettivi,
+  Agente).
+- `NavigationHistory` (`core/navigation/navigation-history.ts`) registra le navigazioni dell'app: la freccia indietro
+  torna nella cronologia o ripiega su `backLink` sostituendo la voce, i form finiti escono con `finish(url)`, le tab non
+  si accumulano. Regole in [02-mappa-navigazione.md](02-mappa-navigazione.md#indietro-e-cronologia).
 - Router con `withComponentInputBinding()` (i parametri `:id` arrivano come `input()`), view transitions,
   scroll in cima a ogni navigazione.
 - Su schermi larghi l'app è una colonna da telefono centrata.

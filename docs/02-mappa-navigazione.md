@@ -43,6 +43,24 @@ Cinque tab sempre visibili sulle schermate "di primo livello" (`nav: true` in `c
 
 Le altre schermate (dettagli, form, wizard, accesso) nascondono la barra e hanno una freccia indietro o una X.
 
+## Indietro e cronologia
+
+`NavigationHistory` (`core/navigation/navigation-history.ts`) annota in `history.state.muDepth` quante voci dell'app
+stanno sotto quella corrente (0 = prima schermata della visita: link diretto o nuova scheda). Un push aggiunge uno, un
+replace lo mantiene, indietro/avanti e ricarica rileggono il valore salvato. Regole:
+
+- **Freccia / X** (`mu-top-app-bar`): se sotto c'è una voce dell'app → `history.back()`; altrimenti va al `backLink`
+  (o `/home`) **sostituendo** la voce corrente. Non aggiunge mai una voce, quindi freccia e indietro del browser /
+  Android non possono rimbalzare tra figlio e genitore. `backLink` è solo il ripiego.
+- **Fine di un form o di un flusso** (salvataggio, creazione, eliminazione, firma): `NavigationHistory.finish(url)` torna
+  a `url` se è più sotto nella cronologia (togliendo il form e i passi intermedi, come il "pop up to" di Android),
+  altrimenti lo apre sostituendo la voce corrente. Il form non resta mai nella cronologia. Accesso, 2FA, registrazione,
+  logout, scelta del profilo, creazione di un conto e accettazione di un invito sostituiscono la voce corrente.
+- **Tab** (barra in basso e rail): comportamento Android. Da Home una tab si apre con un push (indietro torna a Home);
+  da qualunque altra schermata con la barra la tab sostituisce la voce corrente, quindi le tab non si accumulano; la
+  tab Home torna alla voce Home sottostante se c'è. Indietro da una radice di tab porta a Home, indietro da Home esce.
+- I bottom sheet aggiungono una voce con la stessa URL (`SheetHistory`) che eredita `muDepth`: indietro chiude il foglio.
+
 ## Grafo per area
 
 ```mermaid

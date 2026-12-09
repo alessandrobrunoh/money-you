@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
-import { Router } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { ProgressRing } from '../../../../shared/charts';
 import { EuroPipe, formatEuro } from '../../../../shared/format';
@@ -96,7 +96,7 @@ function scenarioNote(p: RebalancePreviewDto): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class RebalancePage {
-  private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly session = inject(SessionService);
   private readonly portfolio = inject(PortfolioStore);
   private readonly api = inject(PlansApi);
@@ -190,7 +190,7 @@ export class RebalancePage {
 
   protected async markAll(): Promise<void> {
     if (this.allExecuted() || !this.canEdit()) {
-      void this.router.navigateByUrl('/plans/monthly');
+      this.nav.finish('/plans/monthly');
       return;
     }
     await this.mutate(async (account) => {

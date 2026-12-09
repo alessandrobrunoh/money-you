@@ -140,13 +140,16 @@ Rules so screens work in both themes:
 | `eyebrowTone` | `'primary' \| 'tertiary'` | `'primary'` | tertiary = 1.5 "NUOVO DISPOSITIVO RILEVATO" |
 | `subtitle` | string | `''` | large only, 14px variant |
 | `leading` | `'back' \| 'close' \| 'none'` | `'back'` | `none` leaves a 12px spacer (tab roots: Home, Posizioni, Piani, Obiettivi, Agente) |
-| `backLink` | string | – | leading becomes a `routerLink` to this URL |
+| `backLink` | string | `/home` | parent screen: the fallback when there is no in-app entry to go back to |
 | `leadingLabel` | string | "Indietro"/"Chiudi" | aria-label |
 | `handleLeading` | boolean | `true` | `false` = do nothing by default, just emit `(leadingClick)` |
 | `sticky` | boolean | `true` | small only; tints to surface-container when scrolled (CSS scroll timeline) |
 
-Outputs: `(leadingClick)`. Default leading behaviour: `backLink` → navigate; otherwise
-`Location.back()`, or `/home` if the screen was opened directly.
+Outputs: `(leadingClick)`. Default leading behaviour (`NavigationHistory.back`): history back when
+the screen was reached inside the app; on a deep link / fresh tab, navigate to `backLink` (or `/home`)
+**replacing** the current entry. The button never pushes, so ← and the browser / Android back can't
+loop between a child and its parent. After a save / create / delete, leave the form with
+`NavigationHistory.finish(url)` (back to `url` if it is below, else replace), never a plain `navigate`.
 
 Slots: default = trailing actions (use `button[mu-icon-button]`, 48px, from the controls agent);
 `[start]` = custom content after the leading area (2.1 account chip); `[below]` = block under the

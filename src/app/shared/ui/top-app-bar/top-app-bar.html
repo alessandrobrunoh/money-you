@@ -4,25 +4,14 @@
       <span class="leading-gap"></span>
     }
     @default {
-      @if (backLink() && handleLeading()) {
-        <a
-          mu-icon-button
-          class="leading"
-          [icon]="leadingIcon()"
-          [label]="resolvedLeadingLabel()"
-          [routerLink]="backLink()"
-          (click)="leadingClick.emit()"
-        ></a>
-      } @else {
-        <button
-          type="button"
-          mu-icon-button
-          class="leading"
-          [icon]="leadingIcon()"
-          [label]="resolvedLeadingLabel()"
-          (click)="onLeading()"
-        ></button>
-      }
+      <button
+        type="button"
+        mu-icon-button
+        class="leading"
+        [icon]="leadingIcon()"
+        [label]="resolvedLeadingLabel()"
+        (click)="onLeading()"
+      ></button>
     }
   }
   <ng-content select="[start]" />

@@ -119,7 +119,7 @@ export class TwoFactorPage {
         recovery ? { recoveryCode: this.recoveryCode().trim() } : { code: this.code() },
       );
       this.profiles.remember(this.session.me());
-      await this.router.navigateByUrl(this.route.snapshot.queryParamMap.get('returnUrl') ?? '/home');
+      await this.router.navigateByUrl(this.route.snapshot.queryParamMap.get('returnUrl') ?? '/home', { replaceUrl: true });
     } catch (err) {
       this.error.set(true);
       this.status.set(authErrorMessage(err, 'code'));

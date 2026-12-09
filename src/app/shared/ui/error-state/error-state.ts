@@ -77,10 +77,11 @@ const COPY: Record<ErrorKind, { icon: string; title: string; text: string }> = {
           <button mu-button="tonal" size="m" type="button" icon="refresh" (click)="retry.emit()">Riprova</button>
         }
         @if (backLink(); as link) {
+          <!-- The screen failed to load: leaving it replaces its history entry instead of stacking another. -->
           @if (showRetry()) {
-            <a mu-button="text" size="m" [routerLink]="link">{{ backLabel() }}</a>
+            <a mu-button="text" size="m" [routerLink]="link" [replaceUrl]="true">{{ backLabel() }}</a>
           } @else {
-            <a mu-button="tonal" size="m" [routerLink]="link">{{ backLabel() }}</a>
+            <a mu-button="tonal" size="m" [routerLink]="link" [replaceUrl]="true">{{ backLabel() }}</a>
           }
         }
       </div>
