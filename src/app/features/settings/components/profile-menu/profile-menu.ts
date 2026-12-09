@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Router } from '@angular/router';
 import { SessionService } from '../../../../core/auth/session';
 import { HouseholdStore } from '../../../../core/data/household-store';
-import { THEME_OPTIONS, ThemePreference, ThemeService } from '../../../../core/theme/theme';
+import { THEME_OPTIONS, ThemePreference, ThemeService, appearanceSummary } from '../../../../core/theme/theme';
 import { ButtonGroup, ButtonGroupOption } from '../../../../shared/ui/button-group/button-group';
 import { Avatar } from '../../../../shared/ui/avatar/avatar';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
@@ -99,6 +99,11 @@ interface ProfileLink {
         [value]="theme.preference()"
         (valueChange)="theme.set($event)"
       />
+      <mu-list surface="lowest" class="appearance-link">
+        <button mu-list-item type="button" headline="Colori, stile e contrasto" [supporting]="appearanceSummary()" chevron (click)="go('/settings/appearance')">
+          <mu-list-icon leading icon="palette" />
+        </button>
+      </mu-list>
 
       <ng-container actions>
         <button mu-button="outlined" size="m" full icon="logout" type="button" [disabled]="signingOut()" (click)="logout()">
@@ -149,6 +154,9 @@ interface ProfileLink {
       flex-direction: column;
       gap: 2px;
     }
+    .appearance-link {
+      margin-top: 8px;
+    }
     .name,
     .email {
       overflow: hidden;
@@ -164,6 +172,8 @@ export class ProfileMenu {
   private readonly router = inject(Router);
   protected readonly theme = inject(ThemeService);
   protected readonly themeOptions: ButtonGroupOption<ThemePreference>[] = [...THEME_OPTIONS];
+  /** "Predefinito · Tonal spot", "Blu · Vivace · contrasto alto", … */
+  protected readonly appearanceSummary = computed(() => appearanceSummary(this.theme.appearance()));
 
   protected readonly open = signal(false);
   protected readonly signingOut = signal(false);
