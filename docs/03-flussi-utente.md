@@ -230,8 +230,10 @@ revocarne uno (`DELETE /auth/sessions/{id}`).
 
 Il caso inverso è risolto: dato che sessioni e dispositivi stanno sul server, si può fare da **qualunque dispositivo
 con una sessione attiva** (un altro telefono, il browser). Anche cambiare o reimpostare la password disconnette gli
-altri dispositivi. Non esiste invece una cancellazione remota dei dati locali del telefono rubato (PIN, profili), che
-pesa poco perché le risposte dell'API non sono mai in cache.
+altri dispositivi. Non esiste invece una cancellazione remota dei dati locali del telefono rubato (PIN, profili, cache
+offline): la cache cifrata delle risposte viene cancellata alla prima apertura online, quando il refresh viene
+rifiutato; finché il telefono resta offline chi lo sblocca può consultarla (vedi
+[Uso offline](01-architettura-frontend.md#uso-offline)).
 
 ## J12 · Cambiare conto attivo
 

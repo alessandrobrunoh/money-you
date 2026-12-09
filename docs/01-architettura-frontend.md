@@ -8,9 +8,10 @@
 - Font: Roboto Flex; icone: Material Symbols Rounded (Google Fonts).
 - Locale `it-IT`; formattazione numeri italiana custom (`€ 12.480`, `37,1%`, `−2,4 pt` con U+2212).
 - **Dati dal backend**: ogni schermata legge e scrive tramite l'API REST `/api/v1` del backend Rust/Axum
-  ([06-architettura-backend.md](06-architettura-backend.md)). `HttpClient` con `withFetch()` e un solo interceptor
-  (`authInterceptor`).
-- **PWA**: installabile, con service worker Angular (`@angular/service-worker`); le chiamate API non vengono mai messe in cache.
+  ([06-architettura-backend.md](06-architettura-backend.md)). `HttpClient` con `withFetch()` e due interceptor:
+  `offlineInterceptor` (esterno) e `authInterceptor`.
+- **PWA**: installabile, con service worker Angular (`@angular/service-worker`) che non mette mai in cache le API;
+  offline l'app si consulta in sola lettura da una cache cifrata in IndexedDB (vedi [Uso offline](#uso-offline)).
 
 ## Avvio
 
@@ -130,8 +131,9 @@ stateDiagram-v2
   sessione sopravvive al ricaricamento. Il refresh token ruota a ogni uso e il server revoca l'intera sessione se ne
   viene riusato uno vecchio. Un cookie httpOnly è indicato nel codice come irrobustimento futuro.
 - **Avvio.** `provideAppInitializer(() => session.restore())` in `app.config.ts`: se ci sono token salvati ricarica
-  `/auth/me` prima della prima navigazione, così le guardie trovano la sessione già pronta. Se fallisce, la sessione
-  viene cancellata.
+  `/auth/me` prima della prima navigazione, così le guardie trovano la sessione già pronta. Offline `/auth/me` arriva
+  dalla cache cifrata e l'utente resta dentro; senza copia in cache i token restano per quando torna la rete. Ogni
+  altro errore cancella la sessione.
 - **Login.** `login()` riceve i token oppure `{ mfaRequired, mfaToken }`; in quel caso 1.5 chiama `loginMfa()` con un
   codice TOTP o un codice di recupero. `register()` crea utente, famiglia e conto personale e apre subito la sessione.
   Il nome del dispositivo (es. "Chrome su macOS") e la piattaforma vengono mandati al server per l'elenco dei
@@ -212,13 +214,65 @@ in [features/](features/).
   colori del tema, scorciatoie (Piano mensile, Budget, Agente) e icone in `public/icons/` (192, 512, maskable, SVG,
   `apple-touch-icon.png`).
 - **Service worker** (`ngsw-config.json`, registrato in `app.config.ts` con `registerWhenStable:30000`, solo in
-  produzione): shell dell'app (`index.html`, JS, CSS, manifest) precaricata, asset e font Google in cache lazy.
-  `navigationUrls` esclude `/api/**` e **nessun `dataGroups`**: le chiamate API non vengono mai messe in cache, i dati
-  finanziari restano sul server e offline le schermate mostrano l'errore di connessione.
+  produzione): shell dell'app (`index.html`, CSS, manifest e **tutti** i `.js`, compresi i chunk lazy di ogni
+  schermata: `/*.js` è nel gruppo `app` in `prefetch`) precaricata, asset e font Google in cache lazy.
+  `navigationUrls` esclude `/api/**` e **nessun `dataGroups`**: il service worker non mette mai in cache le API (la
+  cache dei dati è la nostra, cifrata: vedi sotto). Offline il service worker risponde 504 alle chiamate API;
+  `isNetworkFailure()` (`core/api/api-error.ts`) lo tratta come uno status 0.
 - **Aggiornamenti** (`core/pwa/app-updates.ts`): il service worker scarica la nuova versione in background; quando è
   pronta (`VERSION_READY`) la navigazione successiva diventa un caricamento completo di quell'URL, così il cambio avviene
   tra una schermata e l'altra senza perdere ciò che l'utente sta scrivendo. Controlla gli aggiornamenti al ritorno in
   primo piano e ogni 6 ore e ricarica se la versione in cache è rotta (`unrecoverable`).
+
+## Uso offline
+
+L'app si consulta offline in **sola lettura** con i dati dell'ultima volta che ogni schermata è stata aperta online
+(`core/offline/`).
+
+- **Cache di lettura** (`offlineInterceptor` + `OfflineCache`): ogni GET riuscito sotto `/api/v1/` con corpo JSON
+  viene salvato in IndexedDB (database `mu-offline`), cifrato, per utente e URL completo di query. Online il
+  comportamento non cambia: sempre prima la rete, la cache si legge solo dopo un errore di rete (status 0 o il 504
+  del service worker) o quando il browser dice già di essere offline. La risposta dalla cache ha l'header
+  `X-Mu-Offline-Cached-At` e viene segnalata a `OfflineStatus`.
+- **Esclusi**: tutto `/auth/*` tranne `/auth/me` (sessioni, registro di sicurezza, 2FA, codici di recupero…),
+  `/invitations/*` (contengono un token) e ogni path o query con `token`, `secret`, `password`, `recovery`, `totp`,
+  `mfa`, `otp`, `credential`.
+- **Cifratura**: AES-GCM 256, IV casuale di 96 bit per record, id del record (SHA-256 di utente + URL, così l'URL non
+  è in chiaro) come dati autenticati. La chiave è casuale, generata una volta per utente, **non estraibile** e salvata
+  in IndexedDB come `CryptoKey` (il clone strutturato la mantiene non estraibile). In chiaro restano solo id utente,
+  data di salvataggio e ultimo uso.
+- **Limiti**: 400 risposte e 20 MB di testo cifrato (LRU), scadenza 30 giorni.
+- **Cancellazione**: dati e chiave vengono cancellati all'uscita, quando la sessione è revocata o il refresh viene
+  rifiutato (401 non risolvibile, che porta anche a `expire()`), quando la sessione salvata non è più valida all'avvio e
+  quando accede un altro utente (`claim()` in `SessionService.start()`). Non esiste un'eliminazione dell'utente dal
+  client: se avviene altrove, il 401 successivo chiude la sessione e cancella la cache. Senza chiave il testo cifrato
+  eventualmente rimasto su disco non è più leggibile.
+- **Sessione offline**: un refresh fallito per rete non chiude la sessione (solo un errore del server la chiude),
+  `/auth/me` arriva dalla cache e le guardie passano. Al ritorno della rete (`online`) `SessionService` ricarica
+  `/auth/me`, che rinnova i token se servono.
+- **Sola lettura**: con il browser offline ogni richiesta non GET fallisce subito con `network` e
+  `details.offline: 'readonly'`; `errorMessage()` mostra "Sei offline: le modifiche non sono disponibili" (per
+  l'accesso "Sei offline: per accedere serve la connessione"). Nessuna coda di scritture.
+- **Interfaccia**: `mu-offline-banner` (in `app.html`, sopra la schermata) mostra "Offline · dati aggiornati alle
+  14:32" con l'ora più vecchia tra i dati in cache della schermata corrente (`| time`, `| day` per un altro giorno), o
+  "Sei offline" se la schermata non ha dati in cache; è una regione `role="status"` letta dagli screen reader. Al
+  ritorno online scompare e, se sullo schermo ci sono dati della cache, uno snackbar offre "Aggiorna". Una lettura
+  senza copia in cache fallisce con `details.offline: 'uncached'`: `mu-error-state` e `errorMessage()` spiegano che
+  quei dati non sono ancora salvati sul dispositivo.
+
+**Modello di minaccia.** La cifratura protegge i dati a riposo dall'ispezione occasionale del profilo del browser
+(file, backup, DevTools di un'app non aperta o dopo l'uscita mostrano solo testo cifrato) e dalle altre origini, che non
+possono aprire il database. **Non** protegge da chi può eseguire JavaScript in questa origine mentre l'app è aperta
+(XSS, estensione malevola, chi ha in mano il telefono sbloccato con l'app aperta): la chiave è utilizzabile da ogni
+script dell'origine, per scelta, così l'app decifra senza chiedere nulla. Né da un malware che legge la memoria del
+browser.
+
+**Seguito possibile: chiave legata al PIN.** Il PIN del dispositivo (1.7) blocca l'interfaccia ma non la chiave. Per
+legarli servirebbe una chiave dati generata estraibile, salvata solo avvolta (`wrapKey` AES-KW) con una chiave derivata
+dal PIN (PBKDF2), e svolta come non estraibile solo in memoria dopo lo sblocco; il cambio o la rimozione del PIN
+dovrebbero riavvolgerla e un PIN dimenticato renderebbe la cache illeggibile (va solo cancellata). Non è stato fatto in
+questo giro perché `wrapKey` richiede una chiave estraibile (in contrasto con la chiave non estraibile salvata) e perché
+oggi il PIN è facoltativo e verificato in `features/onboarding`, fuori dal core.
 
 ## Libreria condivisa (sintesi)
 
@@ -243,7 +297,8 @@ API complete in `src/app/shared/docs/{layout,controls,charts}.md`.
 - `invitations/:token` è tra le route aperte e l'interceptor lascia pubblica l'anteprima dell'invito, ma in `SCREENS`
   non c'è la schermata: il link generato in 8.5 finisce su `**` → `/home` → login. Accettare o rifiutare un invito
   si può fare solo via API.
-- Offline l'app si apre (shell in cache) ma nessuna schermata ha dati: le API non sono mai in cache.
+- Offline l'app è in sola lettura (nessuna coda di modifiche) e una schermata mai aperta online su questo dispositivo
+  non ha dati. La cache cifrata non è legata al PIN del dispositivo (vedi [Uso offline](#uso-offline)).
 - "Nascondi importi" maschera solo Home e Famiglia; le altre schermate mostrano gli importi in chiaro.
 - Alcune schermate non hanno un punto di ingresso nella navigazione (vedi [02-mappa-navigazione.md](02-mappa-navigazione.md)).
 - La barra di stato finta del telefono (9:41) dei mockup non è riprodotta: è chrome del dispositivo.

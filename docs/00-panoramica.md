@@ -80,7 +80,8 @@ Dichiarati nei mockup e adattati alle decisioni v1 ([04-modello-dominio.md](04-m
 2. **Sola lettura verso le piattaforme.** "Vede i saldi. Non può fare ordini né prelievi." L'app non muove denaro:
    versamenti e acquisti si *registrano* (D2).
 3. **Privacy.** I dati vivono sul server, cifrati a riposo e in transito (D1: lo "zero-knowledge" dei mockup non è v1);
-   la PWA non mette mai in cache le risposte dell'API. La modalità AI (sul dispositivo / cloud anonimizzato / cloud
+   per l'uso offline l'app tiene sul dispositivo una copia in sola lettura delle risposte già viste, cifrata
+   (AES-GCM, chiave non estraibile) e cancellata all'uscita. La modalità AI (sul dispositivo / cloud anonimizzato / cloud
    completo) decide quanto si condivide con il fornitore del modello; "ognuno vede solo i conti a cui è invitato"
    (permessi per conto, D7).
 4. **Rumore → segnale.** Su ~1.000 articoli letti, l'utente riceve poche notifiche filtrate per impatto sul *suo* portafoglio.
