@@ -5,65 +5,88 @@
  */
 
 :root {
-  /* ---------- Colour roles ---------- */
-  --mu-primary: #6750a4;
+  /* ---------- Colour roles ----------
+   * Material You (M3 dynamic colour). These static values are the generated scheme of the default seed (#6750a4,
+   * Tonal spot, standard contrast), so the first paint matches what `ThemeService` writes. At runtime the generated
+   * `<style id="mu-dynamic-theme">` overrides every colour token below for the seed, style and contrast picked in
+   * Impostazioni → Aspetto. Token map and how to regenerate: `src/app/shared/docs/theming.md`.
+   */
+  --mu-primary: #65558f;
   --mu-on-primary: #ffffff;
-  --mu-primary-container: #eaddff;
-  --mu-on-primary-container: #21005d;
-  --mu-primary-fixed-dim: #d0bcff;
-  --mu-primary-light: #b69df8;
+  --mu-primary-container: #e9ddff;
+  --mu-on-primary-container: #4d3d75;
+  --mu-primary-fixed: #e9ddff;
+  --mu-primary-fixed-dim: #cfbdfe;
+  --mu-on-primary-fixed: #201047;
+  --mu-on-primary-fixed-variant: #4d3d75;
+  --mu-inverse-primary: #cfbdfe;
+  --mu-primary-light: #b3a2e1; /* primary palette tone 70 (55 in dark): soft chart fill */
 
   --mu-secondary: #625b71;
   --mu-on-secondary: #ffffff;
   --mu-secondary-container: #e8def8;
-  --mu-on-secondary-container: #1d192b;
+  --mu-on-secondary-container: #4a4458;
+  --mu-secondary-fixed: #e8def8;
+  --mu-secondary-fixed-dim: #cbc2db;
+  --mu-on-secondary-fixed: #1e192b;
+  --mu-on-secondary-fixed-variant: #4a4458;
 
-  --mu-tertiary: #7d5260;
+  --mu-tertiary: #7e5260;
   --mu-on-tertiary: #ffffff;
-  --mu-tertiary-container: #ffd8e4;
-  --mu-on-tertiary-container: #31111d;
+  --mu-tertiary-container: #ffd9e3;
+  --mu-on-tertiary-container: #633b48;
+  --mu-tertiary-fixed: #ffd9e3;
+  --mu-tertiary-fixed-dim: #efb8c8;
+  --mu-on-tertiary-fixed: #31101d;
+  --mu-on-tertiary-fixed-variant: #633b48;
 
-  --mu-error: #b3261e;
+  --mu-error: #ba1a1a;
   --mu-on-error: #ffffff;
-  --mu-error-container: #f9dedc;
-  --mu-on-error-container: #410e0b;
+  --mu-error-container: #ffdad6;
+  --mu-on-error-container: #93000a;
 
-  /* custom roles used by the mockups */
-  --mu-success: #2e6b30;
+  /* App roles: fixed design colours harmonized with the seed, same M3 tone rules as primary */
+  --mu-success: #006d44;
   --mu-on-success: #ffffff;
-  --mu-success-container: #c8efc0;
-  --mu-on-success-container: #0a2e0d;
-  --mu-success-light: #9ed39a;
+  --mu-success-container: #9cf5c1;
+  --mu-on-success-container: #005232;
+  --mu-success-light: #80d8a6;
 
-  --mu-warning: #8b5000;
+  --mu-warning: #924b1b;
   --mu-on-warning: #ffffff;
-  --mu-warning-container: #ffddb8;
-  --mu-on-warning-container: #2c1600;
-  --mu-amber: #e8a33d;
-  --mu-gold: #c9a227;
+  --mu-warning-container: #ffdbc9;
+  --mu-on-warning-container: #743404;
+  --mu-amber: #f89e50;
+  --mu-gold: #da992a;
 
-  --mu-surface: #fef7ff;
+  --mu-background: #fdf7ff;
+  --mu-on-background: #1d1b20;
+  --mu-surface: #fdf7ff;
   --mu-on-surface: #1d1b20;
-  --mu-on-surface-variant: #49454f;
+  --mu-surface-variant: #e7e0eb;
+  --mu-on-surface-variant: #49454e;
+  --mu-surface-dim: #ded8e0;
+  --mu-surface-bright: #fdf7ff;
   --mu-surface-container-lowest: #ffffff;
-  --mu-surface-container-low: #f7f2fa;
-  --mu-surface-container: #f3edf7;
-  --mu-surface-container-high: #ece6f0;
+  --mu-surface-container-low: #f8f2fa;
+  --mu-surface-container: #f2ecf4;
+  --mu-surface-container-high: #ece6ee;
   --mu-surface-container-highest: #e6e0e9;
-  --mu-outline: #79747e;
-  --mu-outline-variant: #cac4d0;
+  --mu-surface-tint: #65558f;
+  --mu-outline: #7a757f;
+  --mu-outline-variant: #cac4cf;
   --mu-inverse-surface: #322f35;
   --mu-inverse-on-surface: #f5eff7;
-  --mu-inverse-primary: #d0bcff;
+  --mu-shadow: #000000;
   --mu-scrim: rgb(0 0 0 / 32%);
-  --mu-neutral-chart: #958da5;
+  --mu-neutral-chart: #958da4; /* secondary palette tone 60 (65 in dark) */
 
-  /* Asset-category palette (allocation charts, legends, category bars) */
-  --mu-cat-cash: #b69df8; /* Liquidità */
-  --mu-cat-etf: #6750a4; /* ETF core */
-  --mu-cat-thematic: #7d5260; /* Tematici */
-  --mu-cat-crypto: #e8a33d; /* Crypto */
-  --mu-cat-trading: #958da5; /* Trading */
+  /* Asset-category palette (allocation charts, legends, category bars), derived from the scheme */
+  --mu-cat-cash: #b3a2e1; /* Liquidità = primary-light */
+  --mu-cat-etf: #65558f; /* ETF core = primary */
+  --mu-cat-thematic: #7e5260; /* Tematici = tertiary (tone 70 in dark) */
+  --mu-cat-crypto: #f89e50; /* Crypto = amber */
+  --mu-cat-trading: #958da4; /* Trading = neutral-chart */
 
   /* State layers */
   --mu-state-hover: 8%;
@@ -117,80 +140,99 @@
    * Tracks and translucent controls drawn on a coloured container (hero cards, tinted tiles).
    * Never hard-code `#fff` or `rgb(255 255 255 / 60%)`: they glare in dark mode.
    */
-  --mu-tint-track: #ffffff; /* progress ring / bar track on a tinted card */
-  --mu-tint-glass: rgb(255 255 255 / 60%); /* glass chips, icon buttons and softer tracks on a tinted card */
+  --mu-tint-track: #ffffff; /* progress ring / bar track on a tinted card: surface-container-lowest */
+  --mu-tint-glass: rgb(255 255 255 / 60%); /* glass chips, icon buttons, softer tracks: lowest at 60% */
 
   color-scheme: light dark;
 }
 
 /*
- * Dark theme (M3 baseline purple, dark roles). Applied when the device prefers dark and the person kept "Sistema",
- * or when they picked "Scuro" (`<html data-theme="dark">`, set by ThemeService). "Chiaro" sets data-theme="light".
+ * Dark theme (generated dark roles of the default seed). Applied when the device prefers dark and the person kept
+ * "Sistema", or when they picked "Scuro" (`<html data-theme="dark">`, set by ThemeService). "Chiaro" sets
+ * data-theme="light".
  */
 @mixin dark-tokens {
-  --mu-primary: #d0bcff;
-  --mu-on-primary: #381e72;
-  --mu-primary-container: #4f378b;
-  --mu-on-primary-container: #eaddff;
-  --mu-primary-fixed-dim: #d0bcff;
-  --mu-primary-light: #8e76d0;
+  --mu-primary: #cfbdfe;
+  --mu-on-primary: #36275d;
+  --mu-primary-container: #4d3d75;
+  --mu-on-primary-container: #e9ddff;
+  --mu-primary-fixed: #e9ddff;
+  --mu-primary-fixed-dim: #cfbdfe;
+  --mu-on-primary-fixed: #201047;
+  --mu-on-primary-fixed-variant: #4d3d75;
+  --mu-inverse-primary: #65558f;
+  --mu-primary-light: #8b7ab7;
 
-  --mu-secondary: #ccc2dc;
+  --mu-secondary: #cbc2db;
   --mu-on-secondary: #332d41;
   --mu-secondary-container: #4a4458;
   --mu-on-secondary-container: #e8def8;
+  --mu-secondary-fixed: #e8def8;
+  --mu-secondary-fixed-dim: #cbc2db;
+  --mu-on-secondary-fixed: #1e192b;
+  --mu-on-secondary-fixed-variant: #4a4458;
 
   --mu-tertiary: #efb8c8;
-  --mu-on-tertiary: #492532;
+  --mu-on-tertiary: #4a2532;
   --mu-tertiary-container: #633b48;
-  --mu-on-tertiary-container: #ffd8e4;
+  --mu-on-tertiary-container: #ffd9e3;
+  --mu-tertiary-fixed: #ffd9e3;
+  --mu-tertiary-fixed-dim: #efb8c8;
+  --mu-on-tertiary-fixed: #31101d;
+  --mu-on-tertiary-fixed-variant: #633b48;
 
-  --mu-error: #f2b8b5;
-  --mu-on-error: #601410;
-  --mu-error-container: #8c1d18;
-  --mu-on-error-container: #f9dedc;
+  --mu-error: #ffb4ab;
+  --mu-on-error: #690005;
+  --mu-error-container: #93000a;
+  --mu-on-error-container: #ffdad6;
 
-  --mu-success: #94d78f;
-  --mu-on-success: #00390a;
-  --mu-success-container: #1e5121;
-  --mu-on-success-container: #b8f1b2;
-  --mu-success-light: #3f7d3f;
+  --mu-success: #80d8a6;
+  --mu-on-success: #003921;
+  --mu-success-container: #005232;
+  --mu-on-success-container: #9cf5c1;
+  --mu-success-light: #1a794f;
 
-  --mu-warning: #ffb869;
-  --mu-on-warning: #4a2800;
-  --mu-warning-container: #6a3c00;
-  --mu-on-warning-container: #ffddb8;
-  --mu-amber: #f0b45c;
-  --mu-gold: #d9b744;
+  --mu-warning: #ffb68d;
+  --mu-on-warning: #532200;
+  --mu-warning-container: #743404;
+  --mu-on-warning-container: #ffdbc9;
+  --mu-amber: #ffac65;
+  --mu-gold: #f0ac3c;
 
+  --mu-background: #141218;
+  --mu-on-background: #e6e0e9;
   --mu-surface: #141218;
   --mu-on-surface: #e6e0e9;
-  --mu-on-surface-variant: #cac4d0;
+  --mu-surface-variant: #49454e;
+  --mu-on-surface-variant: #cac4cf;
+  --mu-surface-dim: #141218;
+  --mu-surface-bright: #3b383e;
   --mu-surface-container-lowest: #0f0d13;
   --mu-surface-container-low: #1d1b20;
-  --mu-surface-container: #211f26;
-  --mu-surface-container-high: #2b2930;
-  --mu-surface-container-highest: #36343b;
-  --mu-outline: #938f99;
-  --mu-outline-variant: #49454f;
+  --mu-surface-container: #211f24;
+  --mu-surface-container-high: #2b292f;
+  --mu-surface-container-highest: #36343a;
+  --mu-surface-tint: #cfbdfe;
+  --mu-outline: #948f99;
+  --mu-outline-variant: #49454e;
   --mu-inverse-surface: #e6e0e9;
   --mu-inverse-on-surface: #322f35;
-  --mu-inverse-primary: #6750a4;
+  --mu-shadow: #000000;
   --mu-scrim: rgb(0 0 0 / 50%);
-  --mu-neutral-chart: #a49cb4;
+  --mu-neutral-chart: #a29ab2;
 
-  --mu-cat-cash: #8e76d0;
-  --mu-cat-etf: #d0bcff;
-  --mu-cat-thematic: #d29bae;
-  --mu-cat-crypto: #f0b45c;
-  --mu-cat-trading: #a49cb4;
+  --mu-cat-cash: #8b7ab7;
+  --mu-cat-etf: #cfbdfe;
+  --mu-cat-thematic: #d29dad;
+  --mu-cat-crypto: #ffac65;
+  --mu-cat-trading: #a29ab2;
 
   --mu-elevation-1: 0 1px 2px rgb(0 0 0 / 60%), 0 1px 3px 1px rgb(0 0 0 / 30%);
   --mu-elevation-2: 0 1px 2px rgb(0 0 0 / 60%), 0 2px 6px 2px rgb(0 0 0 / 30%);
   --mu-elevation-3: 0 4px 8px 3px rgb(0 0 0 / 30%), 0 1px 3px rgb(0 0 0 / 60%);
 
-  --mu-tint-track: rgb(255 255 255 / 16%);
-  --mu-tint-glass: rgb(255 255 255 / 10%);
+  --mu-tint-track: rgb(230 224 233 / 16%); /* on-surface at 16% */
+  --mu-tint-glass: rgb(230 224 233 / 10%); /* on-surface at 10% */
 
   color-scheme: dark;
 }

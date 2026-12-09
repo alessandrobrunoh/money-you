@@ -6,14 +6,29 @@
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="Il patrimonio della tua famiglia in un posto solo." />
-    <meta name="theme-color" content="#fef7ff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#fdf7ff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#141218" media="(prefers-color-scheme: dark)" />
     <meta name="color-scheme" content="light dark" />
-    <!-- Theme chosen on this device (ThemeService), applied before the first paint to avoid a light flash. -->
+    <!--
+      Appearance chosen on this device (ThemeService), applied before the first paint: light / dark, and the cached
+      Material You stylesheet generated from the person's seed colour, so the default purple never flashes.
+    -->
     <script>
       try {
         var t = localStorage.getItem('mu-theme');
         if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+        var c = JSON.parse(localStorage.getItem('mu-theme-css') || 'null');
+        if (c && c.v === 1 && c.css) {
+          var s = document.createElement('style');
+          s.id = 'mu-dynamic-theme';
+          s.textContent = c.css;
+          document.head.appendChild(s);
+          var metas = document.querySelectorAll('meta[name="theme-color"]');
+          for (var i = 0; i < metas.length; i++) {
+            var own = metas[i].media.indexOf('dark') >= 0 ? 'dark' : 'light';
+            metas[i].content = c[t === 'light' || t === 'dark' ? t : own] || metas[i].content;
+          }
+        }
       } catch (e) {}
     </script>
     <link rel="manifest" href="manifest.webmanifest" />
