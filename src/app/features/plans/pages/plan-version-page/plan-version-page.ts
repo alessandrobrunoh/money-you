@@ -134,7 +134,7 @@ export class PlanVersionPage {
     const period = versionPeriod(p);
     if (period) out.push({ label: p.status === 'scheduled' ? 'Parte' : 'In vigore', value: period });
     out.push({ label: 'Ogni mese', value: formatEuro(p.monthlyAmount) });
-    out.push({ label: 'Tolleranza sui target', value: `± ${formatPoints(p.tolerancePts)}` });
+    out.push({ label: 'Tolleranza sui target', value: `± ${formatPoints(p.tolerancePts, { signed: false })}` });
     return out;
   });
 
