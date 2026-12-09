@@ -1,9 +1,29 @@
-<div class="mu-bars__plot" aria-hidden="true" [style.height.px]="height()" [style.gap.px]="gap()">
+<div
+  class="mu-bars__plot"
+  aria-hidden="true"
+  [class.mu-bars__plot--scrubbing]="tip() !== null"
+  [style.height.px]="height()"
+  [style.gap.px]="gap()"
+  (pointerdown)="interactive() && scrub.onPointerDown($event)"
+  (pointermove)="interactive() && scrub.onPointerMove($event)"
+  (pointerup)="interactive() && scrub.onPointerEnd($event)"
+  (pointerleave)="interactive() && scrub.onPointerEnd($event)"
+  (pointercancel)="scrub.hide()"
+>
+  @if (loading()) {
+    @for (i of [0.45, 0.7, 0.55, 0.85, 0.6, 0.75]; track $index) {
+      <div class="mu-bars__col">
+        <div class="mu-bars__skeleton" [style.height.%]="i * 100" [style.border-radius.px]="radius()"></div>
+      </div>
+    }
+  } @else if (empty()) {
+    <div class="mu-bars__empty mu-body-s">{{ emptyText() }}</div>
+  }
   @if (hasNegative()) {
     <div class="mu-bars__zero" [style.bottom.px]="zeroY()"></div>
   }
-  @for (col of columns(); track $index) {
-    <div class="mu-bars__col">
+  @for (col of loading() ? [] : columns(); track $index) {
+    <div class="mu-bars__col" [class.mu-bars__col--active]="scrub.active() === $index">
       <div
         class="mu-bars__bar"
         [class.mu-bars__bar--down]="col.negative"
@@ -26,14 +46,20 @@
     </div>
   }
   @let tb = targetBottom();
-  @if (tb !== null) {
+  @if (tb !== null && !loading()) {
     <div class="mu-bars__target" [style.bottom.px]="tb" [style.border-color]="targetColor()"></div>
   }
+  @if (tip(); as t) {
+    <mu-chart-tooltip [view]="t" />
+  }
 </div>
-@if (hasLabels()) {
+@if (hasLabels() && !loading()) {
   <div class="mu-bars__labels mu-label-s" aria-hidden="true" [style.gap.px]="gap()" [style.color]="labelColor()">
     @for (col of columns(); track $index) {
-      <span>{{ col.label }}</span>
+      <span [class.mu-bars__label--active]="scrub.active() === $index">{{ col.label }}</span>
     }
   </div>
+}
+@if (interactive()) {
+  <span class="mu-visually-hidden" aria-live="polite">{{ liveText() }}</span>
 }

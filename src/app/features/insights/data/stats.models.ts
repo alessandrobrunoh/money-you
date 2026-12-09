@@ -2,8 +2,13 @@ import type { MuTextTone } from '../../../shared/ui/tone/tone';
 
 /** 2.3 Statistiche — view models. */
 
-/** The history ranges of the API (`/portfolio/history?range=1m|3m|1y|all`): every figure comes from the server. */
-export type StatsPeriod = '1m' | '3m' | '1a' | 'tutto';
+import type { AxisTick } from '../../../shared/charts';
+
+/**
+ * The history ranges of the API (`/portfolio/history?range=1m|3m|ytd|1y|all`): every figure comes from the server.
+ * There is no 6-month range, so there is no "6M" button (a client-side cut would show a different gain than the API).
+ */
+export type StatsPeriod = '1m' | '3m' | 'ytd' | '1a' | 'tutto';
 
 export interface StatsKpi {
   icon: string;
@@ -27,8 +32,14 @@ export interface StatsPeriodData {
   value: number[];
   /** Cumulative paid-in capital over the period. */
   paid: number[];
-  /** X-axis labels under the chart. */
-  axis: string[];
+  /** X-axis labels under the chart, each under its point (about 4, evenly spread in time). */
+  ticks: AxisTick[];
+  /** One tooltip title per point: the day, e.g. "lun 6 nov". */
+  days: string[];
+  /** The period's history is still loading (first load). */
+  loading: boolean;
+  /** The period's history failed to load. */
+  error: boolean;
   /** The four KPI tiles under the hero (they follow the period too). */
   kpis: [StatsKpi, StatsKpi, StatsKpi, StatsKpi];
 }
@@ -36,6 +47,7 @@ export interface StatsPeriodData {
 export const STATS_PERIOD_OPTIONS: { value: StatsPeriod; label: string }[] = [
   { value: '1m', label: '1M' },
   { value: '3m', label: '3M' },
+  { value: 'ytd', label: 'YTD' },
   { value: '1a', label: '1A' },
   { value: 'tutto', label: 'Tutto' },
 ];
@@ -43,6 +55,7 @@ export const STATS_PERIOD_OPTIONS: { value: StatsPeriod; label: string }[] = [
 export const STATS_PERIOD_TITLE: Record<StatsPeriod, string> = {
   '1m': 'Rendimento ultimo mese',
   '3m': 'Rendimento ultimi 3 mesi',
+  ytd: 'Rendimento da inizio anno',
   '1a': 'Rendimento ultimi 12 mesi',
   tutto: "Rendimento dall'inizio",
 };
@@ -57,6 +70,7 @@ export const STATS_GLOSSARY: { term: string; text: string }[] = [
     term: 'Ultimo mese',
     text: 'Gli ultimi 30 giorni circa, da oggi indietro: non è il mese di calendario che vedi in Home.',
   },
+  { term: 'YTD', text: 'Da inizio anno: dal 1° gennaio a oggi.' },
   {
     term: 'Rendimento ponderato',
     text: 'Il rendimento che conta ogni tratto di tempo allo stesso modo, così i versamenti a metà periodo non lo gonfiano.',

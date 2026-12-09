@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { BarChart, BarList, HeatTileColors, HeatTiles, ProgressRing, returnHeatScale } from '../../../../shared/charts';
 import { PortfolioStore, formatAdherence } from '../../../../core/data/portfolio-store';
-import { formatPercent, formatPoints } from '../../../../shared/format';
+import { formatEuro, formatPercent, formatPoints } from '../../../../shared/format';
+import { Button } from '../../../../shared/ui/button/button';
 import { ButtonGroup } from '../../../../shared/ui/button-group/button-group';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
@@ -37,6 +38,7 @@ const pairs = <T>(items: readonly T[]): T[][] =>
     Select,
     HeatTiles,
     BarList,
+    Button,
     Callout,
   ],
   providers: [StatsApi],
@@ -51,6 +53,17 @@ export class StatsPage {
   protected readonly periodOptions = STATS_PERIOD_OPTIONS;
   protected readonly period = signal<StatsPeriod>('1a');
   protected readonly current = computed(() => this.stats.period(this.period()));
+  /** Euro amounts in chart tooltips: masked while "Nascondi importi" is on. */
+  protected readonly euro = (v: number) => formatEuro(v);
+
+  protected selectPeriod(p: StatsPeriod): void {
+    this.stats.select(p);
+    this.period.set(p);
+  }
+
+  protected retry(): void {
+    this.stats.reload(this.period());
+  }
   /** KPI tiles of the selected period, two per row. */
   protected readonly kpiRows = computed(() => pairs(this.current().kpis));
 

@@ -217,7 +217,19 @@ area = line colour 25% → 0 gradient, end dot = 9 px dot with a 3 px ring in `d
 | `gridColor` | `string` | outline-variant | |
 | `min` / `max` | `number` | data range | force the value axis |
 | `dotRing` | `string` | `var(--mu-surface)` | ring around end dots |
-| `ariaLabel` | `string` | auto "Valore da … a …" | |
+| `xTicks` | `AxisTick[]` | `[]` | `{ index, label }`: x labels under their point (wins over `labels`); ~4 at 360 px |
+| `yTicks` | `number` | `0` | ~n round-number value ticks with labels (the axis stretches to them) |
+| `axisFormat` | `(v) => string` | `valueFormat` | value-axis labels, e.g. `v => formatEuro(v, { compact: true })` |
+| `tooltipTitles` | `string[]` | `[]` | one per point (e.g. `formatDay(day, { weekday: true })`): turns on the tooltip |
+| `valueFormat` | `(v) => string` | number | tooltip + auto aria-label values; `formatEuro` follows "Nascondi importi" |
+| `loading` | `boolean` | `false` | pulsing placeholder |
+| `emptyText` | `string` | "Nessun dato per questo periodo" | shown when no series has a value |
+| `ariaLabel` | `string` | auto range + min/max per series | |
+
+**Tooltip / scrubbing** (when `tooltipTitles` is set): hover, a finger dragging sideways (vertical swipes still
+scroll) or ←/→/Home/End on the focused chart move a guide line with a dot per series and an inverse-surface tooltip
+(title + one row per series). Keyboard moves are announced in a polite live region. Hide the value axis while
+amounts are hidden (`[yTicks]="hidden() ? 0 : 3"`), as the stats hero does.
 
 `LineSeries`: `{ values: (number | null)[]; color?; width? = 3; dashed?: boolean | string ('4 4'); area?; endDot?; opacity?; label? }`.
 All series share the x positions (index), so a series with `null`s can start or stop mid-chart (actual + projection).
@@ -294,7 +306,13 @@ Vertical rounded bars (HTML/CSS), labels under bars, per-bar colour, dashed targ
 | `max` | `number` | auto | |
 | `minBarHeight` | `number` | `4` | |
 | `labelColor` | `string` | on-surface-variant | |
+| `valueFormat` | `(v) => string` | number | tooltip and auto aria-label values (`formatEuro` for money) |
+| `loading` | `boolean` | `false` | placeholder bars |
+| `emptyText` | `string` | "Nessun dato da mostrare" | no bars |
 | `ariaLabel` | `string` | auto | |
+
+Give any bar a `tooltip` (its title, e.g. "ottobre 2026") to make the chart explorable: hover, touch-drag or ←/→
+highlight one column and show its value (or each stacked segment) in a tooltip.
 
 `segments` are bottom → top; a column's height is its sum relative to the largest column (use sums of 100 for
 full-height 100% columns). `valueLabel` prints above the bar (leave ~18 px of room above the chart).

@@ -1,4 +1,24 @@
-<div class="mu-line__plot" role="img" [attr.aria-label]="label()" [style.height.px]="height()">
+<div
+  class="mu-line__plot"
+  [class.mu-line__plot--interactive]="interactive()"
+  [attr.role]="interactive() ? 'group' : 'img'"
+  [attr.aria-roledescription]="interactive() ? 'grafico' : null"
+  [attr.tabindex]="interactive() ? 0 : null"
+  [attr.aria-label]="label()"
+  [style.height.px]="height()"
+  (pointerdown)="interactive() && scrub.onPointerDown($event)"
+  (pointermove)="interactive() && scrub.onPointerMove($event)"
+  (pointerup)="interactive() && scrub.onPointerEnd($event)"
+  (pointerleave)="interactive() && scrub.onPointerEnd($event)"
+  (pointercancel)="scrub.hide()"
+  (keydown)="interactive() && scrub.onKeydown($event)"
+  (blur)="scrub.hide()"
+>
+  @if (loading()) {
+    <div class="mu-line__skeleton" aria-hidden="true"></div>
+  } @else if (empty()) {
+    <div class="mu-line__empty mu-body-s" aria-hidden="true">{{ emptyText() }}</div>
+  }
   @if (w() > 0) {
     <svg class="mu-line__svg" aria-hidden="true" [attr.width]="w()" [attr.height]="height()">
       <defs>
@@ -11,8 +31,10 @@
           }
         }
       </defs>
-      @for (g of gridLines(); track $index) {
-        <line x1="0" [attr.x2]="w()" [attr.y1]="g" [attr.y2]="g" [attr.stroke]="gridColor()" stroke-width="1" opacity="0.6" />
+      @if (!loading()) {
+        @for (g of gridLines(); track $index) {
+          <line x1="0" [attr.x2]="w()" [attr.y1]="g" [attr.y2]="g" [attr.stroke]="gridColor()" stroke-width="1" opacity="0.6" />
+        }
       }
       <g class="mu-line__series">
         @for (s of drawn(); track s.gradientId) {
@@ -51,10 +73,31 @@
           </g>
         }
       }
+      @if (tip(); as t) {
+        <line class="mu-line__guide" [attr.x1]="t.x" [attr.x2]="t.x" y1="0" [attr.y2]="height()" />
+        @for (d of t.dots; track $index) {
+          <circle [attr.cx]="d.x" [attr.cy]="d.y" r="5" [attr.fill]="d.color" [attr.stroke]="dotRing()" stroke-width="2.5" />
+        }
+      }
     </svg>
   }
+  @for (a of axisLabels(); track $index) {
+    <span class="mu-line__ylabel mu-label-s" aria-hidden="true" [style.top.px]="a.y" [style.color]="labelColor()">{{ a.text }}</span>
+  }
+  @if (tip(); as t) {
+    <mu-chart-tooltip [view]="t.view" />
+  }
+  @if (interactive()) {
+    <span class="mu-visually-hidden" aria-live="polite">{{ liveText() }}</span>
+  }
 </div>
-@if (labels().length) {
+@if (xLabels().length) {
+  <div class="mu-line__ticks mu-label-s" aria-hidden="true" [style.color]="labelColor()">
+    @for (t of xLabels(); track $index) {
+      <span [class]="'mu-line__tick mu-line__tick--' + t.align" [style.left.px]="t.left">{{ t.label }}</span>
+    }
+  </div>
+} @else if (labels().length) {
   <div class="mu-line__axis mu-label-s" aria-hidden="true" [style.color]="labelColor()">
     @for (l of labels(); track $index) {
       <span>{{ l }}</span>

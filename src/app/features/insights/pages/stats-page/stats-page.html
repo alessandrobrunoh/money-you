@@ -25,9 +25,17 @@
     </mu-card>
   }
 
-  <mu-button-group label="Periodo" size="m" [check]="false" [options]="periodOptions" [(value)]="period" />
+  <mu-button-group label="Periodo" size="m" [check]="false" [options]="periodOptions" [value]="period()" (valueChange)="selectPeriod($event)" />
 
   <mu-stats-return-hero [data]="current()" />
+  @if (current().error) {
+    <mu-callout tone="error" icon="error">
+      Non riesco a caricare l'andamento di questo periodo.
+      <ng-container actions>
+        <button mu-button="text" (click)="retry()">Riprova</button>
+      </ng-container>
+    </mu-callout>
+  }
 
   @for (row of kpiRows(); track $index) {
     <mu-stat-grid class="top">
@@ -43,7 +51,14 @@
       <h2 class="mu-title-m">Versamenti mensili</h2>
       <span class="mu-body-s mu-text-variant">{{ deposits().header }}</span>
     </div>
-    <mu-bar-chart [height]="90" [bars]="deposits().bars" [ariaLabel]="deposits().ariaLabel" />
+    <mu-bar-chart
+      [height]="90"
+      [bars]="deposits().bars"
+      [loading]="deposits().loading"
+      [valueFormat]="euro"
+      emptyText="Nessun versamento registrato"
+      [ariaLabel]="deposits().ariaLabel"
+    />
     <span class="mu-body-s note">{{ deposits().note }}</span>
   </mu-card>
 
