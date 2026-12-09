@@ -51,7 +51,8 @@ Sorgenti: `pages/plans-page/*`, componente `components/plan-legend/plan-legend.t
     (`+ voce` per le aggiunte, `− voce` o `− N voci` per le rimozioni) e testo sulle firme: "Serve la tua firma e quella di …",
     "Conto cointestato: serve anche l'ok di …", "Firme N di M", oppure "Non ancora inviata" per una bozza.
   - "Bozze" (le altre), "Programmato" (versioni approvate che partono in un mese futuro), "Storico" (versioni archiviate con periodo e
-    importo mensile; il rendimento annualizzato non ha ancora un endpoint).
+    importo mensile; il rendimento annualizzato non ha ancora un endpoint) con il link "Tutte le versioni" (4.7); senza versioni
+    archiviate una nota spiega che finiranno lì.
   - Senza piani: "Nessun piano attivo. Crea il primo con «Nuovo piano»".
 - **Azioni**
 
@@ -62,7 +63,8 @@ Sorgenti: `pages/plans-page/*`, componente `components/plan-legend/plan-legend.t
 | "Duplica come bozza" | `POST /accounts/{id}/plans` `{ basedOnId: <attivo> }` (copia target e voci), poi `/plans/new?id=<bozza>` | `plan.edit` |
 | "Rivedi e approva" | `/plans/approve?id=<versione>` | — |
 | "Continua la bozza" / riga di una bozza | `/plans/new?id=<bozza>` | `plan.edit` |
-| Voci di programmato e storico | nessuna azione (non cliccabili) | — |
+| Voci di programmato e storico | `/plans/versions/<id>` (4.8, sola lettura) | — |
+| "Tutte le versioni" / menu "Versioni del piano" | `/plans/versions` (4.7) | — |
 | FAB "Nuovo piano" | `/plans/new` (riapre l'ultima bozza se c'è, altrimenti ne crea una al "Continua") | `plan.edit` |
 
 ### 4.2 Nuovo piano · Allocazione — `/plans/new?id=<bozza>`
@@ -225,6 +227,35 @@ Sorgenti: `pages/rebalance-page/*`.
 - **Logica e regole**: la ripartizione, l'aderenza prima e dopo, gli acquisti e le vendite sono calcolati dal server dai target del
   piano attivo e dai valori attuali. Lo stato "eseguito" di un movimento è quello della voce `rebalance` corrispondente nel mese (stessa
   categoria, stesso verso, stesso importo). L'app **non esegue ordini** (D2).
+
+### 4.7 Versioni del piano — `/plans/versions`
+
+Sorgenti: `pages/plan-versions-page/plan-versions-page.ts`.
+
+- **A cosa serve**: lo storico completo del piano del conto, per sapere chi ha proposto cosa e quando è entrato in vigore.
+- **Dati**: `GET /accounts/{id}/plans` (con `creator`, `submitter`, `approvedAt`, `rejectedAt` e il riepilogo delle firme).
+- **Cosa mostra**: una riga per versione, la più recente in alto: `vN · nome`, "Proposta da <persona> il <data> · approvata il
+  <data>" (o "rifiutata il …", "N di M firme" per quelle in attesa, "Bozza di …"), il periodo di validità, l'importo mensile e lo
+  stato (Bozza, Da approvare, Programmato, Attivo, Archiviato, Rifiutato, Ritirato). Ogni riga apre 4.8.
+
+### 4.8 Versione del piano — `/plans/versions/:id`
+
+Sorgenti: `pages/plan-version-page/*`.
+
+- **A cosa serve**: rileggere una versione così com'era, senza poterla modificare, e confrontarla con quella precedente.
+- **Dati**: `GET /accounts/{id}/plans/{pid}`, `GET /accounts/{id}/plans` (per la versione precedente per numero), `GET
+  /accounts/{id}/plans/{pid}/diff?against=<precedente>`.
+- **Cosa mostra**: stato, "Sola lettura", nome e nota; chi l'ha proposta, creata, inviata, approvata o rifiutata e quando; periodo,
+  importo mensile e tolleranza; le voci (importo e quota), i target del patrimonio; "Rispetto a vN-1" con la variazione dell'importo
+  mensile, delle quote delle voci e dei target (in punti, toni neutri) e un link alla versione precedente; le firme.
+- **Azioni**
+
+| Elemento | Effetto / destinazione | Permesso |
+|---|---|---|
+| "Ripristina come bozza" (archiviata, rifiutata, ritirata, programmata) / "Duplica come bozza" (attiva) | `POST /accounts/{id}/plans` `{ basedOnId }`, poi `/plans/new?id=<bozza>`; la nuova bozza passa dall'approvazione come le altre | `plan.edit` |
+| "Continua la bozza" (bozza) | `/plans/new?id=<bozza>` | `plan.edit` |
+| "Rivedi e approva" (in attesa) | `/plans/approve?id=<versione>` | — |
+| "Apri vN-1" | la versione precedente | — |
 
 ## Ciclo di vita del piano
 
@@ -399,10 +430,10 @@ Endpoint in `backend/crates/api/src/routes/plans/` (più budget e catalogo).
 
 | Metodo e path | Usato da | Permesso / note |
 |---|---|---|
-| `GET /accounts/{id}/plans` | 4.1, 4.2, 4.3, 4.6 | membri del conto |
-| `GET /accounts/{id}/plans/{pid}` | 4.1, 4.2, 4.3, 4.4, 3.4, 6.2 | membri |
-| `GET /accounts/{id}/plans/{pid}/diff` | 4.1, 4.3 | membri |
-| `POST /accounts/{id}/plans` | 4.1 (Duplica), 4.2, 4.5 | `plan.edit`; `{ basedOnId?, name?, monthlyAmount?, tolerancePts?, effectiveFrom? }` |
+| `GET /accounts/{id}/plans` | 4.1, 4.2, 4.3, 4.6, 4.7, 4.8 | membri del conto; con `creator`, `approvedAt`, `rejectedAt` |
+| `GET /accounts/{id}/plans/{pid}` | 4.1, 4.2, 4.3, 4.4, 4.8, 3.4, 6.2 | membri |
+| `GET /accounts/{id}/plans/{pid}/diff[?against=<pid>]` | 4.1, 4.3, 4.8 (contro la versione precedente) | membri |
+| `POST /accounts/{id}/plans` | 4.1 (Duplica), 4.2, 4.5, 4.8 (Ripristina) | `plan.edit`; `{ basedOnId?, name?, monthlyAmount?, tolerancePts?, effectiveFrom? }` |
 | `PUT /accounts/{id}/plans/{pid}/items` | 4.2 | `plan.edit`, solo bozze |
 | `PUT /accounts/{id}/plans/{pid}/targets` | 4.2, 4.5 | `plan.edit`, solo bozze |
 | `DELETE /accounts/{id}/plans/{pid}` | 4.2 | `plan.edit`, solo bozze |

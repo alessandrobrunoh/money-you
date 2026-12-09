@@ -209,37 +209,44 @@ sono forniti dal componente (`providers: [...]`), quindi i loro `httpResource` r
 
 - **A cosa serve**: dice se il rischio del portafoglio è in linea con il profilo scelto, se le regole personali sono rispettate e quanto si
   perderebbe in alcuni scenari estremi.
-- **Cosa mostra** (`features/insights/pages/risk-page/*`, dati in `data/risk-api.ts`):
-  - icona "info": mostra o nasconde "Come si calcola": *"Il punteggio va da 0 (tutto in liquidità) a 10 (tutto in asset molto volatili).
-    È la media, pesata sul valore, della volatilità tipica di ogni posizione: liquidità 0, obbligazioni 3, ETF 6, azioni 8, crypto 10."*;
-  - indicatore X/10 con il livello (Molto basso … Molto alto), la banda del profilo (4–6) e una sintesi ("In linea con il profilo…
+- **Cosa mostra** (`features/insights/pages/risk-page/*`, dati in `data/risk-api.ts`, editor in `risk-rule-sheet.ts`):
+  - icona "info": mostra o nasconde "Come si calcola" (classi per tipo di categoria, regole del conto, definizione del fondo emergenza);
+  - indicatore X/10 con il livello (Molto basso … Molto alto), la banda del profilo del conto e una sintesi ("In linea con il profilo…
     <categoria> pesa di più sul punteggio");
-  - "Le tue regole · N di M ok": fondo emergenza ≥ 6 mesi (solo se il budget del mese ha spese), crypto ≤ 5% del totale, singolo asset
-    ≤ 50%, tematici ≤ 15% (se la categoria esiste); crypto e tematici portano a `/home/allocation/<chiave>`;
-  - "Esposizione": Azioni, Obbligazioni, Materie prime, Liquidità, Crypto, Altro (solo le voci > 0);
-  - "Stress test": Azioni −30%, Crypto −60%, Crisi 2008 simulata (azioni −50%, crypto −80%), Perdi il lavoro (mesi coperti);
+  - "Regole consigliate" (nessuna regola salvata) o "Le tue regole" · "N di M rispettate": ogni regola con valore attuale e limite
+    (fondo emergenza ≥ N mesi di spese, singola posizione ≤ X%, un limite per tipo di categoria: crypto ≤ 5%, trading ≤ 5%,
+    tematici ≤ 15%, materie prime ≤ 10% di default), più la riga del profilo; chi può modificare vede la matita su ogni riga,
+    "Aggiungi regola" (tipi senza limite, singola posizione) e "Ripristina predefiniti" (con conferma);
+  - "Esposizione": tutti i tipi di categoria posseduti o con un limite (Liquidità, Azioni ed ETF, Obbligazioni, Tematici, Trading,
+    Crypto, Materie prime, Immobili, Altro), percentuali con un decimale e "max X%" quando c'è un limite;
+  - "Stress test": Azioni −30%, Crypto −60%, Crisi 2008 simulata (azioni −50%, crypto −80%), Perdi il lavoro (mesi coperti dal fondo
+    emergenza o dalla liquidità, con lo stesso esito della regola);
   - nota sugli obiettivi tenuti in liquidità ("non sono toccati dagli scenari").
-- **Dati e API**: posizioni da `PortfolioStore`, spese del mese da `GET /accounts/{a}/budget/{YYYY-MM}` (`fixedCostsTotal +
-  variableBudget`), obiettivi da `GET /accounts/{a}/goals` (quelli con `holdingPolicy = liquid`, non raggiunti né archiviati).
-  **Non esiste un endpoint `/risk`**.
+- **Dati e API**: `GET /accounts/{a}/risk` (regole, totale, punteggio, esposizione, fondo emergenza, controlli delle regole: tutto
+  calcolato dal server, `account.view` + `balance.view`); `PUT /accounts/{a}/risk/rules` salva l'insieme completo delle regole,
+  `DELETE …/risk/rules` torna ai consigli (`account.manage`, conto scrivibile, registrati nell'audit come `risk.rules_updated` /
+  `risk.rules_reset`); `GET …/risk/rules` le legge con i default e chi le ha cambiate. Obiettivi da `GET /goals` per la nota.
 - **Azioni**
 
 | Elemento | Effetto |
 |---|---|
 | Info | mostra o nasconde la spiegazione |
-| Regola crypto / tematici | `/home/allocation/:key` |
-| Altre regole, esposizioni, scenari | nessuna azione. **Non si possono creare o modificare regole**, né cambiare il profilo |
+| Matita su una regola | foglio con slider e campo (mesi 0–12 a passi di 0,5; percentuali 0–100), "Limite attivo", "Usa consigliato" e, per il fondo emergenza, la cifra in euro che ne risulta; Salva applica subito |
+| Matita sul profilo | due slider minimo / massimo (0–10) |
+| Aggiungi regola | sceglie un tipo di categoria senza limite o la singola posizione e apre lo stesso foglio |
+| Ripristina predefiniti | conferma, poi `DELETE …/risk/rules` |
+| Link di una regola | crypto, tematici… → `/home/allocation/:key`; fondo emergenza → obiettivo o `/budget` |
 
-- **Logica e regole** (`risk-api.ts`, `risk-page.ts`)
-  - Punteggio: `Σ valore_i × classe_i / totale`, con classe 0 liquidità/depositi, 2 manuali, 3 obbligazioni, 5 fondi, 6 ETF/ETC,
-    8 azioni, 10 crypto. Livello: < 2 molto basso, < 4 basso, < 6 moderato, < 8 alto, altrimenti molto alto.
-  - Esposizione per tipo di strumento della posizione (ETF, azioni e fondi = "Azioni"; ETC = "Materie prime"; conti e depositi =
-    "Liquidità").
-  - Mesi di emergenza = liquidità / spese mensili del budget.
-  - Regola rispettata: `min` → `current ≥ limit`; `max` → `current ≤ limit`. Barra: `min(100, current / limit × 100)`.
-  - Scenari: `perdita = Σ shock × esposizione in euro`; barra relativa alla perdita peggiore.
-- **Fallback locali**: tutto il rischio è calcolato nel client. **Profilo (4–6) e limiti delle regole (6 mesi, 5%, 50%, 15%) sono
-  costanti** in `risk-api.ts` (`RISK_PROFILE`, `RULE_LIMITS`): l'API non ha ancora profilo né regole di rischio.
+- **Logica e regole** (`backend/crates/api/src/domain/risk.rs`, `routes/risk/mod.rs`)
+  - Regole **per conto** (posizioni, categorie, budget e obiettivi sono del conto; un conto figlio non eredita i limiti dei genitori).
+    Nessuna riga salvata = consigli: fondo emergenza 6 mesi, singola posizione 50%, profilo 4–6, limiti per tipo come sopra.
+  - Punteggio: `Σ valore_i × classe_i / totale` con classe dal tipo della categoria: liquidità 0, obbligazioni 3, immobili 4, materie
+    prime e altro 5, azioni 6, tematici 7, trading 8, crypto 10. Livello: < 2 molto basso, < 4 basso, < 6 moderato, < 8 alto.
+  - **Fondo emergenza (una sola definizione, H4)**: spese mensili = costi fissi ricorrenti in media mensile + budget variabile del mese;
+    traguardo = mesi della regola × spese; coperto = quanto messo da parte dall'obiettivo `emergency_fund` se esiste, altrimenti la
+    liquidità del conto. L'obiettivo «Fondo emergenza» ha lo stesso traguardo (`targetSource = emergency_rule`).
+  - Regola rispettata: `min` → `current ≥ limit`; `max` → `current ≤ limit`, sui valori arrotondati come mostrati.
+  - Scenari (client): `perdita = Σ shock × esposizione in euro`; barra relativa alla perdita peggiore.
 
 ### 2.5 Mercati e 2.6 Mercato di uno strumento — rimosse
 
@@ -329,8 +336,8 @@ interface AlertDto { id; instrumentId; kind: 'below' | 'above' | 'weight'; thres
   percentuale sul valore iniziale).
 
 **Calcolate nel client** (vedi le singole schermate): variazione del mese in Home, TWR / volatilità / drawdown / Sharpe / rendimenti
-mensili (`features/insights/data/performance.ts`), punteggio di rischio, esposizioni, regole e stress test
-(`features/insights/data/risk-api.ts`), bollo per categoria in 2.2.
+mensili (`features/insights/data/performance.ts`), stress test (`features/insights/data/risk-api.ts`, sulle esposizioni del server),
+bollo per categoria in 2.2.
 
 Restano valide come obiettivo per un futuro endpoint di statistiche le definizioni "corrette" non ancora implementate:
 
@@ -349,8 +356,9 @@ Restano valide come obiettivo per un futuro endpoint di statistiche le definizio
 | Posizioni, transazioni, quotazioni, chiusure giornaliere, avvisi | persistente |
 | Snapshot giornalieri | persistente (job `snapshot_all`) |
 | Allocazione, scostamento, aderenza, variazione del giorno, plusvalenze | calcolato dal server |
-| TWR, volatilità, drawdown, punteggio di rischio, esposizioni, stress test, effetto di periodo | calcolato nel client (manca l'endpoint) |
-| Profilo e limiti delle regole di rischio | costanti nel client (manca il modello) |
+| TWR, volatilità, drawdown, stress test, effetto di periodo | calcolato nel client (manca l'endpoint) |
+| Punteggio di rischio, esposizioni, controlli delle regole, fondo emergenza | calcolato dal server (`GET /accounts/{a}/risk`) |
+| Profilo e limiti delle regole di rischio | persistente per conto (`risk_settings`, `risk_role_limits`), consigli se non salvati |
 | Preferiti | non persistiti (manca il modello) |
 | "Nascondi importi" | preferenza utente persistita (`PATCH /me/preferences`) |
 
@@ -368,7 +376,8 @@ applicare un suggerimento).
 | `GET /accounts/{a}/monthly-runs/current` | 2.1 Plan Card | 404 senza piano attivo |
 | `POST /accounts/{a}/monthly-runs/current/items` | 2.1, 2.2 | dopo "Aggiungi al piano" (`add_to_monthly_run`), con `plan.edit` |
 | `GET /accounts/{a}/monthly-runs` | 2.3 versamenti | ultimi 12 mesi |
-| `GET /accounts/{a}/budget/{YYYY-MM}` | 2.3 tasso di risparmio, 2.4 mesi di emergenza | |
+| `GET /accounts/{a}/budget/{YYYY-MM}` | 2.3 tasso di risparmio | |
+| `GET /accounts/{a}/risk`, `PUT|DELETE /accounts/{a}/risk/rules` | 2.4 | rapporto e regole del conto |
 | `GET /accounts/{a}/taxes` | 2.2 costi, 2.3 lordo/netto | |
 | `GET /accounts/{a}/transactions?from&limit&before` | 2.3 | paginato a cursore |
 | `GET /accounts/{a}/goals` | 2.4 nota sugli obiettivi | |
@@ -384,7 +393,6 @@ Ancora **mancanti** nel backend (il frontend usa un fallback locale o non offre 
 | Endpoint | Per cosa |
 |---|---|
 | `GET /accounts/{a}/stats?period=…` (o metriche nello snapshot) | TWR, volatilità, drawdown, Sharpe, rendimenti mensili calcolati lato server |
-| `GET /accounts/{a}/risk`, `PUT …/risk/profile`, `POST/PATCH/DELETE …/risk/rules[/:id]` | punteggio, esposizioni, scenari, profilo e regole personalizzabili |
 
 Job del backend che alimentano l'area: `snapshot_all` (snapshot giornalieri, base dello storico), aggiornamento dei prezzi dai feed
 (demo, CoinGecko, Yahoo), `check_alerts` (valutazione degli avvisi con protezione di 24 ore), generazione dei suggerimenti da parte
@@ -404,8 +412,8 @@ dell'agente. Dettagli in [06-architettura-backend.md](../06-architettura-backend
   versamenti".
 - **Versamenti e Plan Card discordanti**: entrambi leggono i `monthly-runs` del server.
 - **Drawdown, mesi positivi, mese migliore/peggiore incoerenti con la serie**: ora sono calcolati dalla serie stessa.
-- **Rischio contro allocazione** e **fondo emergenza 6,2 mesi**: rischio ed esposizioni sono calcolati dalle stesse posizioni di Home; i
-  mesi di emergenza usano le spese del budget del mese.
+- **Rischio contro allocazione** e **fondo emergenza 6,2 mesi**: rischio ed esposizioni sono calcolati dal server sulle stesse posizioni
+  di Home; il fondo emergenza ha una sola definizione condivisa con Obiettivi (H4, vedi 2.4).
 - **"Dividendi e cedole" senza fonte**: ora è la somma delle transazioni `dividend` degli ultimi 12 mesi (0 se non ce ne sono).
 - **Prezzi irrealistici**: le quotazioni arrivano dai feed di prezzo del backend; lo stesso strumento ha lo stesso prezzo ovunque.
 - **"Borse aperte · ritardati 15 min" fisso** e **"Aggiorna" finto**: sostituiti da "Prezzi aggiornati al <data>" (`pricesAsOf`) e da un
@@ -425,8 +433,8 @@ dell'agente. Dettagli in [06-architettura-backend.md](../06-architettura-backend
   diversi per "il mese". Proposta: mostrare "variazione" e "di cui rendimento".
 - **6M annualizzato**: il KPI "Rendimento annuo" annualizza anche periodi sotto l'anno (sconsigliato).
 - **Sharpe** senza tasso privo di rischio.
-- **Rischio**: punteggio a classi fisse (non è volatilità storica), nessuna esposizione valutaria, profilo e limiti delle regole costanti
-  nel codice; non si possono modificare regole, profilo o scenari.
+- **Rischio**: punteggio a classi fisse (non è volatilità storica), nessuna esposizione valutaria; gli scenari non sono modificabili.
+  Regole e profilo sono modificabili per conto (H13, H16), ma solo da chi gestisce il conto e senza approvazione dei co-titolari.
 - **2.2**: il bollo per categoria è stimato nel client; ritenute, commissioni e spread non sono più mostrati; il rendimento lordo mescola
   plusvalenze "dall'acquisto" e interessi annui.
 - **Applica in 2.2 non porta a `nextStep`** come fa la Home: dopo "Applica pausa" in 2.2 l'utente vede "Pausa attiva" ma il piano non
