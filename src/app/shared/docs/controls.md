@@ -407,7 +407,8 @@ Group `appearance` decides the look:
 | API | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `[(value)]` | `string` model | `''` | |
-| `layout` | `'box' \| 'bar'` | `box` | `box` = 7.11 text box with mic + send (Ctrl/⌘+Enter); `bar` = 7.2 chat composer pill with +, mic, send (Enter) |
+| `layout` | `'box' \| 'bar'` | `box` | `box` = 7.11 text box with mic + send (Ctrl/⌘+Enter); `bar` = 7.2 chat composer pill with +, mic, send: grows to 6 lines then scrolls; desktop Enter sends, Shift+Enter new line; touch devices Enter = new line, the button sends |
+| `busy` | boolean attr | `false` | a message is on its way: typing stays possible, the send button becomes a progress ring |
 | `placeholder`, `label` | `string` | — | label = aria-label |
 | `rows` | `number` | `2` | min rows (box) |
 | `showVoice` / `showAttach` | boolean | `true` | |
