@@ -4,8 +4,10 @@
 //!
 //! Decisions where the mockups disagree (the goal mockups are dated February 2026, the demo's today is 6 Dec 2026):
 //! - Fondo emergenza (7.200 €) + Giappone (1.860 €) exceeded the personal liquidity (4.630 €). Giappone moves to the
-//!   joint account as in 6.1 ("Cointestato") and is funded by the joint plan's "Risparmio Giappone"; the emergency fund
-//!   is 3.600 € (3 months of essential spending), reached in October 2025.
+//!   joint account as in 6.1 ("Cointestato") and is funded by the joint plan's "Risparmio Giappone". The emergency
+//!   fund holds 3.600 €; its target follows the personal account's risk rule (3 months of expenses, seeded here, the
+//!   other limits as recommended) × the budget's monthly expenses (≈ 9.000 €), so it is 40% there with 140 €/month of
+//!   "Risparmio Revolut" (H4: Rischio and Obiettivi read the same figure).
 //! - MacBook (1.150 € saved from a 175 € Trading category) is funded by "Risparmio Revolut" (40 €/month) and holds
 //!   1.050 € (37,5%, as the briefing says); its deadline moves to June 2027, still late at 40 €/month.
 //! - Indipendenza keeps 450.000 € by 2051 with 300 €/month from FTSE All-World and two themes; the projection (≈
@@ -14,14 +16,14 @@
 //!   the mockup's 18%) and "Anticipo casa" (joint account, 41%).
 
 use chrono::NaiveDate;
-use entity::{goal_contributions, goal_funding_sources, goals};
+use entity::{goal_contributions, goal_funding_sources, goals, risk_role_limits, risk_settings};
 use rust_decimal::{Decimal, dec};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, Set};
 use uuid::Uuid;
 
 use super::Ctx;
 use crate::{
-    domain::month,
+    domain::{month, risk},
     seed::{TODAY, at, date},
 };
 
@@ -52,13 +54,14 @@ fn specs() -> Vec<GoalSpec> {
             icon: "health_and_safety",
             color: "success",
             kind: "emergency_fund",
+            // Shown target: 3 months of expenses (the personal account's risk rule) × the budget's monthly expenses.
             target: dec!(3600),
-            deadline: Some(date(2025, 10, 1)),
+            deadline: Some(date(2030, 6, 1)),
             policy: "liquid",
             expected_return: dec!(2.25),
             saved: dec!(3600),
-            achieved: Some(date(2025, 10, 28)),
-            sources: vec![(3, "Risparmio Revolut", dec!(0))],
+            achieved: None,
+            sources: vec![(3, "Risparmio Revolut", dec!(140))],
             since: date(2024, 2, 1),
             created_by: "papa",
         },
@@ -165,7 +168,31 @@ fn specs() -> Vec<GoalSpec> {
     ]
 }
 
+/// Papà's own risk rules: an emergency fund of 3 months of expenses instead of 6, the rest as recommended.
+async fn insert_risk_rules(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()> {
+    let account = ctx.account("personale")?;
+    let defaults = risk::defaults();
+    risk_settings::ActiveModel {
+        account_id: Set(account),
+        emergency_fund_months: Set(dec!(3)),
+        max_single_holding_pct: Set(defaults.max_single_holding_pct),
+        profile_min: Set(defaults.profile_min),
+        profile_max: Set(defaults.profile_max),
+        updated_by: Set(Some(ctx.person("papa")?)),
+        updated_at: Set(at(date(2025, 10, 28), 9, 0)),
+    }
+    .insert(db)
+    .await?;
+    for (role, max_pct) in defaults.role_limits {
+        risk_role_limits::ActiveModel { account_id: Set(account), role: Set(role), max_pct: Set(max_pct) }
+            .insert(db)
+            .await?;
+    }
+    Ok(())
+}
+
 pub async fn insert(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()> {
+    insert_risk_rules(db, ctx).await?;
     for g in specs() {
         let goal = goals::ActiveModel {
             id: Set(Uuid::now_v7()),

@@ -1,13 +1,12 @@
 import { httpResource } from '@angular/common/http';
 import { Injectable, computed, inject } from '@angular/core';
-import { api } from '../../../core/api/api-client';
+import { ApiClient, api } from '../../../core/api/api-client';
 import { SessionService } from '../../../core/auth/session';
-import { PortfolioStore } from '../../../core/data/portfolio-store';
-import { CATEGORY_ROLES, CategoryRole } from '../../../core/data/category-roles';
-import { HoldingDto } from '../../../core/data/portfolio.models';
-import { formatNumber, formatPercent, formatPoints } from '../../../shared/format';
+import { CategoryRole } from '../../../core/data/category-roles';
+import { formatEuro, formatNumber, formatPercent, formatPoints } from '../../../shared/format';
 import { ShapeName } from '../../../shared/ui/shape/shape-paths';
-import { BudgetMonthDto, GoalListDto } from './insights.dto';
+import { GoalListDto } from './insights.dto';
+import { PutRiskRulesBody, RiskEmergencyDto, RiskReportDto, RiskRuleCheckDto, RiskRulesDto } from './risk.dto';
 
 /** Portfolio risk score (2.4 hero gauge). */
 export interface RiskScore {
@@ -19,21 +18,36 @@ export interface RiskScore {
   summary: string;
 }
 
-/** A rule: `current` compared with `limit` (`min` = at least, `max` = at most). */
+/** Which rule an edit sheet changes. */
+export type RiskRuleTarget =
+  | { kind: 'emergency' }
+  | { kind: 'single' }
+  | { kind: 'role'; role: CategoryRole }
+  | { kind: 'profile' };
+
+/** A rule as the page lists it: `current` against `limit` (`min` = at least, `max` = at most). */
 export interface RiskRule {
   id: string;
+  target: RiskRuleTarget;
   title: string;
   detail: string;
   kind: 'min' | 'max';
-  current: number;
+  current: number | null;
   limit: number;
+  /** `null` when it cannot be measured (emergency fund without a budget). */
+  ok: boolean | null;
+  /** Bar length, 0–100. */
+  progress: number;
+  /** Where the number comes from (allocation detail, the goal, the budget). */
   link?: string;
+  linkLabel?: string;
 }
 
 export interface RiskExposure {
   label: string;
   pct: number;
   color: string;
+  maxPct: number | null;
 }
 
 export interface StressScenario {
@@ -45,28 +59,9 @@ export interface StressScenario {
   loss?: number;
   /** Text shown instead of a loss ("6,2 mesi"). */
   outcome?: string;
-  /** For an outcome: whether it meets the matching rule (same threshold as "Le regole"). */
-  ok?: boolean;
+  /** For an outcome: whether it meets the matching rule (the emergency-fund rule). */
+  ok?: boolean | null;
 }
-
-// Local fallbacks: the API has no risk profile or risk-rule settings yet (no `/risk` endpoint), so the profile
-// range and the rule limits are recommended defaults, shown as "Regole consigliate". Everything they are compared
-// with comes from the API, grouped by the categories' `role` (never by their key or name).
-const RISK_PROFILE = { from: 4, to: 6 };
-const RULE_LIMITS = { emergencyMonths: 6, cryptoPct: 5, singleAssetPct: 50, thematicPct: 15 };
-
-/** Typical volatility class (0–10) of what a category holds. */
-const RISK_CLASS: Record<CategoryRole, number> = {
-  cash: 0,
-  bond: 3,
-  real_estate: 4,
-  commodity: 5,
-  other: 5,
-  equity: 6,
-  thematic: 7,
-  trading: 8,
-  crypto: 10,
-};
 
 /** Share hit by "Azioni −30%" and the 2008 crisis: every kind of equity. */
 const EQUITY_ROLES: readonly CategoryRole[] = ['equity', 'thematic', 'trading'];
@@ -84,8 +79,15 @@ const ROLE_COLOR: Record<CategoryRole, string> = {
   other: 'var(--mu-outline)',
 };
 
-function roleOf(h: HoldingDto): CategoryRole {
-  return h.category?.role ?? 'other';
+/** Limits read as people write them: "5%", "12,5%". */
+export function limitPct(v: number): string {
+  return formatPercent(v, { decimals: Number.isInteger(v) ? 0 : 1 });
+}
+
+/** "6 mesi", "1 mese", "4,5 mesi". */
+export function months(v: number): string {
+  const text = formatNumber(v, { decimals: Number.isInteger(v) ? 0 : 1 });
+  return `${text} ${v === 1 ? 'mese' : 'mesi'}`;
 }
 
 function level(score: number): string {
@@ -96,162 +98,123 @@ function level(score: number): string {
   return 'Molto alto';
 }
 
+function emergencyDetail(e: RiskEmergencyDto): string {
+  if (e.coveredMonths === null || e.target === null) return 'Imposta il budget del mese per misurarlo';
+  const from = e.source === 'goal' ? `obiettivo «${e.goalName}»` : 'liquidità del conto';
+  return `${formatNumber(e.coveredMonths, { decimals: 1 })} mesi coperti · ${formatEuro(e.covered)} di ${formatEuro(e.target)} (${from})`;
+}
+
+function progress(c: RiskRuleCheckDto): number {
+  if (c.current === null) return 0;
+  if (c.limit <= 0) return c.current > 0 ? 100 : 0;
+  return Math.max(0, Math.min(100, (c.current / c.limit) * 100));
+}
+
 /**
- * 2.4 Rischio, derived from the portfolio: there is no risk/exposure endpoint. The score is the value-weighted
- * volatility class of each holding's category role; exposure, rules and stress tests group by role
- * (`allocation.categories[].role`), so renaming a category never breaks them; months of expenses from
- * `/budget/{month}`; goals funded by liquidity from `/goals`. Provided by the page.
+ * 2.4 Rischio from `GET /accounts/{a}/risk`: the server evaluates the account's rules (saved or recommended) on the
+ * live holdings, the budget's monthly expenses and the emergency-fund goal. The page edits the rules with
+ * `PUT …/risk/rules` and resets them with `DELETE …/risk/rules`. Provided by the page.
  */
 @Injectable()
 export class RiskApi {
   private readonly session = inject(SessionService);
-  private readonly portfolio = inject(PortfolioStore);
-  private readonly accountId = computed(() => (this.session.me() ? this.session.activeAccountId() : null));
+  private readonly client = inject(ApiClient);
+  readonly accountId = computed(() => (this.session.me() ? this.session.activeAccountId() : null));
 
-  private readonly budgetRes = httpResource<BudgetMonthDto>(() => {
+  private readonly reportRes = httpResource<RiskReportDto>(() => {
     const id = this.accountId();
-    return id ? api(`/accounts/${id}/budget/${new Date().toISOString().slice(0, 7)}`) : undefined;
+    return id ? api(`/accounts/${id}/risk`) : undefined;
   });
   private readonly goalsRes = httpResource<GoalListDto>(() => {
     const id = this.accountId();
     return id ? api(`/accounts/${id}/goals`) : undefined;
   });
 
-  private readonly holdings = computed(() => this.portfolio.holdings().filter((h) => !h.closedAt && h.value > 0));
-  /** The allocation total of `/portfolio`, so the shares match Home's. */
-  private readonly total = computed(
-    () => this.portfolio.summary()?.allocation.total ?? this.holdings().reduce((s, h) => s + h.value, 0),
-  );
+  readonly report = computed(() => (this.reportRes.hasValue() ? this.reportRes.value() : null));
+  readonly error = this.reportRes.error;
+  readonly loading = this.reportRes.isLoading;
+  readonly rulesDto = computed<RiskRulesDto | null>(() => this.report()?.rules ?? null);
 
-  /** Value per category role, from the allocation of `/portfolio` (the same rows Home shows). */
-  private readonly byRole = computed(() => {
-    const out = new Map<CategoryRole, number>();
-    for (const c of this.portfolio.summary()?.allocation.categories ?? []) {
-      out.set(c.role, (out.get(c.role) ?? 0) + c.value);
-    }
-    return out;
-  });
-  private readonly roleValue = (...roles: CategoryRole[]) => roles.reduce((s, r) => s + (this.byRole().get(r) ?? 0), 0);
-  /** Share of the portfolio, one decimal, as the allocation rows. */
-  private readonly rolePct = (...roles: CategoryRole[]) => {
-    const total = this.total();
-    return total > 0 ? Math.round((this.roleValue(...roles) / total) * 1000) / 10 : 0;
-  };
-  /** First category with that role, for the rule's link to its allocation detail. */
-  private categoryKeyOf(role: CategoryRole): string | undefined {
-    return (this.portfolio.summary()?.allocation.categories ?? []).find((c) => c.role === role && c.value > 0)?.key;
+  reload(): void {
+    this.reportRes.reload();
+    this.goalsRes.reload();
   }
 
-  /** Monthly expenses: average fixed costs (not only those due this month) + variable budget. */
-  private readonly monthlyExpenses = computed(() => {
-    const b = this.budgetRes.hasValue() ? this.budgetRes.value() : null;
-    const v = b ? (b.fixedCostsMonthlyAverage ?? b.fixedCostsTotal) + b.variableBudget : 0;
-    return v > 0 ? v : null;
-  });
-
-  private readonly emergencyMonths = computed(() => {
-    const exp = this.monthlyExpenses();
-    return exp ? Math.round((this.roleValue('cash') / exp) * 10) / 10 : null;
-  });
-
-  readonly score = computed<RiskScore>(() => {
-    const total = this.total();
-    const holdings = this.holdings();
-    const riskClass = (h: HoldingDto) => RISK_CLASS[roleOf(h)] ?? 5;
-    const value = total > 0 ? Math.round((holdings.reduce((s, h) => s + h.value * riskClass(h), 0) / total) * 10) / 10 : 0;
-    // The category that adds most to the score.
-    const byCategory = new Map<string, { label: string; points: number }>();
-    for (const h of holdings) {
-      const label = h.category?.label ?? 'Altro';
-      const e = byCategory.get(label) ?? { label, points: 0 };
-      e.points += total > 0 ? (h.value * riskClass(h)) / total : 0;
-      byCategory.set(label, e);
-    }
-    const top = [...byCategory.values()].sort((a, b) => b.points - a.points)[0];
-    const range = `${RISK_PROFILE.from}–${RISK_PROFILE.to}`;
+  readonly score = computed<RiskScore | null>(() => {
+    const r = this.report();
+    if (!r) return null;
+    const s = r.score;
+    const range = `${formatNumber(s.profileMin, { decimals: Number.isInteger(s.profileMin) ? 0 : 1 })}–${formatNumber(s.profileMax, { decimals: Number.isInteger(s.profileMax) ? 0 : 1 })}`;
     const where =
-      value > RISK_PROFILE.to
+      s.position === 'above'
         ? `Sopra il profilo che hai scelto (${range}).`
-        : value < RISK_PROFILE.from
+        : s.position === 'below'
           ? `Sotto il profilo che hai scelto (${range}).`
           : `In linea con il profilo che hai scelto (${range}).`;
-    const summary = top && total > 0 ? `${where} ${top.label} pesa di più sul punteggio.` : where;
-    return { value, max: 10, level: level(value), profile: RISK_PROFILE, summary };
+    const summary = s.topCategory && r.total > 0 ? `${where} ${s.topCategory} pesa di più sul punteggio.` : where;
+    return { value: s.value, max: s.max, level: level(s.value), profile: { from: s.profileMin, to: s.profileMax }, summary };
   });
 
   readonly rules = computed<RiskRule[]>(() => {
-    const total = this.total();
-    if (total <= 0) return [];
-    const rules: RiskRule[] = [];
-    const months = this.emergencyMonths();
-    if (months !== null) {
-      rules.push({
-        id: 'emergency',
-        title: `Fondo emergenza ≥ ${RULE_LIMITS.emergencyMonths} mesi`,
-        detail: `${formatNumber(months, { decimals: 1 })} mesi coperti`,
-        kind: 'min',
-        current: months,
-        limit: RULE_LIMITS.emergencyMonths,
-      });
-    }
-    const cryptoPct = this.rolePct('crypto');
-    const cryptoKey = this.categoryKeyOf('crypto');
-    const over = Math.round((cryptoPct - RULE_LIMITS.cryptoPct) * 10) / 10;
-    rules.push({
-      id: 'crypto',
-      title: `Crypto ≤ ${RULE_LIMITS.cryptoPct}% del totale`,
-      detail: over > 0 ? `ora ${formatPercent(cryptoPct)} · ${formatPoints(over)} oltre il limite` : `ora ${formatPercent(cryptoPct)}`,
-      kind: 'max',
-      current: cryptoPct,
-      limit: RULE_LIMITS.cryptoPct,
-      link: cryptoKey ? `/home/allocation/${cryptoKey}` : undefined,
+    const r = this.report();
+    if (!r) return [];
+    return r.checks.map((c) => {
+      const base = { id: c.id, kind: c.kind, current: c.current, limit: c.limit, ok: c.ok, progress: progress(c) };
+      if (c.id === 'emergency_fund') {
+        const e = r.emergency;
+        return {
+          ...base,
+          target: { kind: 'emergency' } as const,
+          title: `Fondo emergenza ≥ ${months(c.limit)} di spese`,
+          detail: emergencyDetail(e),
+          ...(e.monthlyExpenses === null
+            ? { link: '/budget', linkLabel: 'Imposta il budget' }
+            : e.goalId
+              ? { link: `/goals/${e.goalId}`, linkLabel: 'Vedi l’obiettivo' }
+              : {}),
+        };
+      }
+      const current = c.current ?? 0;
+      const over = Math.round((current - c.limit) * 10) / 10;
+      const now = `ora ${formatPercent(current, { decimals: 1 })}`;
+      const overText = over > 0 ? ` · ${formatPoints(over, { signed: false })} oltre il limite` : '';
+      if (c.id === 'single_holding') {
+        return {
+          ...base,
+          target: { kind: 'single' } as const,
+          title: `Singola posizione ≤ ${limitPct(c.limit)}`,
+          detail: c.holdingName ? `${c.holdingName} ${formatPercent(current, { decimals: 1 })}${overText}` : now,
+        };
+      }
+      return {
+        ...base,
+        target: { kind: 'role', role: c.role as CategoryRole } as const,
+        title: `${c.label} ≤ ${limitPct(c.limit)} del totale`,
+        detail: `${now}${overText}`,
+        ...(c.categoryKey ? { link: `/home/allocation/${c.categoryKey}`, linkLabel: 'Vedi la categoria' } : {}),
+      };
     });
-    const biggest = [...this.holdings()].sort((a, b) => b.value - a.value)[0];
-    if (biggest) {
-      const pct = Math.round((biggest.value / total) * 1000) / 10;
-      rules.push({
-        id: 'single',
-        title: `Singolo asset ≤ ${RULE_LIMITS.singleAssetPct}%`,
-        detail: `${biggest.name} ${formatPercent(pct)}`,
-        kind: 'max',
-        current: pct,
-        limit: RULE_LIMITS.singleAssetPct,
-      });
-    }
-    // Every category with the "Tematici" role counts, whatever it is called.
-    const thematicKey = this.categoryKeyOf('thematic');
-    if (thematicKey) {
-      const pct = this.rolePct('thematic');
-      rules.push({
-        id: 'thematic',
-        title: `Tematici ≤ ${RULE_LIMITS.thematicPct}%`,
-        detail: `ora ${formatPercent(pct)}`,
-        kind: 'max',
-        current: pct,
-        limit: RULE_LIMITS.thematicPct,
-        link: `/home/allocation/${thematicKey}`,
-      });
-    }
-    return rules;
   });
 
-  /** One bar per role held, biggest first, with one decimal ("Azioni/ETF 41,8%"). */
-  readonly exposure = computed<RiskExposure[]>(() => {
-    if (this.total() <= 0) return [];
-    return CATEGORY_ROLES.map((r) => ({ label: r.label, color: ROLE_COLOR[r.value], pct: this.rolePct(r.value) }))
-      .filter((e) => e.pct > 0)
-      .sort((a, b) => b.pct - a.pct);
-  });
+  /** Every role held or limited, biggest first, always with one decimal (H16). */
+  readonly exposure = computed<RiskExposure[]>(() =>
+    (this.report()?.exposure ?? []).map((e) => ({
+      label: e.label,
+      pct: e.pct,
+      color: ROLE_COLOR[e.role] ?? 'var(--mu-outline)',
+      maxPct: e.maxPct,
+    })),
+  );
 
-  /** Whether liquidity covers the recommended months of expenses (drives the "Perdi il lavoro" tone too). */
-  readonly emergencyOk = computed(() => {
-    const months = this.emergencyMonths();
-    return months === null ? null : months >= RULE_LIMITS.emergencyMonths;
-  });
+  readonly emergency = computed(() => this.report()?.emergency ?? null);
 
   readonly scenarios = computed<StressScenario[]>(() => {
-    const equity = this.roleValue(...EQUITY_ROLES);
-    const crypto = this.roleValue('crypto');
+    const r = this.report();
+    if (!r) return [];
+    const value = (roles: readonly CategoryRole[]) =>
+      r.exposure.filter((e) => roles.includes(e.role)).reduce((s, e) => s + e.value, 0);
+    const equity = value(EQUITY_ROLES);
+    const crypto = value(['crypto']);
     const list: StressScenario[] = [
       { title: 'Azioni −30%', detail: 'come marzo 2020', icon: 'trending_down', shape: 'cookie', loss: Math.round(equity * 0.3) },
       { title: 'Crypto −60%', detail: 'come il 2022', icon: 'currency_bitcoin', shape: 'square', loss: Math.round(crypto * 0.6) },
@@ -263,15 +226,16 @@ export class RiskApi {
         loss: Math.round(equity * 0.5 + crypto * 0.8),
       },
     ];
-    const months = this.emergencyMonths();
-    if (months !== null) {
+    const e = r.emergency;
+    if (e.coveredMonths !== null) {
+      // Same figure and threshold as the emergency-fund rule, so the tone always agrees with it (H4).
       list.push({
         title: 'Perdi il lavoro',
-        detail: `spese coperte da liquidità · consigliati ${RULE_LIMITS.emergencyMonths} mesi`,
+        detail: `spese coperte ${e.source === 'goal' ? 'dal fondo emergenza' : 'dalla liquidità'} · la tua regola: ${months(e.months)}`,
         icon: 'work',
         shape: 'flower',
-        outcome: `${formatNumber(months, { decimals: 1 })} mesi`,
-        ok: months >= RULE_LIMITS.emergencyMonths,
+        outcome: months(e.coveredMonths),
+        ok: e.ok,
       });
     }
     return list;
@@ -289,4 +253,31 @@ export class RiskApi {
       ? `L'obiettivo ${list} non è toccato dagli scenari: è finanziato da liquidità.`
       : `Gli obiettivi ${list} non sono toccati dagli scenari: sono finanziati da liquidità.`;
   });
+
+  /** The rules as a `PUT` body, to change one field and send the rest unchanged. */
+  body(rules: RiskRulesDto): PutRiskRulesBody {
+    return {
+      emergencyFundMonths: rules.emergencyFundMonths,
+      maxSingleHoldingPct: rules.maxSingleHoldingPct,
+      profileMin: rules.profileMin,
+      profileMax: rules.profileMax,
+      roleLimits: rules.roleLimits.filter((l) => l.maxPct !== null).map((l) => ({ role: l.role, maxPct: l.maxPct })),
+    };
+  }
+
+  async save(body: PutRiskRulesBody): Promise<RiskRulesDto> {
+    const id = this.accountId();
+    if (!id) throw new Error('Nessun conto attivo');
+    const out = await this.client.put<RiskRulesDto>(`/accounts/${id}/risk/rules`, body);
+    this.reload();
+    return out;
+  }
+
+  async reset(): Promise<RiskRulesDto> {
+    const id = this.accountId();
+    if (!id) throw new Error('Nessun conto attivo');
+    const out = await this.client.delete<RiskRulesDto>(`/accounts/${id}/risk/rules`);
+    this.reload();
+    return out;
+  }
 }

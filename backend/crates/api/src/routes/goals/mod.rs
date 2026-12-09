@@ -35,6 +35,7 @@ use crate::{
     domain::{
         format as fmt, month,
         projection::{self, GoalInput, GoalStatus, Projection},
+        risk,
         valuation::money,
     },
     error::{ApiError, ApiResult},
@@ -53,7 +54,9 @@ pub fn router() -> Router<AppState> {
         .route("/accounts/{account_id}/goals/{goal_id}/contributions", get(list_contributions).post(contribute))
 }
 
-const KINDS: &[&str] = &["standard", "emergency_fund", "retirement"];
+const KINDS: &[&str] = &["standard", EMERGENCY_FUND, "retirement"];
+/// The goal kind whose target follows the account's emergency-fund risk rule.
+const EMERGENCY_FUND: &str = "emergency_fund";
 const HOLDING_POLICIES: &[&str] = &["liquid", "balanced", "growth"];
 const MAX_AMOUNT: Decimal = Decimal::from_parts(3_567_587_328, 232, 0, false, 0); // 1e12
 
@@ -85,7 +88,14 @@ pub struct GoalDto {
     /// `standard`, `emergency_fund`, `retirement`.
     #[schema(example = "standard")]
     pub kind: String,
+    /// The amount to reach. For an emergency-fund goal it follows the account's risk rule (`targetSource =
+    /// emergency_rule`): months of expenses × average monthly expenses, the same figure Rischio checks.
     pub target_amount: Decimal,
+    /// `manual` (set on the goal) or `emergency_rule` (emergency-fund goal: from the risk rule and the budget).
+    #[schema(value_type = String, example = "manual")]
+    pub target_source: &'static str,
+    /// Months of expenses behind an `emergency_rule` target.
+    pub target_months: Option<Decimal>,
     /// Target month (`YYYY-MM-01`).
     pub deadline: Option<NaiveDate>,
     /// `liquid`, `balanced`, `growth`.
@@ -536,6 +546,7 @@ async fn update(
     let goal = find_goal(&state.db, account_id, goal_id).await?;
     require_not_archived(&goal)?;
 
+    let req_kind = req.kind.clone();
     let before = goal.clone();
     let mut am = goal.clone().into_active_model();
     if let Some(name) = req.name {
@@ -568,6 +579,27 @@ async fn update(
     }
     if let Some(target) = req.target_amount {
         check_target(target)?;
+        let kind = req_kind.as_deref().unwrap_or(&goal.kind);
+        if kind == EMERGENCY_FUND {
+            let mut probe = goal.clone();
+            probe.kind = EMERGENCY_FUND.into();
+            if let Some((rule_target, months)) =
+                emergency_targets(&state.db, std::slice::from_ref(&probe)).await?.get(&goal.account_id).copied()
+            {
+                if money(target) != rule_target {
+                    return Err(invalid(
+                        "targetAmount",
+                        "follows_risk_rule",
+                        format!(
+                            "Il traguardo del fondo emergenza segue la regola di Rischio: {} mesi di spese ({}). \
+                             Cambia i mesi in Rischio",
+                            fmt::num(months, if months.fract().is_zero() { 0 } else { 1 }),
+                            fmt::eur(rule_target)
+                        ),
+                    ));
+                }
+            }
+        }
         am.target_amount = Set(money(target));
         am.achieved_at = Set(achieved_at(&goal, goal.saved_amount, target));
     }
@@ -1038,22 +1070,56 @@ async fn linkable_item(
     Ok((item, plan))
 }
 
+/// The target of each account's emergency-fund goals: `(months × monthly expenses, months)` from the account's risk
+/// rule and budget (H4: one definition for Rischio and Obiettivi). Accounts without a budget are left out, so their
+/// goal keeps its own target.
+pub async fn emergency_targets(
+    db: &impl ConnectionTrait,
+    rows: &[goals::Model],
+) -> ApiResult<HashMap<Uuid, (Decimal, Decimal)>> {
+    let accounts: std::collections::BTreeSet<Uuid> =
+        rows.iter().filter(|g| g.kind == EMERGENCY_FUND).map(|g| g.account_id).collect();
+    let mut out = HashMap::new();
+    for account_id in accounts {
+        let (rules, _) = crate::routes::risk::load_rules(db, account_id).await?;
+        let expenses = crate::routes::budget::monthly_expenses(db, account_id).await?;
+        if let Some(target) = risk::emergency_target(rules.emergency_fund_months, expenses) {
+            out.insert(account_id, (target, rules.emergency_fund_months));
+        }
+    }
+    Ok(out)
+}
+
+/// The target a goal is measured against: its own, or the risk rule's for an emergency fund.
+fn effective_target(g: &goals::Model, targets: &HashMap<Uuid, (Decimal, Decimal)>) -> Option<(Decimal, Decimal)> {
+    if g.kind == EMERGENCY_FUND { targets.get(&g.account_id).copied() } else { None }
+}
+
 async fn to_dtos(db: &impl ConnectionTrait, rows: Vec<goals::Model>) -> ApiResult<Vec<GoalDto>> {
     let mut funding = funding_of(db, rows.iter().map(|g| g.id).collect()).await?;
+    let targets = emergency_targets(db, &rows).await?;
     let today = Utc::now().date_naive();
     Ok(rows
         .into_iter()
         .map(|g| {
             let sources = funding.remove(&g.id).unwrap_or_default();
             let monthly: Decimal = sources.iter().map(|s| s.monthly_amount).sum();
+            let rule = effective_target(&g, &targets);
+            let target = rule.map_or(g.target_amount, |(t, _)| t);
+            // A rule-driven target can move above what was saved: reached only while saved ≥ target.
+            let achieved_at = if rule.is_some() {
+                (g.saved_amount >= target).then(|| achieved_at(&g, g.saved_amount, target)).flatten()
+            } else {
+                g.achieved_at
+            };
             let projection = projection::project(
                 &GoalInput {
                     saved: g.saved_amount,
-                    target: g.target_amount,
+                    target,
                     monthly,
                     expected_return_pct: g.expected_return_pct,
                     deadline: g.deadline,
-                    achieved_on: g.achieved_at.map(|at| at.date_naive()),
+                    achieved_on: achieved_at.map(|at| at.date_naive()),
                 },
                 today,
             );
@@ -1064,12 +1130,14 @@ async fn to_dtos(db: &impl ConnectionTrait, rows: Vec<goals::Model>) -> ApiResul
                 icon: g.icon,
                 color: g.color,
                 kind: g.kind,
-                target_amount: g.target_amount,
+                target_amount: target,
+                target_source: if rule.is_some() { "emergency_rule" } else { "manual" },
+                target_months: rule.map(|(_, m)| m),
                 deadline: g.deadline,
                 holding_policy: g.holding_policy,
                 expected_return_pct: g.expected_return_pct,
                 saved_amount: g.saved_amount,
-                achieved_at: g.achieved_at,
+                achieved_at,
                 archived_at: g.archived_at,
                 created_by: g.created_by,
                 created_at: g.created_at,

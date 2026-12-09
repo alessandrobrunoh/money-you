@@ -57,6 +57,8 @@ pub mod recovery_codes;
 pub mod recurring_costs;
 pub mod recurring_investments;
 pub mod reports;
+pub mod risk_role_limits;
+pub mod risk_settings;
 pub mod security_events;
 pub mod sessions;
 pub mod suggestions;

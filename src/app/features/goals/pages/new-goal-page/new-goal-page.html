@@ -29,6 +29,8 @@
       inputmode="decimal"
       prefix="€"
       placeholder="0"
+      [readonly]="ruleTarget()"
+      [supportingText]="amountNote()"
       [error]="amountError()"
       [(value)]="amountText"
     />

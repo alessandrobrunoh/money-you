@@ -200,6 +200,15 @@ export class NewGoalPage {
       : `Dalle voci scelte restano liberi ${free}`;
   });
 
+  /** An emergency fund's target follows Rischio's rule (months of expenses): shown, not edited here (H4). */
+  protected readonly ruleTarget = computed(() => this.editing()?.dto.targetSource === 'emergency_rule');
+  protected readonly amountNote = computed(() => {
+    const months = this.editing()?.dto.targetMonths;
+    if (!this.ruleTarget() || months == null) return '';
+    const n = Number.isInteger(months) ? String(months) : String(months).replace('.', ',');
+    return `${n} ${months === 1 ? 'mese' : 'mesi'} di spese, dalla regola di Rischio`;
+  });
+
   protected readonly amount = computed(() => parseAmount(this.amountText()));
   protected readonly amountError = computed(() => {
     if (!this.amountText().trim()) return null;
@@ -338,7 +347,7 @@ export class NewGoalPage {
   private async save(account: string, g: Goal): Promise<void> {
     const res = await this.store.update(account, g.id, {
       name: this.name().trim(),
-      targetAmount: this.amount()!,
+      ...(this.ruleTarget() ? {} : { targetAmount: this.amount()! }),
       deadline: toApiMonth(this.deadline()!),
       ...(this.icon() !== g.icon ? { icon: this.icon() } : {}),
     });

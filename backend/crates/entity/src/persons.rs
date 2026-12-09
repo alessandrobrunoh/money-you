@@ -62,6 +62,8 @@ pub struct Model {
     #[sea_orm(has_many)]
     pub plan_approvals: HasMany<super::plan_approvals::Entity>,
     #[sea_orm(has_many)]
+    pub risk_settings: HasMany<super::risk_settings::Entity>,
+    #[sea_orm(has_many)]
     pub suggestions: HasMany<super::suggestions::Entity>,
     #[sea_orm(has_many)]
     pub transactions: HasMany<super::transactions::Entity>,

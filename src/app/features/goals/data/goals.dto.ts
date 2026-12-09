@@ -37,7 +37,11 @@ export interface GoalDto {
   icon: string;
   color: string;
   kind: GoalKindDto;
+  /** For an emergency fund: months of expenses (Rischio's rule) × the budget's monthly expenses. */
   targetAmount: number;
+  /** `emergency_rule`: the target follows the risk rule and cannot be edited on the goal. */
+  targetSource: 'manual' | 'emergency_rule';
+  targetMonths: number | null;
   deadline: string | null;
   holdingPolicy: HoldingPolicyDto;
   expectedReturnPct: number;

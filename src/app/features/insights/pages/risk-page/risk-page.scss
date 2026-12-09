@@ -29,6 +29,35 @@ h2 {
   margin-top: 4px;
 }
 
+.rule-link {
+  display: inline-block;
+  margin-top: 6px;
+  color: var(--mu-primary);
+  text-decoration: none;
+  position: relative;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -12px -8px;
+  }
+}
+
+.note,
+.sheet-text {
+  margin: 0;
+}
+
+.note {
+  padding: 0 4px;
+}
+
+.rule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .stress-bar {
   width: 170px;
   max-width: 100%;

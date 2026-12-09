@@ -248,6 +248,24 @@ async fn goals_routes_are_documented() {
 }
 
 #[tokio::test]
+async fn risk_routes_are_documented() {
+    let doc = openapi_doc().await;
+    assert_documented(
+        &doc,
+        &[
+            ("/accounts/{account_id}/risk", "get"),
+            ("/accounts/{account_id}/risk/rules", "get"),
+            ("/accounts/{account_id}/risk/rules", "put"),
+            ("/accounts/{account_id}/risk/rules", "delete"),
+        ],
+    );
+    let schemas = &doc["components"]["schemas"];
+    for name in ["RiskReport", "RiskRules", "PutRiskRules", "RiskRuleCheck", "RiskExposure", "RiskEmergencyFund"] {
+        assert!(schemas[name].is_object(), "schema {name}");
+    }
+}
+
+#[tokio::test]
 async fn budget_routes_are_documented() {
     let doc = openapi_doc().await;
     assert_documented(

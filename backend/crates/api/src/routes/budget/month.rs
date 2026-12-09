@@ -179,6 +179,16 @@ pub struct DaysResponse {
 
 // ---------- computation ----------
 
+/// What an average month costs: Σ monthly equivalent of the active recurring costs + the variable budget of the
+/// current month (inherited when not set). The one definition of "spese mensili" behind the emergency fund, in
+/// Rischio (2.4) and in the emergency-fund goal (6.x). Zero when the budget is not set up.
+pub async fn monthly_expenses(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<Decimal> {
+    let s = settings(db, account_id, month::current()).await?;
+    let (costs, _) = recurring::load(db, account_id, true).await?;
+    let fixed: Decimal = costs.iter().map(recurring::monthly_equivalent).sum();
+    Ok(money(fixed + s.budget))
+}
+
 struct Settings {
     income: Decimal,
     budget: Decimal,

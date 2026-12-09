@@ -11,6 +11,7 @@
 //! | `portfolio` | `/accounts/{id}/{portfolio,categories,connections,holdings,transactions,recurring-investments,alerts,imports,taxes}/**` |
 //! | `plans` | `/accounts/{id}/{plans,monthly-runs,rebalance}/**` |
 //! | `goals` | `/accounts/{id}/goals/**`, `/goals/**` |
+//! | `risk` | `/accounts/{id}/risk/**` |
 //! | `budget` | `/accounts/{id}/{budget,expenses,recurring-costs,loans}/**` |
 //! | `agent` | `/agent/**` |
 
@@ -27,6 +28,7 @@ pub mod health;
 pub mod households;
 pub mod plans;
 pub mod portfolio;
+pub mod risk;
 
 pub fn api() -> Router<AppState> {
     Router::new()
@@ -37,6 +39,7 @@ pub fn api() -> Router<AppState> {
         .merge(portfolio::router())
         .merge(plans::router())
         .merge(goals::router())
+        .merge(risk::router())
         .merge(budget::router())
         .merge(agent::router())
 }

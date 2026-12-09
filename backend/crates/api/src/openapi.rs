@@ -34,6 +34,7 @@ pub const BEARER: &str = "bearer";
         (name = "portfolio", description = "Posizioni, movimenti, collegamenti, avvisi, importazioni, tasse"),
         (name = "plans", description = "Piani, piano del mese, ribilanciamento"),
         (name = "goals", description = "Obiettivi e versamenti"),
+        (name = "risk", description = "Regole di rischio e rapporto di rischio del conto"),
         (name = "budget", description = "Budget mensile, spese, costi ricorrenti, finanziamenti"),
         (name = "agent", description = "Agente AI: chat, esecuzioni, sveglie, automazioni, report, memoria"),
     )
@@ -86,6 +87,7 @@ pub fn spec() -> utoipa::openapi::OpenApi {
         routes::portfolio::openapi(),
         routes::plans::openapi(),
         routes::goals::openapi(),
+        routes::risk::openapi(),
         routes::budget::openapi(),
         routes::agent::openapi(),
     ] {

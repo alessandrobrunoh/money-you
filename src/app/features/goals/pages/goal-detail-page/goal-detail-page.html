@@ -36,6 +36,13 @@
       </mu-stat-tile>
     </mu-stat-grid>
 
+    @if (g.dto.targetSource === 'emergency_rule') {
+      <mu-callout tone="secondary" icon="health_and_safety" title="Traguardo dalla regola di Rischio">
+        {{ ruleTargetText() }}
+        <ng-container actions><a mu-button="text" routerLink="/risk">Cambia la regola</a></ng-container>
+      </mu-callout>
+    }
+
     <mu-card [gap]="10">
       <div class="projection-head">
         <h2 class="mu-title-m">Proiezione</h2>

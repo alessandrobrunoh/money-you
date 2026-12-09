@@ -55,6 +55,8 @@ pub use super::recovery_codes::Entity as RecoveryCodes;
 pub use super::recurring_costs::Entity as RecurringCosts;
 pub use super::recurring_investments::Entity as RecurringInvestments;
 pub use super::reports::Entity as Reports;
+pub use super::risk_role_limits::Entity as RiskRoleLimits;
+pub use super::risk_settings::Entity as RiskSettings;
 pub use super::security_events::Entity as SecurityEvents;
 pub use super::sessions::Entity as Sessions;
 pub use super::suggestions::Entity as Suggestions;

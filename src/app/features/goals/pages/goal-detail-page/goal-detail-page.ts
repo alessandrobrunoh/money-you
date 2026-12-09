@@ -5,7 +5,7 @@ import { api } from '../../../../core/api/api-client';
 import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
 import { LineChart, LineSeries, ProgressRing, ReferenceLine } from '../../../../shared/charts';
-import { EuroPipe, formatEuro } from '../../../../shared/format';
+import { EuroPipe, formatEuro, formatNumber } from '../../../../shared/format';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
@@ -102,6 +102,14 @@ export class GoalDetailPage {
     return g ? formatGoalPct(g) : '';
   });
   protected readonly missing = computed(() => this.goal()?.dto.projection.missing ?? 0);
+  /** "6 mesi di spese: € 18.056. Rischio misura il fondo emergenza con questa stessa cifra." */
+  protected readonly ruleTargetText = computed(() => {
+    const g = this.goal();
+    const months = g?.dto.targetMonths;
+    if (!g || months == null) return '';
+    const n = formatNumber(months, { decimals: Number.isInteger(months) ? 0 : 1 });
+    return `${n} ${months === 1 ? 'mese' : 'mesi'} di spese medie (costi fissi e budget variabile): ${formatEuro(g.target)}. Rischio misura il fondo emergenza con la stessa cifra.`;
+  });
   protected readonly projectionSub = computed(() => {
     const g = this.goal();
     if (!g) return '';

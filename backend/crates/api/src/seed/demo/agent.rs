@@ -931,7 +931,13 @@ async fn memory(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()> 
             dec!(0.7),
             date(2026, 11, 29),
         ),
-        ("fact", "Fondo emergenza raggiunto a ottobre 2025", "Obiettivi", dec!(1), date(2025, 10, 28)),
+        (
+            "fact",
+            "Fondo emergenza: 3 mesi di spese come regola, 3.600 € messi da parte",
+            "Obiettivi",
+            dec!(1),
+            date(2025, 10, 28),
+        ),
         ("fact", "Il piano v4 parte il 1 gennaio 2027 se approvato", "Piani", dec!(1), date(2026, 12, 4)),
     ];
     for (kind, text, source, confidence, day) in list {
@@ -1393,10 +1399,10 @@ async fn audit(db: &impl ConnectionTrait, ctx: &Ctx<'_>) -> anyhow::Result<()> {
             Some(personal),
             None,
             "system",
-            "goal.achieved",
+            "risk.rules_updated",
             None,
             None,
-            Some(json!({"goal": "Fondo emergenza", "target": 3600})),
+            Some(json!({"emergencyFundMonths": 3})),
             ts(date(2025, 10, 28), 9, 0),
         ),
     ];

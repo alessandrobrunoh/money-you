@@ -9,6 +9,7 @@ pub mod performance;
 pub mod position;
 pub mod projection;
 pub mod rebalance;
+pub mod risk;
 pub mod setup;
 pub mod tax;
 pub mod valuation;

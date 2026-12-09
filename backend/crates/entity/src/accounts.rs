@@ -100,6 +100,8 @@ pub struct Model {
     pub recurring_investments: HasMany<super::recurring_investments::Entity>,
     #[sea_orm(has_many)]
     pub reports: HasMany<super::reports::Entity>,
+    #[sea_orm(has_one)]
+    pub risk_settings: HasOne<super::risk_settings::Entity>,
     #[sea_orm(has_many)]
     pub suggestions: HasMany<super::suggestions::Entity>,
     #[sea_orm(has_many)]
