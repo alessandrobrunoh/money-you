@@ -10,11 +10,46 @@ import { ThemeService } from './core/theme/theme';
 import { bindAmountMask } from './shared/format/privacy';
 
 interface ShellState {
-  nav: boolean;
+  /** Bottom navigation bar (phones and tablets): tab roots only. */
+  bar: boolean;
+  /** App screen (not access / onboarding): navigation rail on wide windows, wider content column. */
+  app: boolean;
   tab?: NavTab;
 }
 
-/** App shell: a phone-width frame with the routed screen, the bottom navigation bar and the snackbar. */
+/** Access and onboarding screens: a phone-width column without navigation at every size. */
+const NO_CHROME = new Set([
+  'welcome',
+  'onboarding/plan',
+  'onboarding/connect',
+  'login',
+  'register',
+  'forgot-password',
+  'reset-password',
+  'verify-email',
+  'login/2fa',
+  'profiles',
+  'unlock',
+  'invitations/:token',
+]);
+
+/** Tab of a screen that has none in `SCREENS` (details, forms), from its first URL segment, for the rail. */
+const TAB_OF_SECTION: Record<string, NavTab> = {
+  positions: 'positions',
+  connections: 'positions',
+  plans: 'plans',
+  goals: 'goals',
+  agent: 'agent',
+};
+
+/**
+ * App shell. Window size classes (M3):
+ * - compact (< 600px): the phone column, bottom navigation bar on tab roots;
+ * - medium (600–839px): a wider single column, same bottom bar;
+ * - expanded (≥ 840px): navigation rail on the left on every app screen, content centred up to 840px.
+ * Access / onboarding screens stay a phone-width column everywhere. The width lives in `--mu-frame-width` on
+ * `.frame`, so floating FABs, sheets and the snackbar (all inside it) follow the column.
+ */
 @Component({
   selector: 'mu-root',
   imports: [RouterOutlet, NavigationBar, SnackbarHost],
@@ -43,14 +78,17 @@ export class App {
   protected readonly shell = toSignal(
     this.router.events.pipe(
       filter((e) => e instanceof NavigationEnd),
-      map(() => this.readState(this.router.routerState.snapshot.root)),
+      map((e) => this.readState(this.router.routerState.snapshot.root, e.urlAfterRedirects)),
     ),
-    { initialValue: { nav: false } as ShellState },
+    { initialValue: { bar: false, app: false } as ShellState },
   );
 
-  private readState(route: ActivatedRouteSnapshot): ShellState {
+  private readState(route: ActivatedRouteSnapshot, url: string): ShellState {
     let r = route;
     while (r.firstChild) r = r.firstChild;
-    return { nav: !!r.data['nav'], tab: r.data['tab'] };
+    const path = r.routeConfig?.path ?? '';
+    const app = !!r.data['code'] && !NO_CHROME.has(path);
+    const section = url.split(/[/?#]/)[1] ?? '';
+    return { bar: !!r.data['nav'], app, tab: r.data['tab'] ?? (app ? (TAB_OF_SECTION[section] ?? 'home') : undefined) };
   }
 }

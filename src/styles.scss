@@ -110,8 +110,11 @@
   --mu-elevation-3: 0 4px 8px 3px rgb(0 0 0 / 15%), 0 1px 3px rgb(0 0 0 / 30%);
 
   /* ---------- Layout ---------- */
-  --mu-frame-width: 430px;
-  --mu-nav-height: 80px;
+  --mu-frame-width: 430px; /* phone column; app screens widen it on `.frame` (app.scss) */
+  --mu-frame-width-medium: 720px; /* 600–839px window */
+  --mu-frame-width-expanded: 840px; /* ≥ 840px window, next to the navigation rail */
+  --mu-nav-height: 80px; /* 0 from 840px, where the rail replaces the bottom bar */
+  --mu-rail-width: 80px;
 
   /* ---------- Surfaces on tinted cards ----------
    * Tracks and translucent controls drawn on a coloured container (hero cards, tinted tiles).

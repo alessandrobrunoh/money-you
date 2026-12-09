@@ -43,6 +43,11 @@ Cinque tab sempre visibili sulle schermate "di primo livello" (`nav: true` in `c
 
 Le altre schermate (dettagli, form, wizard, accesso) nascondono la barra e hanno una freccia indietro o una X.
 
+Da 840px di larghezza la barra diventa una **navigation rail** a sinistra, visibile su tutte le schermate dell'app
+(anche dettagli e form; non su accesso e onboarding). Sulle schermate senza tab la voce attiva si ricava dalla sezione
+dell'URL (`/positions`, `/connections` → Posizioni, `/plans` → Piani, `/goals` → Obiettivi, `/agent` → Agente, il resto
+→ Home).
+
 ## Indietro e cronologia
 
 `NavigationHistory` (`core/navigation/navigation-history.ts`) annota in `history.state.muDepth` quante voci dell'app

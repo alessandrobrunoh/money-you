@@ -10,7 +10,8 @@ export interface NavigationBarItem {
 }
 
 /**
- * M3 navigation bar (bottom). Active item gets the secondary-container pill.
+ * M3 navigation bar (bottom). Active item gets the secondary-container pill. From 840px wide it lays the same
+ * items out as a navigation rail (vertical, 80px); the shell places it at the left edge (app.scss).
  * Tabs open through `NavigationHistory.selectTab` (Android behaviour: tabs replace each other, back from a tab
  * root goes to Home, back from Home leaves).
  *
@@ -96,6 +97,26 @@ export interface NavigationBarItem {
     @keyframes pill-in {
       from { transform: scaleX(0.4); }
       to { transform: scaleX(1); }
+    }
+    /* Expanded windows (≥ 840px): the same destinations as an M3 navigation rail (80px, items stacked from the top). */
+    @media (min-width: 840px) {
+      :host {
+        overflow-y: auto;
+      }
+      nav {
+        flex-direction: column;
+        justify-content: flex-start;
+        align-items: stretch;
+        gap: 12px;
+        box-sizing: border-box;
+        height: auto;
+        min-height: 100%;
+        padding: 44px 0 calc(16px + env(safe-area-inset-bottom));
+      }
+      .item {
+        flex: 0 0 auto;
+        padding: 0 4px;
+      }
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,

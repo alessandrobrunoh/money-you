@@ -1,9 +1,10 @@
-<div class="frame">
+<div class="frame" [class.app]="shell().app">
   <main class="screen">
     <router-outlet />
   </main>
-  @if (shell().nav) {
-    <mu-navigation-bar class="bottom-nav" [items]="tabs" [active]="shell().tab" />
+  @if (shell().app) {
+    <!-- Bottom bar on tab roots below 840px; navigation rail on every app screen from 840px (app.scss). -->
+    <mu-navigation-bar class="app-nav" [class.rail-only]="!shell().bar" [items]="tabs" [active]="shell().tab" />
   }
-  <mu-snackbar-host [aboveNav]="shell().nav" />
+  <mu-snackbar-host [aboveNav]="shell().bar" />
 </div>

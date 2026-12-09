@@ -73,7 +73,12 @@ Aree: `onboarding`, `settings`, `home`, `insights`, `positions`, `plans`, `budge
   si accumulano. Regole in [02-mappa-navigazione.md](02-mappa-navigazione.md#indietro-e-cronologia).
 - Router con `withComponentInputBinding()` (i parametri `:id` arrivano come `input()`), view transitions,
   scroll in cima a ogni navigazione.
-- Su schermi larghi l'app è una colonna da telefono centrata.
+- Layout per classe di finestra M3 (`app.ts`, `app.scss`): sotto 600px la colonna da telefono con la barra in basso;
+  600–839px una colonna singola più larga (720px) con la stessa barra; da 840px una **navigation rail** a sinistra
+  (le stesse cinque destinazioni, visibile su tutte le schermate dell'app, non solo sulle radici di tab) e il contenuto
+  centrato fino a 840px; da 1000px la Home va su due colonne. Accesso e onboarding restano una colonna da telefono a
+  ogni larghezza. La larghezza sta in `--mu-frame-width` su `.frame`, quindi FAB, bottom sheet e snackbar (che sono
+  dentro la cornice) restano allineati alla colonna; da 840px `--mu-nav-height` vale 0.
 
 ## Flusso dei dati
 
