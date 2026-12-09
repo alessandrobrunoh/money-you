@@ -54,6 +54,7 @@ export class NewsPage {
       const key = i.defaultCategory ?? undefined;
       map.set(i.id, { kind: i.kind, categoryKey: key, categoryRole: key ? roles.get(key) : undefined });
     }
+    const held = new Set<string>();
     for (const h of this.portfolio.holdings()) {
       if (!h.instrument) continue;
       const category = h.category as (typeof h.category & { role?: CategoryRoleDto }) | null;
@@ -62,7 +63,10 @@ export class NewsPage {
         categoryKey: category?.key,
         categoryRole: category?.role ?? (category ? roles.get(category.key) : undefined),
         kind: h.instrument.kind,
+        // Held on two platforms: no single position to open, the chip falls back to the category.
+        positionId: held.has(h.instrument.id) ? undefined : h.id,
       });
+      held.add(h.instrument.id);
     }
     return map;
   });

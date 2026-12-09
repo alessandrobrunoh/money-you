@@ -28,14 +28,18 @@ Redirect globali, oltre alle guardie:
 
 ## Barra di navigazione
 
-Quattro tab sempre visibili sulle schermate "di primo livello":
+Cinque tab sempre visibili sulle schermate "di primo livello" (`nav: true` in `core/navigation/screens.ts`):
 
 | Tab | Route | Schermate che la mostrano attiva |
 |---|---|---|
-| Home | `/home` | 2.1–2.5, 4.4, 5.1, 5.2, 5.4, 5.5, 8.2, 8.6 |
+| Home | `/home` | 2.1–2.4, 5.1, 5.2, 5.4, 5.5, 5.7, 8.2, 8.6 |
 | Posizioni | `/positions` | 3.3 |
+| Piani | `/plans` | 4.1, 4.4 |
+| Obiettivi | `/goals` | 6.1 |
 | Agente | `/agent` | 7.1, 7.3, 7.7, 7.9 |
-| Obiettivi | `/goals` | 6.1, 4.1 |
+
+**Mercati (2.5, 2.6) è stato rimosso** su richiesta dell'utente: niente più schermate, route, voce in `/screens` né link
+(scorciatoia di Home sostituita da "Spese", chip asset di 7.9 verso la posizione). Una URL `/markets…` finisce su `/home`.
 
 Le altre schermate (dettagli, form, wizard, accesso) nascondono la barra e hanno una freccia indietro o una X.
 
@@ -70,7 +74,6 @@ flowchart TB
     HOME["2.1 Home"] --> AL["2.2 Allocazione"]
     HOME --> ST["2.3 Statistiche"]
     HOME --> RI["2.4 Rischio"] --> AL
-    HOME --> MK["2.5 Mercati"] --> MD["2.6 Strumento"]
   end
   HOME --> TX["5.4 Tasse"]
   HOME --> MP["4.4 Piano mensile"]
@@ -84,8 +87,6 @@ flowchart TB
   AL --> RB["4.6 Ribilancia"]
   AL --> TG
   AL --> POS["3.3 Posizioni"]
-  MK --> SE
-  MD --> NP
   subgraph S3["3 · Posizioni"]
     POS --> PD["3.4 Dettaglio"] --> NP
     POS --> SE["3.5 Cerca"] --> NP
@@ -131,7 +132,7 @@ flowchart TB
   end
   CH --> RB
   NE --> AL
-  NE --> MD
+  NE --> PD
   MR --> CN
   AG -.->|Applica proposta| CN
   subgraph S8["8 · Famiglia"]
@@ -209,12 +210,10 @@ dai permessi sono indicati tra parentesi.
 | 1.8 | 1.9, 1.10, 1.4 (Esci) |
 | 1.9 | 1.4 ("Telefono rubato? Disconnetti tutto") |
 | 1.10 | 7.3 |
-| 2.1 | 2.2, 2.3, 2.4, 2.5, 3.6 (`portfolio.write`), 4.4, 4.5, 5.4, 7.3, 7.5, 8.1, 8.2, 8.6; "Applica" → 4.1, 4.5 o 4.6 |
+| 2.1 | 2.2, 2.3, 2.4, 5.1, 5.2, 5.7, 3.6 (`portfolio.write`), 4.4, 4.5, 5.4, 7.3, 7.5, 8.1, 8.2, 8.6; "Applica" → 4.1, 4.5 o 4.6 |
 | 2.2 | 2.2 (altre categorie), 3.3, 4.5, 4.6 |
 | 2.3 | — |
 | 2.4 | 2.2 |
-| 2.5 | 2.6, 3.5 |
-| 2.6 | 3.6 (`portfolio.write`), 2.5 (strumento non trovato) |
 | 3.1 | 3.2, 3.7 |
 | 3.2 | 3.1, 3.6 |
 | 3.3 | 3.4, 3.5, 3.6 |
@@ -245,7 +244,7 @@ dai permessi sono indicati tra parentesi.
 | 7.6 | link nel corpo del report (es. 7.13), 7.1 |
 | 7.7 | 7.5, 7.6, 7.8, 7.12 |
 | 7.8 | — |
-| 7.9 | 2.2, 2.6, 3.3, articolo esterno |
+| 7.9 | 3.4 (strumento posseduto), 2.2, 3.3, articolo esterno |
 | 7.10 | 7.3 |
 | 7.11 | 7.1, 7.4 |
 | 7.12 | — |

@@ -538,6 +538,8 @@ export interface InstrumentInfo {
   /** What the category holds; it decides the asset chip, whatever the category is called. */
   readonly categoryRole?: CategoryRoleDto;
   readonly kind?: string;
+  /** The user's position in this instrument, when there is exactly one: the chip opens its detail (`/positions/{id}`). */
+  readonly positionId?: string;
 }
 
 function assetOf(info: InstrumentInfo): NewsAsset {
@@ -588,10 +590,9 @@ export function toNewsItem(a: ArticleDto, info: (instrumentId: string) => Instru
     assetLabel: i.label ?? main?.instrumentName ?? '',
     assetIcon: ticker === 'BTC' ? 'currency_bitcoin' : ASSET_ICONS[asset],
     asset,
-    assetLink:
-      asset === 'crypto' && ticker
-        ? `/markets/${ticker.toLowerCase()}`
-        : i.categoryKey
+    assetLink: i.positionId
+      ? `/positions/${i.positionId}`
+      : i.categoryKey
           ? `/home/allocation/${i.categoryKey}`
           : '/positions',
     url: a.url,
