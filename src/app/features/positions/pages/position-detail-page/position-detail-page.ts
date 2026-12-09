@@ -302,7 +302,7 @@ export class PositionDetailPage {
     this.rangeData().versato.length
       ? [
           { color: 'var(--mu-primary)', label: 'Valore' },
-          { color: 'rgb(33 0 93 / 53%)', label: 'Versato' },
+          { color: 'color-mix(in srgb, var(--mu-on-primary-container) 53%, transparent)', label: 'Versato' },
         ]
       : [{ color: 'var(--mu-primary)', label: 'Saldo' }],
   );
