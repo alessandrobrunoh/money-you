@@ -6,6 +6,7 @@ import { NavigationBar, NavigationBarItem } from './shared/ui/navigation-bar/nav
 import { SnackbarHost } from './shared/ui/snackbar/snackbar';
 import { NavTab } from './core/navigation/screens';
 import { HouseholdStore } from './core/data/household-store';
+import { OfflineBanner } from './core/offline/offline-banner';
 import { ThemeService } from './core/theme/theme';
 import { bindAmountMask } from './shared/format/privacy';
 
@@ -17,7 +18,7 @@ interface ShellState {
 /** App shell: a phone-width frame with the routed screen, the bottom navigation bar and the snackbar. */
 @Component({
   selector: 'mu-root',
-  imports: [RouterOutlet, NavigationBar, SnackbarHost],
+  imports: [RouterOutlet, NavigationBar, SnackbarHost, OfflineBanner],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
