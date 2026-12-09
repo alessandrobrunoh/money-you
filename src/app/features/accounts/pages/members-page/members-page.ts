@@ -585,7 +585,7 @@ export class MembersPage {
     }
     this.household.reload();
     this.snackbar.show(message);
-    void this.router.navigateByUrl(target);
+    void this.router.navigateByUrl(target, { replaceUrl: true });
   }
 }
 

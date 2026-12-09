@@ -266,7 +266,7 @@
         <span class="mu-body-m">Ora stai guardando un altro conto. Passa a {{ a.name }} per aprirla.</span>
         <div class="owner-actions">
           <button mu-button size="m" type="button" icon="swap_horiz" (click)="switchToOwner()">Passa a {{ a.name }}</button>
-          <a mu-button="text" size="m" routerLink="/positions">Torna alle posizioni</a>
+          <a mu-button="text" size="m" routerLink="/positions" [replaceUrl]="true">Torna alle posizioni</a>
         </div>
       </mu-card>
     } @else if (lookingForOwner()) {

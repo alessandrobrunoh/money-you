@@ -10,7 +10,8 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { ApiClient, api } from '../../../../core/api/api-client';
 import { ApiError, errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
@@ -169,7 +170,7 @@ export class PositionDetailPage {
   private readonly positions = inject(PositionsApi);
   private readonly store = inject(PortfolioStore);
   private readonly categoriesStore = inject(CategoriesStore);
-  private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly snackbar = inject(Snackbar);
   private readonly household = inject(HouseholdStore);
   private readonly session = inject(SessionService);
@@ -634,7 +635,7 @@ export class PositionDetailPage {
     if (!p) return;
     const ok = await this.run(() => this.positions.closeHolding(p.id));
     this.deleteOpen.set(false);
-    if (ok) this.router.navigate(['/positions']);
+    if (ok) this.nav.finish('/positions');
   }
 
   /* ───────── "Aggiorna valore" / "Modifica" sheet ───────── */

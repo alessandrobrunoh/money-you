@@ -16,6 +16,8 @@ import { authInterceptor } from './core/auth/auth.interceptor';
 import { offlineInterceptor } from './core/offline/offline.interceptor';
 import { SessionService } from './core/auth/session';
 import { provideAppUpdates } from './core/pwa/app-updates';
+import { NavigationHistory } from './core/navigation/navigation-history';
+import { provideTouchContextMenuGuard } from './core/touch/touch-context-menu';
 
 registerLocaleData(localeIt);
 
@@ -26,6 +28,8 @@ export const appConfig: ApplicationConfig = {
     provideHttpClient(withFetch(), withInterceptors([offlineInterceptor, authInterceptor])),
     // Restore the saved session (refreshing tokens if needed) before the first navigation runs the guards.
     provideAppInitializer(() => inject(SessionService).restore()),
+    // Start recording in-app history before the first navigation (it reads the depth a reload left in history.state).
+    provideAppInitializer(() => void inject(NavigationHistory)),
     provideRouter(
       routes,
       withComponentInputBinding(),
@@ -41,5 +45,7 @@ export const appConfig: ApplicationConfig = {
       registrationStrategy: 'registerWhenStable:30000',
     }),
     provideAppUpdates(),
+    // Long press on touch opens no browser menu / drag preview (except in fields and `.mu-selectable` text).
+    provideTouchContextMenuGuard(),
   ],
 };

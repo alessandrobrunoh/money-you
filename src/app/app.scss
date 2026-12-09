@@ -24,15 +24,53 @@
   }
 }
 
-.bottom-nav {
+.app-nav {
   position: sticky;
   bottom: 0;
   z-index: 20;
 }
 
-/* On wide screens show the app as a phone-sized column. */
+/* On wide screens show the app as a column. */
 @media (min-width: 600px) {
   .frame {
     box-shadow: var(--mu-elevation-2);
+  }
+}
+
+/* Medium (600–839px): app screens get a wider single column; the bottom bar stays. */
+@media (min-width: 600px) and (max-width: 839.98px) {
+  .frame.app {
+    --mu-frame-width: var(--mu-frame-width-medium);
+  }
+}
+
+/* Compact and medium: the bar only shows on tab roots. */
+@media (max-width: 839.98px) {
+  .rail-only {
+    display: none;
+  }
+}
+
+/*
+ * Expanded (≥ 840px): navigation rail at the left edge, content centred up to 840px with room for the rail on both
+ * sides (so FABs, sheets and the snackbar, centred on the viewport, still line up with the column). No bottom bar:
+ * `--mu-nav-height: 0` drops the space FABs and the snackbar keep above it.
+ */
+@media (min-width: 840px) {
+  :host:has(.frame.app) {
+    background: var(--mu-surface);
+  }
+
+  .frame.app {
+    --mu-frame-width: min(var(--mu-frame-width-expanded), calc(100vw - 2 * var(--mu-rail-width) - 32px));
+    --mu-nav-height: 0px;
+
+    box-shadow: none;
+  }
+
+  .app-nav {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--mu-rail-width);
   }
 }

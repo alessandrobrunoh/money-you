@@ -20,7 +20,7 @@ al backend Rust/Axum, con le decisioni di dominio e il deploy.
 | Area | Schermate | Scheda |
 |---|---|---|
 | Onboarding, accesso, sicurezza | 1.1–1.10, 1.4a–1.4d | [features/01-onboarding-accesso-sicurezza.md](features/01-onboarding-accesso-sicurezza.md) |
-| Home, analisi, mercati | 2.1–2.6 | [features/02-home-analisi-mercati.md](features/02-home-analisi-mercati.md) |
+| Home e analisi (Mercati rimosso) | 2.1–2.4, 2.7 | [features/02-home-analisi-mercati.md](features/02-home-analisi-mercati.md) |
 | Collegamenti e posizioni | 3.1–3.7 | [features/03-collegamenti-posizioni.md](features/03-collegamenti-posizioni.md) |
 | Piani | 4.1–4.6 | [features/04-piani.md](features/04-piani.md) |
 | Budget, costi, tasse | 5.1–5.6 | [features/05-budget-costi-tasse.md](features/05-budget-costi-tasse.md) |

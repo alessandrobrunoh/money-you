@@ -1,7 +1,7 @@
-import { Location } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { HouseholdStore } from '../../../../core/data/household-store';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { Account } from '../../../../core/models/finance';
 import { ProgressBar } from '../../../../shared/charts';
@@ -54,7 +54,7 @@ export class AccountSwitcherPage {
   protected readonly household = inject(HouseholdStore);
   protected readonly portfolio = inject(PortfolioStore);
   private readonly router = inject(Router);
-  private readonly location = inject(Location);
+  private readonly nav = inject(NavigationHistory);
 
   protected readonly open = signal(true);
   /** Destination picked in the sheet; we navigate once the dialog has really closed. */
@@ -108,8 +108,6 @@ export class AccountSwitcherPage {
       void this.router.navigateByUrl(this.pendingUrl, { replaceUrl: true });
       return;
     }
-    const state = this.location.getState() as { navigationId?: number } | null;
-    if ((state?.navigationId ?? 1) > 1) this.location.back();
-    else void this.router.navigateByUrl('/home');
+    this.nav.back();
   }
 }

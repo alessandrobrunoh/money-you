@@ -57,7 +57,7 @@ src/
         └── data/                   servizio API dell'area (*-api.ts), DTO (*.dto.ts), mapper DTO → vista, calcoli locali
 ```
 
-Aree: `onboarding`, `settings`, `home`, `insights`, `markets`, `positions`, `plans`, `budget`, `goals`, `agent`, `accounts`.
+Aree: `onboarding`, `settings`, `home`, `insights`, `positions`, `plans`, `budget`, `goals`, `agent`, `accounts`.
 
 ## Routing e shell
 
@@ -67,10 +67,19 @@ Aree: `onboarding`, `settings`, `home`, `insights`, `markets`, `positions`, `pla
   1.4c Nuova password (`/reset-password`), 1.4d Conferma email (`/verify-email`).
 - `app.routes.ts` genera una route per schermata con `data: { code, nav, tab }` e la guardia giusta
   (vedi [Guardie](#guardie)); `''` → `/home`, `**` → `/home`.
-- La shell legge `data.nav/tab` della route attiva e mostra `mu-navigation-bar` (Home, Posizioni, Agente, Obiettivi).
+- La shell legge `data.nav/tab` della route attiva e mostra `mu-navigation-bar` (Home, Posizioni, Piani, Obiettivi,
+  Agente).
+- `NavigationHistory` (`core/navigation/navigation-history.ts`) registra le navigazioni dell'app: la freccia indietro
+  torna nella cronologia o ripiega su `backLink` sostituendo la voce, i form finiti escono con `finish(url)`, le tab non
+  si accumulano. Regole in [02-mappa-navigazione.md](02-mappa-navigazione.md#indietro-e-cronologia).
 - Router con `withComponentInputBinding()` (i parametri `:id` arrivano come `input()`), view transitions,
   scroll in cima a ogni navigazione.
-- Su schermi larghi l'app è una colonna da telefono centrata.
+- Layout per classe di finestra M3 (`app.ts`, `app.scss`): sotto 600px la colonna da telefono con la barra in basso;
+  600–839px una colonna singola più larga (720px) con la stessa barra; da 840px una **navigation rail** a sinistra
+  (le stesse cinque destinazioni, visibile su tutte le schermate dell'app, non solo sulle radici di tab) e il contenuto
+  centrato fino a 840px; da 1000px la Home va su due colonne. Accesso e onboarding restano una colonna da telefono a
+  ogni larghezza. La larghezza sta in `--mu-frame-width` su `.frame`, quindi FAB, bottom sheet e snackbar (che sono
+  dentro la cornice) restano allineati alla colonna; da 840px `--mu-nav-height` vale 0.
 
 ## Flusso dei dati
 
@@ -321,8 +330,6 @@ Dove l'API non ha (ancora) un endpoint, il frontend calcola o tiene dati in loca
 | Home | Bollo per categoria e rendimento lordo (plusvalenza + interessi stimati) in 2.2 calcolati localmente | `features/home/data/allocation-detail.ts` |
 | Statistiche | Nessun endpoint statistiche: TWR, CAGR, volatilità, drawdown, Sharpe, heatmap mensile, lordo→netto e contributi per categoria calcolati nel browser dallo storico | `features/insights/data/performance.ts`, `features/insights/data/stats-api.ts` |
 | Rischio | Nessun endpoint `/risk`: punteggio, esposizioni, regole e stress test calcolati lato client; profilo di rischio e limiti delle regole fissi | `features/insights/data/risk-api.ts` (`RISK_PROFILE`, `RULE_LIMITS`) |
-| Mercati | Indici sostituiti da strumenti proxy (VWCE, SXR8, BTC) perché il catalogo non ha indici; variazioni settimana/mese/anno ed effetto sul portafoglio calcolati dalle chiusure | `features/markets/data/markets.models.ts` (`INDEX_PROXIES`), `features/markets/data/markets-api.ts` |
-| Mercati | Preferito (stella) solo in memoria, nessuna watchlist | `features/markets/pages/market-detail-page/market-detail-page.ts` |
 | Posizioni | Lettura screenshot in 3.7: righe sempre da un esempio Kraken fisso (revisione e salvataggio passano invece da `/imports`); l'import CSV del backend non è usato | `features/positions/data/ai-import.fallback.ts` |
 | Posizioni | Grafico valore/versato di 3.4 ricostruito da transazioni e prezzi giornalieri; target della posizione derivato dalle voci del piano; export CSV generato nel browser | `features/positions/data/position-history.ts`, `features/positions/pages/position-detail-page/` |
 | Posizioni | Anteprima di bollo, Tobin tax e aliquota sul capital gain in 3.6 calcolata nel browser | `features/positions/pages/new-position-page/new-position-page.ts` |

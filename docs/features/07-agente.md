@@ -296,7 +296,7 @@ di persona. Gli errori si mostrano con `errorMessage()` di `core/api/api-error.t
 |---|---|
 | `tune` "Preferenze notizie" | **No-op** |
 | Chip filtro | `high` per impatto, `crypto`/`etf` per classe asset |
-| Chip asset | Crypto → `/markets/<ticker>`; altrimenti `/home/allocation/<categoria>`; senza categoria `/positions` |
+| Chip asset | Strumento posseduto in una sola posizione → `/positions/<id>` (3.4); altrimenti `/home/allocation/<categoria>`; senza categoria `/positions` |
 | "Leggi" | URL dell'articolo in nuova scheda |
 | Segnalibro | Toggle locale; non esiste una lista "salvati" |
 
@@ -439,7 +439,7 @@ flowchart TD
   A7 -->|"Mattino, Speciali"| A5
   A7 -->|"Briefing"| A8
   A7 -->|"Memoria"| A12
-  A9 -->|"chip asset"| ALLOC["2.2 Allocazione / 2.6 Mercato / 3.3 Posizioni"]
+  A9 -->|"chip asset"| ALLOC["3.4 Posizione / 2.2 Allocazione / 3.3 Posizioni"]
   A10 -->|"history"| A3
   A11 -->|"Prova ora"| A4
   A11 -->|"Attiva"| A1
@@ -585,7 +585,7 @@ crea + annulla); widget su misura e pesi look-through degli ETF (7.13); cancella
 - **Ingestione notizie**: non c'è un ingestore né una classificazione d'impatto; gli articoli vengono dal seed. Il funnel
   di 7.9 usa costanti minime e quello di 7.3 conta gli articoli tenuti come "sui tuoi asset".
 - **Trigger non a orario**: `price`, `weight_drift` e `news` si salvano ma non c'è un watcher che crei sveglie quando
-  scattano (gli avvisi di prezzo di 2.6 hanno un job a parte, `price-alerts`); l'agente non crea sveglie "da solo"
+  scattano (gli avvisi di prezzo hanno un job a parte, `price-alerts`, ma nessuna schermata dopo la rimozione di 2.6); l'agente non crea sveglie "da solo"
   (`autonomous`), che compaiono solo nei dati demo.
 - **Automazioni** non modificabili né eliminabili dall'interfaccia (le API ci sono); la modifica di un blocco in 7.11
   usa sempre il parser locale, anche quando il parse del server è disponibile.

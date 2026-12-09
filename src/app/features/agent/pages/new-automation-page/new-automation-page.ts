@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
-import { Router } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { ActionHint } from '../../../../shared/ui/action-hint/action-hint';
 import { BottomActions } from '../../../../shared/ui/bottom-actions/bottom-actions';
 import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
@@ -89,7 +89,7 @@ function nameFrom(prompt: string, blocks: readonly RuleBlock[]): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class NewAutomationPage {
-  private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly agent = inject(AgentApi);
 
   /** `?id=` query param (component input binding): the automation to edit. */
@@ -293,14 +293,14 @@ export class NewAutomationPage {
   protected async tryNow(): Promise<void> {
     await this.save(this.isEdit() ? undefined : false, async (id) => {
       const run = await this.agent.runAutomation(id);
-      await this.router.navigate(['/agent/runs', run.id]);
+      this.nav.finish(`/agent/runs/${run.id}`);
     });
   }
 
   /** "Attiva" (new automation, switched on) or "Salva" (edited automation, on/off state unchanged). */
   protected async activate(): Promise<void> {
     await this.save(this.isEdit() ? undefined : true, async () => {
-      await this.router.navigateByUrl('/agent');
+      this.nav.finish('/agent');
     });
   }
 
@@ -368,7 +368,7 @@ export class NewAutomationPage {
     try {
       await this.agent.deleteAutomation(id);
       this.confirmOpen.set(false);
-      await this.router.navigateByUrl('/agent', { replaceUrl: true });
+      this.nav.finish('/agent');
     } catch (err) {
       this.deleteError.set(errorMessage(err));
     } finally {

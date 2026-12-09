@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, linkedSignal, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { ApiError, errorMessage } from '../../../../core/api/api-error';
 import { CategoriesStore } from '../../../../core/data/categories-store';
 import { HoldingDto } from '../../../../core/data/portfolio.models';
@@ -181,7 +181,7 @@ function csvRow(row: ImportDto['rows'][number], holdings: HoldingDto[]): ReviewR
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AiImportPage {
-  private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly positions = inject(PositionsApi);
   private readonly categories = inject(CategoriesStore);
 
@@ -436,7 +436,7 @@ export class AiImportPage {
         const changed = this.rows().filter((r) => r.included && Math.abs(r.quantity - r.previousQuantity) > EPSILON);
         if (changed.length) await this.submit(changed);
       }
-      void this.router.navigate(['/positions']);
+      this.nav.finish('/positions');
     } catch (err) {
       this.error.set(err instanceof ApiError ? errorMessage(err) : (err as Error).message);
     } finally {

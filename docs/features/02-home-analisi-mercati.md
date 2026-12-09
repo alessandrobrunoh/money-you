@@ -1,34 +1,36 @@
-# Home, analisi e mercati (2.1–2.6)
+# Home e analisi (2.1–2.4, 2.7)
+
+> **Mercati rimosso.** Le schermate 2.5 Mercati (`/markets`) e 2.6 Mercato di uno strumento (`/markets/:symbol`) sono state
+> tolte dall'app su richiesta dell'utente, con la cartella `features/markets`, le route e ogni link che le apriva (la scorciatoia
+> di Home ora è "Spese", il chip asset di 7.9 apre la posizione). Le URL `/markets…` finiscono su `/home` (route `**`). Gli
+> endpoint del backend (prezzi, avvisi di prezzo) restano invariati.
 
 ## Scopo
 
-È la "plancia" del conto attivo. Risponde a quattro domande, in ordine di profondità:
+È la "plancia" del conto attivo. Risponde a tre domande, in ordine di profondità:
 
 1. **Quanto ho e come sto andando?** (2.1 Home: patrimonio, variazione del mese, aderenza al piano, piano del mese).
 2. **Il portafoglio è distribuito come volevo?** (2.1 card Allocazione e 2.2 Dettaglio allocazione: peso attuale contro target per
    categoria, scostamento in punti, costi e rendimento della categoria).
 3. **Quanto rende e quanto rischio?** (2.3 Statistiche: rendimento, TWR, volatilità, drawdown, costi; 2.4 Rischio: punteggio,
    regole personali, esposizioni, stress test).
-4. **Cosa fanno i mercati e cosa significa per me?** (2.5 Mercati, 2.6 Mercato di uno strumento: prezzi, effetto sul portafoglio,
-   posizione, avvisi di prezzo).
 
 Utente tipo: privato o famiglia italiana con un patrimonio piccolo o medio, che investe con un piano mensile (PAC) su ETF, un po' di
 crypto e liquidità. L'app non esegue ordini: osserva, calcola e suggerisce (tramite l'agente).
 
 **Tutte le schermate leggono dati reali dall'API** e sono *scoped al conto attivo* (`SessionService.activeAccountId`): cambiando
-conto in 8.1 si ricaricano patrimonio, allocazione, piano del mese, statistiche, rischio e mercati. Il server calcola valori,
+conto in 8.1 si ricaricano patrimonio, allocazione, piano del mese, statistiche e rischio. Il server calcola valori,
 allocazione, scostamenti e aderenza dalle posizioni (D4); il frontend calcola in locale solo ciò per cui non c'è ancora un endpoint
-(statistiche di rendimento, rischio, variazioni di periodo nei mercati: vedi "Fallback locali" in fondo a ogni schermata).
+(statistiche di rendimento, rischio: vedi "Fallback locali" in fondo a ogni schermata).
 
 Fonti principali:
 
 - store condivisi: `src/app/core/data/portfolio-store.ts` (portafoglio del conto attivo), `src/app/core/data/household-store.ts`
   (persone, conti, "nascondi importi"), tipi in `src/app/core/data/portfolio.models.ts` e `src/app/core/models/finance.ts`;
 - servizi dati delle feature: `src/app/features/home/data/` (`home-api.ts`, `suggestions-api.ts`, `allocation-detail.ts`),
-  `src/app/features/insights/data/` (`stats-api.ts`, `risk-api.ts`, `performance.ts`),
-  `src/app/features/markets/data/` (`markets-api.ts`, `market-detail-api.ts`, `markets.models.ts`).
+  `src/app/features/insights/data/` (`stats-api.ts`, `risk-api.ts`, `performance.ts`).
 
-I servizi di pagina (`HomeApi`, `SuggestionsApi`, `AllocationDetailApi`, `StatsApi`, `RiskApi`, `MarketsApi`, `MarketDetailApi`)
+I servizi di pagina (`HomeApi`, `SuggestionsApi`, `AllocationDetailApi`, `StatsApi`, `RiskApi`)
 sono forniti dal componente (`providers: [...]`), quindi i loro `httpResource` ripartono a ogni visita. `PortfolioStore` e
 `HouseholdStore` sono `root` e si ricaricano quando cambia la sessione o il conto attivo.
 
@@ -56,7 +58,7 @@ sono forniti dal componente (`providers: [...]`), quindi i loro `httpResource` r
     con Ignora e Applica;
   - **I tuoi conti** (`components/account-cards`): fino a tre schede con i conti reali della famiglia (simulazioni escluse), sempre
     incluso quello attivo, che è evidenziato. L'azione dell'intestazione è "Famiglia € X" (`HouseholdStore.familyTotal`);
-  - **Quick links**: Statistiche, Rischio, Mercati, Tasse;
+  - **Quick links** (due righe da tre): Budget, Spese, Costi fissi, Tasse, Statistiche, Rischio;
   - pulsante flottante "+" (Nuova posizione), solo con il permesso `portfolio.write`.
 - **Dati e API**
 
@@ -88,7 +90,7 @@ sono forniti dal componente (`providers: [...]`), quindi i loro `httpResource` r
 | "Famiglia € X" | `/family` (8.2) |
 | Scheda di un conto personale o cointestato | `/accounts/switch` (non cambia conto direttamente) |
 | Scheda di un conto figlio | `/accounts/child/{accountId}` (8.6) |
-| Quick links | `/stats`, `/risk`, `/markets`, `/taxes` (5.4) |
+| Quick links | `/budget` (5.1), `/budget/expenses` (5.7), `/budget/recurring` (5.2), `/taxes` (5.4), `/stats`, `/risk` |
 | FAB "+" | `/positions/new` senza `?instrument`: la 3.6 si apre in modalità "aggiunta a mano" |
 
 - **Logica e regole**
@@ -239,77 +241,9 @@ sono forniti dal componente (`providers: [...]`), quindi i loro `httpResource` r
 - **Fallback locali**: tutto il rischio è calcolato nel client. **Profilo (4–6) e limiti delle regole (6 mesi, 5%, 50%, 15%) sono
   costanti** in `risk-api.ts` (`RISK_PROFILE`, `RULE_LIMITS`): l'API non ha ancora profilo né regole di rischio.
 
-### 2.5 Mercati — `/markets`
+### 2.5 Mercati e 2.6 Mercato di uno strumento — rimosse
 
-- **A cosa serve**: offre una vista rapida sui mercati collegata al portafoglio: quanto ha fatto guadagnare o perdere il mercato oggi, in
-  settimana, nel mese o nell'anno, e come vanno gli strumenti posseduti.
-- **Cosa mostra** (`features/markets/pages/markets-page/*`, dati in `data/markets-api.ts`):
-  - "Effetto sul tuo portafoglio <periodo>": euro e percentuale, con la nota "Calcolato sulle quantità inserite, non sui valori manuali";
-  - freschezza dei prezzi: "Prezzi aggiornati al <data e ora>" (`summary.pricesAsOf`, la quotazione più vecchia usata nella
-    valutazione) o "Prezzi non disponibili";
-  - 3 riquadri degli indici (FTSE All-World, S&P 500, Bitcoin) con la variazione del giorno e la sparkline degli ultimi giorni;
-  - "I tuoi asset" con il selettore Oggi / Settimana / Mese / Anno: gli strumenti posseduti nel conto (quantità sommate tra
-    piattaforme, dal più grande), con nome, ticker, prezzo e variazione del periodo.
-- **Dati e API**: strumenti posseduti da `PortfolioStore.holdings`; un anno di chiusure giornaliere per ognuno con
-  `GET /instruments/{id}/prices?from=…`; indici con `GET /instruments?q=<ticker>&limit=10` e
-  `GET /instruments/{id}/prices?from=<10 giorni fa>`; variazione di oggi da `summary.dayChange` / `dayChangePct`.
-- **Azioni**
-
-| Elemento | Effetto / destinazione |
-|---|---|
-| Lente | `/positions/search` (3.5): però è il flusso "registra un acquisto", non una ricerca di mercato |
-| Riquadro indice | `/markets/:ticker` dello strumento che lo rappresenta (`vwce`, `sxr8`, `btc`) |
-| Riga asset | `/markets/:ticker` (ticker minuscolo) |
-| Selettore periodo | cambia l'effetto sul portafoglio e le variazioni delle righe |
-
-- **Logica e regole**
-  - Variazione "oggi" = `quote.changePctDay` della posizione; settimana / mese / anno = `prezzo / chiusura di 7, 30, 365 giorni fa − 1`
-    (`closeAt` prende l'ultima chiusura disponibile entro quella data).
-  - Effetto sul portafoglio: oggi = `dayChange` del server; altri periodi = `Σ quantità × (prezzo − chiusura di inizio periodo)`, in
-    percentuale su `totale − effetto`. Le posizioni senza quantità o prezzo (manuali, conti) sono escluse.
-- **Fallback locali**: il catalogo non ha indici di mercato, quindi i riquadri mostrano **strumenti che li replicano**
-  (`INDEX_PROXIES` in `markets.models.ts`: VWCE per il FTSE All-World, SXR8 per l'S&P 500, BTC). Le variazioni di periodo e l'effetto
-  sul portafoglio (tranne oggi) sono calcolati nel client dalle chiusure.
-
-### 2.6 Mercato <strumento> — `/markets/:symbol` (esempio `/markets/btc`)
-
-- **A cosa serve**: mostra il dettaglio di prezzo di uno strumento, la posizione dell'utente su quello strumento e gli avvisi di prezzo.
-- **Cosa mostra** (`features/markets/pages/market-detail-page/*`, dati in `data/market-detail-api.ts`):
-  - barra: "<nome> · <ticker>", stella (preferito), campanella (nuovo avviso, solo con `portfolio.write`);
-  - prezzo, badge della variazione giornaliera (euro e percentuale), "medio X" se la posizione ha un costo di carico;
-  - grafico dei prezzi con gli intervalli 1G / 1S / 1M (predefinito) / 3M / 1A / 5A, più una linea di riferimento sul prezzo medio di
-    carico;
-  - "La tua posizione" (somma delle posizioni sullo strumento nel conto): peso sul portafoglio, quantità, valore, P/L percentuale;
-  - "Avvisi di prezzo" del conto su quello strumento: Sotto X €, Sopra X €, Peso oltre X%, con interruttore; pulsante "Nuovo";
-  - azioni in basso: "Aggiorna" e "Nuovo acquisto" (solo con `portfolio.write`);
-  - foglio "Nuovo avviso": condizione Sotto/Sopra, prezzo suggerito, validazione, errore del server.
-  - Se nessuno strumento ha quel ticker: "Strumento non trovato" e "Torna ai mercati".
-- **Dati e API**: `:symbol` è il **ticker in minuscolo**; lo strumento si risolve con `GET /instruments?q=<symbol>&limit=25` (match
-  esatto sul ticker), le chiusure con `GET /instruments/{id}/prices?from=<5 anni fa>`, la posizione da `PortfolioStore.holdings`, gli
-  avvisi con `GET /accounts/{a}/alerts` (filtrati sullo strumento).
-- **Azioni**
-
-| Elemento | Effetto |
-|---|---|
-| Stella | alterna `favorite` in locale: **non viene salvata** (l'API non ha una watchlist) |
-| Campanella / "Nuovo" | apre il foglio, condizione "Sotto" e prezzo = `niceRound(prezzo × 0,9)` |
-| Sotto / Sopra nel foglio | reimposta il prezzo suggerito a ×0,9 o ×1,15 |
-| Crea avviso | `POST /accounts/{a}/alerts { instrumentId, kind, threshold }`, ricarica l'elenco, annuncia "Avviso creato" |
-| Interruttore dell'avviso | `PATCH /accounts/{a}/alerts/{id} { active }`; in errore mostra il messaggio e ripristina lo stato salvato. Disabilitato senza `portfolio.write` |
-| Intervallo del grafico | ricalcola la serie dalle chiusure |
-| Aggiorna | ricarica strumento, prezzi, avvisi e portafoglio, poi annuncia "Prezzi aggiornati" |
-| Nuovo acquisto | `/positions/new` **senza** `?instrument=<uuid>`: la 3.6 si apre in modalità manuale (la 3.4 invece passa lo strumento) |
-
-- **Logica e regole** (`market-detail-page.ts`, `market-detail-api.ts`)
-  - Variazione giornaliera in euro: `prezzo − prezzo / (1 + pct/100)`.
-  - Serie: chiusure giornaliere dell'intervallo (per 1G le ultime due), con in coda la quotazione corrente se diversa.
-  - Posizione: `quantità = Σ quantità`, `valore = Σ valore`, `prezzo medio = Σ costo / quantità`; `P/L % = (prezzo / medio − 1) × 100`
-    (lordo); `peso = valore / PortfolioStore.totalValue × 100`.
-  - Validazione del prezzo dell'avviso: si tolgono i punti, la virgola diventa punto, serve un numero finito > 0.
-  - `niceRound`: arrotonda a 2 cifre significative (9.765 → 9.800; 76,3 → 76).
-  - Dal foglio si creano solo avvisi "below" o "above"; gli avvisi "weight" esistenti vengono mostrati. Gli avvisi sono valutati dal
-    job `check_alerts` del backend.
-- **Fallback locali**: preferiti solo in memoria.
+Tolte dall'app (vedi la nota in cima). Il prezzo e il grafico di uno strumento posseduto restano nella 3.4 Dettaglio posizione.
 
 ## Flusso dell'area
 
@@ -327,7 +261,7 @@ flowchart TD
   home -->|"conto figlio"| child["8.6 Conto figlio"]
   home -->|"Statistiche"| stats["2.3 Statistiche"]
   home -->|"Rischio"| risk["2.4 Rischio"]
-  home -->|"Mercati"| markets["2.5 Mercati"]
+  home -->|"Budget / Spese / Costi fissi"| budget["5.1 / 5.7 / 5.2"]
   home -->|"Tasse"| taxes["5.4 Tasse e costi"]
   home -->|"FAB +"| newpos["3.6 Nuova posizione"]
   alloc -->|"altra categoria"| alloc
@@ -335,20 +269,16 @@ flowchart TD
   alloc -->|"Ribilancia"| rebalance["4.6 Ribilancia"]
   alloc -->|"Tutte le posizioni"| positions["3.3 Posizioni"]
   risk -->|"regola crypto / tematici"| alloc
-  markets -->|"lente"| search["3.5 Cerca strumento"]
-  markets -->|"indice / asset"| detail["2.6 Mercato strumento"]
-  detail -->|"Nuovo acquisto"| newpos
-  detail -->|"non trovato"| markets
-  news["7.9 Notizie filtrate"] -->|"asset"| alloc
-  news -->|"strumento"| detail
+  news["7.9 Notizie filtrate"] -->|"asset senza posizione"| alloc
+  news -->|"strumento posseduto"| posdetail["3.4 Dettaglio posizione"]
 ```
 
 ## Modello dati
 
 ### Cosa restituisce l'API (usato dall'area)
 
-I tipi sono in `src/app/core/data/portfolio.models.ts`, `features/home/data/home.dto.ts`, `features/insights/data/insights.dto.ts`
-e `features/markets/data/markets.models.ts`. Importi in euro (numeri), date ISO.
+I tipi sono in `src/app/core/data/portfolio.models.ts`, `features/home/data/home.dto.ts` e
+`features/insights/data/insights.dto.ts`. Importi in euro (numeri), date ISO.
 
 ```ts
 // GET /accounts/{a}/portfolio — calcolato dal server dalle posizioni (D4)
@@ -400,7 +330,7 @@ interface AlertDto { id; instrumentId; kind: 'below' | 'above' | 'weight'; thres
 
 **Calcolate nel client** (vedi le singole schermate): variazione del mese in Home, TWR / volatilità / drawdown / Sharpe / rendimenti
 mensili (`features/insights/data/performance.ts`), punteggio di rischio, esposizioni, regole e stress test
-(`features/insights/data/risk-api.ts`), variazioni di periodo ed effetto sul portafoglio in 2.5, bollo per categoria in 2.2.
+(`features/insights/data/risk-api.ts`), bollo per categoria in 2.2.
 
 Restano valide come obiettivo per un futuro endpoint di statistiche le definizioni "corrette" non ancora implementate:
 
@@ -427,13 +357,13 @@ Restano valide come obiettivo per un futuro endpoint di statistiche le definizio
 ## API usate dal frontend
 
 Tutte le rotte sono sotto `/api/v1`, autenticate con il bearer token (`authInterceptor`). `{a}` è il conto attivo; il server controlla
-i permessi del chiamante su quel conto (lettura per le GET, `portfolio.write` per gli avvisi, `agent.approve` + strong auth per
+i permessi del chiamante su quel conto (lettura per le GET, `agent.approve` + strong auth per
 applicare un suggerimento).
 
 | Metodo e path | Usato da | Note |
 |---|---|---|
-| `GET /accounts/{a}/portfolio` | 2.1, 2.2, 2.3, 2.5, 2.6 (`PortfolioStore`) | riepilogo, allocazione, aderenza, `pricesAsOf` |
-| `GET /accounts/{a}/holdings` | 2.1, 2.2, 2.3, 2.4, 2.5, 2.6 (`PortfolioStore`) | posizioni con categoria, prezzo, costo |
+| `GET /accounts/{a}/portfolio` | 2.1, 2.2, 2.3 (`PortfolioStore`) | riepilogo, allocazione, aderenza, `pricesAsOf` |
+| `GET /accounts/{a}/holdings` | 2.1, 2.2, 2.3, 2.4 (`PortfolioStore`) | posizioni con categoria, prezzo, costo |
 | `GET /accounts/{a}/portfolio/history?range=1y` | 2.1 (`PortfolioStore`), 2.3 | anche `range=1m` e `range=all` in 2.3 |
 | `GET /accounts/{a}/monthly-runs/current` | 2.1 Plan Card | 404 senza piano attivo |
 | `POST /accounts/{a}/monthly-runs/current/items` | 2.1, 2.2 | dopo "Aggiungi al piano" (`add_to_monthly_run`), con `plan.edit` |
@@ -447,9 +377,6 @@ applicare un suggerimento).
 | `GET /notifications?unread=true&limit=50` | 2.1 pallino | |
 | `GET /agent/suggestions?status=open` | 2.1, 2.2 | solo con `agent.use` |
 | `POST /agent/suggestions/{id}/ignore` · `POST /agent/suggestions/{id}/apply` | 2.1, 2.2 | apply: `agent.approve` + strong auth, risponde `nextStep` |
-| `GET /instruments?q=&limit=` | 2.5 indici, 2.6 | risoluzione del ticker |
-| `GET /instruments/{id}/prices?from=` | 2.5, 2.6 | chiusure giornaliere |
-| `GET /accounts/{a}/alerts` · `POST /accounts/{a}/alerts` · `PATCH /accounts/{a}/alerts/{id}` | 2.6 | |
 | `GET /auth/me`, `GET /household`, `GET /accounts`, `GET|PATCH /me/preferences` | 2.1 (`HouseholdStore`, `SessionService`) | conti, totale famiglia, `hideAmounts` |
 
 Ancora **mancanti** nel backend (il frontend usa un fallback locale o non offre la funzione):
@@ -458,9 +385,6 @@ Ancora **mancanti** nel backend (il frontend usa un fallback locale o non offre 
 |---|---|
 | `GET /accounts/{a}/stats?period=…` (o metriche nello snapshot) | TWR, volatilità, drawdown, Sharpe, rendimenti mensili calcolati lato server |
 | `GET /accounts/{a}/risk`, `PUT …/risk/profile`, `POST/PATCH/DELETE …/risk/rules[/:id]` | punteggio, esposizioni, scenari, profilo e regole personalizzabili |
-| Indici di mercato nel catalogo (o `GET /markets/overview`) | riquadri FTSE All-World / S&P 500 senza strumenti proxy |
-| `GET/PUT/DELETE /me/favorites[/:instrumentId]` | stella dei preferiti e relativa lista |
-| `DELETE /accounts/{a}/alerts/{id}` | **esiste** nel backend ma la UI non offre l'eliminazione né la modifica della soglia |
 
 Job del backend che alimentano l'area: `snapshot_all` (snapshot giornalieri, base dello storico), aggiornamento dei prezzi dai feed
 (demo, CoinGecko, Yahoo), `check_alerts` (valutazione degli avvisi con protezione di 24 ore), generazione dei suggerimenti da parte
@@ -510,13 +434,9 @@ dell'agente. Dettagli in [06-architettura-backend.md](../06-architettura-backend
 - Plan Card: "Segna voci come fatte" e "Salta questo mese" aprono solo 4.4.
 - La campanella apre l'attività dell'agente: manca un centro notifiche, anche se il pallino conta le notifiche non lette (dove si
   leggono gli avvisi di prezzo scattati?).
-- FAB di Home e "Nuovo acquisto" in 2.6 aprono la 3.6 senza strumento; da 2.6 andrebbe passato `?instrument=<uuid>`.
-- La lente di 2.5 apre il flusso "Cosa hai comprato?" (registrazione di un acquisto), non una ricerca di mercato.
 - In 2.2 le posizioni non aprono la 3.4; le statistiche non portano a 5.5 (costi) né a 4.4 (aderenza).
-- Avvisi: non si possono eliminare (l'endpoint esiste) né modificare; dal foglio non si creano avvisi sul peso.
-- Preferiti: la stella non viene salvata e non c'è una lista.
-- Riquadri indice: mostrano ETF/asset che replicano l'indice (VWCE, SXR8), non l'indice; l'etichetta "S&P 500" su un ETF in euro può
-  confondere.
+- Con 2.6 è sparita l'unica UI degli avvisi di prezzo: gli endpoint `…/alerts` e il job `check_alerts` restano nel backend, senza
+  schermata che li crei.
 
 **Concetti ambigui**
 
@@ -528,7 +448,7 @@ dell'agente. Dettagli in [06-architettura-backend.md](../06-architettura-backend
 
 **Rischi (privacy, sicurezza, regolamentari)**
 
-- "Nascondi importi" è ora salvato sul server, ma vale ancora solo per Home e Famiglia: 2.2, 2.3, 2.4, 2.5, 2.6 e 3.x mostrano gli
+- "Nascondi importi" è ora salvato sul server, ma vale ancora solo per Home e Famiglia: 2.2, 2.3, 2.4 e 3.x mostrano gli
   importi in chiaro. Deve essere applicato ovunque (ed eventualmente agli screenshot nel selettore delle app recenti).
 - Suggerimenti come "Versa 299 € in VWCE" o "pausa sugli acquisti di crypto" sono raccomandazioni personalizzate su strumenti
   finanziari: potenzialmente **consulenza in materia di investimenti (MiFID II)**. L'impostazione attuale (proposte basate sul piano

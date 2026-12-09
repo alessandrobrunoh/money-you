@@ -49,8 +49,6 @@ export const SCREENS: ScreenDef[] = [
   { code: '2.2', title: 'Dettaglio allocazione', path: 'home/allocation/:category', example: 'home/allocation/liquidita', nav: true, tab: 'home', load: () => import('../../features/home/pages/allocation-detail-page/allocation-detail-page').then((m) => m.AllocationDetailPage) },
   { code: '2.3', title: 'Statistiche', path: 'stats', nav: true, tab: 'home', load: () => import('../../features/insights/pages/stats-page/stats-page').then((m) => m.StatsPage) },
   { code: '2.4', title: 'Rischio', path: 'risk', nav: true, tab: 'home', load: () => import('../../features/insights/pages/risk-page/risk-page').then((m) => m.RiskPage) },
-  { code: '2.5', title: 'Mercati', path: 'markets', nav: true, tab: 'home', load: () => import('../../features/markets/pages/markets-page/markets-page').then((m) => m.MarketsPage) },
-  { code: '2.6', title: 'Mercato Bitcoin', path: 'markets/:symbol', example: 'markets/btc', nav: false, load: () => import('../../features/markets/pages/market-detail-page/market-detail-page').then((m) => m.MarketDetailPage) },
   { code: '2.7', title: 'Categorie', path: 'home/categories', nav: false, load: () => import('../../features/home/pages/categories-page/categories-page').then((m) => m.CategoriesPage) },
 
   // 3 · Collegamenti e posizioni

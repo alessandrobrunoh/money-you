@@ -133,8 +133,11 @@
   --mu-elevation-3: 0 4px 8px 3px rgb(0 0 0 / 15%), 0 1px 3px rgb(0 0 0 / 30%);
 
   /* ---------- Layout ---------- */
-  --mu-frame-width: 430px;
-  --mu-nav-height: 80px;
+  --mu-frame-width: 430px; /* phone column; app screens widen it on `.frame` (app.scss) */
+  --mu-frame-width-medium: 720px; /* 600–839px window */
+  --mu-frame-width-expanded: 840px; /* ≥ 840px window, next to the navigation rail */
+  --mu-nav-height: 80px; /* 0 from 840px, where the rail replaces the bottom bar */
+  --mu-rail-width: 80px;
 
   /* ---------- Surfaces on tinted cards ----------
    * Tracks and translucent controls drawn on a coloured container (hero cards, tinted tiles).
@@ -277,6 +280,7 @@ body {
    * Native-feeling chrome: double taps, long presses and click-drags on cards, buttons, lists, charts and the nav bar
    * must not select text or open the iOS callout, and taps get no grey flash (state layers give the feedback).
    * Text people need to copy opts back in with `.mu-selectable`; form fields are selectable below.
+   * Android has no callout property: `core/touch/touch-context-menu.ts` cancels the long-press `contextmenu` instead.
    */
   -webkit-user-select: none;
   user-select: none;
