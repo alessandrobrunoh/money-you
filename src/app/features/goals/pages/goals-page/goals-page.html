@@ -22,6 +22,13 @@
     />
   </mu-stat-grid>
 
+  @if (overAccounts(); as over) {
+    <mu-callout tone="warning" icon="warning" title="Accantonato oltre il patrimonio">
+      Gli obiettivi di {{ over }} hanno messo da parte più di quanto vale il conto. Ogni euro può avere un solo
+      obiettivo: preleva da uno di loro.
+    </mu-callout>
+  }
+
   @for (goal of goals(); track goal.id) {
     <mu-goal-card [goal]="goal" />
   } @empty {
@@ -32,6 +39,26 @@
         Dai un perché ai tuoi risparmi: un viaggio, un fondo di emergenza, la pensione.
       </mu-callout>
     }
+  }
+
+  @if (allocation().length) {
+    <mu-section-header
+      title="Patrimonio assegnato"
+      subtitle="Ogni euro ha un solo obiettivo: gli accantonamenti di un conto non superano quello che vale"
+    />
+    <mu-list>
+      @for (a of allocation(); track a.accountId) {
+        <mu-list-item
+          [headline]="a.accountName"
+          [supporting]="a.text"
+          [supportingTone]="a.over ? 'warning' : 'variant'"
+          [value]="a.free"
+          [valueSub]="a.free ? 'liberi' : ''"
+        >
+          <mu-list-icon leading [icon]="a.over ? 'warning' : 'account_balance_wallet'" [tone]="a.over ? 'warning' : 'secondary'" />
+        </mu-list-item>
+      }
+    </mu-list>
   }
 </mu-page>
 

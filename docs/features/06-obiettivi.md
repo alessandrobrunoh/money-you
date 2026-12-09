@@ -38,6 +38,12 @@ Sorgenti: `src/app/features/goals/pages/goals-page/*`, `components/goal-card/goa
   - Una card per obiettivo (colore per stato: raggiunto verde, in linea primario, in ritardo o senza fondi arancio, lungo periodo
     neutro) con icona su forma, nome, descrizione ("<conto> · entro <mese anno>"), %, barra ondulata, "€ salvati di € target", badge
     stato ("Raggiunto", "In linea · ago 2027", "In ritardo di N mesi", "Lungo periodo · 2051"…), riga "Finanziato da <voci> · X €/mese".
+    Con una sola fonte che prende parte di una voce, la riga dice la quota: "Finanziato da FTSE All-World · 100 € di 440 €/mese"
+    (`funding[].itemAmount`), così una voce che finanzia più obiettivi si legge divisa, non contata due volte.
+  - Avviso "Accantonato oltre il patrimonio" quando gli obiettivi di un conto hanno messo da parte più di quanto vale il conto
+    (`saved_exceeds_wealth`).
+  - "Patrimonio assegnato · Ogni euro ha un solo obiettivo": una riga per conto con obiettivi, "X € accantonati su Y €" e "Z € liberi"
+    (`coherence.earmarked`, `wealth`, `freeWealth`; senza `balance.view` solo l'accantonato).
   - Stato vuoto ("Nessun obiettivo") o di errore (`errorMessage`).
 - **Azioni**
 
@@ -175,6 +181,32 @@ Il modello adottato è l'**etichettatura (earmark)** proposta nella versione pre
   finanziato dalla voce del piano corrispondente (la quota prenotata, in proporzione se le fonti superano la voce; una volta per voce);
   togliendo la spunta lo storna (`backend/crates/api/src/routes/goals/credits.rs`).
 
+### Regola: ogni euro ha un solo obiettivo (G6)
+
+Un euro non può essere contato per due obiettivi, né nei flussi né nello stock:
+
+- **Ogni mese**: la somma delle fonti che prendono da una voce del piano non supera l'importo della voce. Il server rifiuta il
+  salvataggio delle fonti oltre la voce (422 `exceeds_item`, già in vigore) e segnala `funding_exceeds_item` se la voce cambia dopo.
+  Ogni fonte riporta l'importo della voce (`funding[].itemAmount`), così la card dice "100 € di 440 €/mese".
+- **Messo da parte**: la somma di `savedAmount` degli obiettivi attivi di un conto non supera il **patrimonio del conto** (valore
+  delle posizioni aperte, lo stesso totale di Home). Il server lo controlla quando si crea un obiettivo con `savedAmount` e su ogni
+  "Aggiungi soldi" positivo: oltre il patrimonio libero risponde 422 `exceeds_wealth` (su `savedAmount` o `amount`) con il massimo
+  possibile, se l'utente ha `balance.view`. Prelevare da un obiettivo libera i soldi per un altro.
+- **Eccezioni dichiarate**: gli accrediti automatici dal piano del mese non sono bloccati (l'acquisto aggiunge al conto gli stessi
+  soldi che accredita); se il mercato scende, gli obiettivi possono superare il patrimonio senza nessuna scrittura: la coerenza lo
+  segnala con `saved_exceeds_wealth` (`excess` = quanto si è oltre) e 6.1/6.3 mostrano l'avviso.
+- **Conti diversi**: voci con lo stesso nome su conti diversi (FTSE All-World su Personale, Conto Ethan, Conto Carol) sono soldi
+  diversi; la card mostra il conto nella descrizione.
+- Dati demo: ogni conto ha gli obiettivi entro il 97% del patrimonio (Ethan 3.050 € su 3.150 €, Carol 1.200 € su 1.240 €), così le
+  normali oscillazioni dei prezzi demo non generano avvisi.
+
+### Fondo emergenza: una sola definizione (H4)
+
+Il traguardo dell'obiettivo `emergency_fund` non si scrive a mano: è `mesi della regola di Rischio × spese mensili medie` (costi
+fissi ricorrenti in media mensile + budget variabile del mese), la stessa cifra che controlla 2.4 Rischio
+(`targetSource = emergency_rule`, `targetMonths`). Cambiare il traguardo dall'obiettivo risponde 422 `follows_risk_rule`; si cambiano
+i mesi in Rischio.
+
 ## Modello dati
 
 Come lo restituisce l'API (`data/goals.dto.ts`):
@@ -191,7 +223,8 @@ interface GoalDto {
   savedAmount: number;                     // quota etichettata di posizioni reali, mossa dai contributi
   achievedAt: string | null; archivedAt: string | null;
   createdBy: Uuid | null; createdAt: string;
-  funding: { id; planItemId: Uuid | null; label: string; monthlyAmount: number }[];
+  targetSource: 'manual' | 'emergency_rule'; targetMonths: number | null;  // fondo emergenza: dalla regola di Rischio
+  funding: { id; planItemId: Uuid | null; label: string; monthlyAmount: number; itemAmount: number | null }[];
   projection: ProjectionDto;               // calcolata dal server
 }
 
@@ -207,7 +240,10 @@ interface ProjectionDto {
 interface CoherenceDto {
   planId: Uuid | null; planMonthlyAmount: number | null; fundingTotal: number;
   unearmarked: number | null;              // null senza piano attivo
-  warnings: { code; message; planItemId; goalIds; excess }[];
+  earmarked: number;                       // Σ saved degli obiettivi attivi del conto
+  wealth: number | null;                   // patrimonio del conto (null senza balance.view)
+  freeWealth: number | null;               // max(0, wealth − earmarked)
+  warnings: { code; message; planItemId; goalIds; excess }[];  // + saved_exceeds_wealth
 }
 
 interface ContributionDto { id; day; amount; note; createdBy; createdAt }   // amount negativo = prelievo
@@ -275,10 +311,14 @@ Ancora **mancanti**:
 - **Nessun legame reale con il piano**: le fonti prenotano voci del piano (senza modificarlo) e spuntare una voce del mese accredita gli
   obiettivi collegati.
 
+- **Doppio conteggio (G6)**: "ogni euro ha un solo obiettivo" (vedi la regola sopra): `Σ saved ≤ patrimonio del conto` su creazione e
+  versamenti, fonti entro la voce, quota della voce sulla card e avviso in 6.1 quando un conto è oltre.
+- **Fondo emergenza diverso tra Rischio e Obiettivi (H4)**: una sola definizione, il traguardo segue la regola di Rischio.
+
 **Ancora aperte**
 
-- **Saldi degli obiettivi contro saldi reali**: il server controlla gli accantonamenti mensili contro il piano, ma **non** che
-  `Σ saved degli obiettivi ≤ liquidità o posizioni reali`. "Aggiungi soldi" non dice da dove arrivano i soldi e non crea movimenti: il
+- **Saldi degli obiettivi contro saldi reali**: il limite è il patrimonio dell'intero conto, non le posizioni di una categoria (un
+  fondo emergenza "liquid" può etichettare anche ETF). "Aggiungi soldi" non dice da dove arrivano i soldi e non crea movimenti: il
   saldo resta un'etichetta dichiarata dall'utente.
 - **Riepilogo di 6.2 lineare** (senza rendimento né capitalizzazione), mentre 6.3 usa la proiezione del server con rendimento: per lo
   stesso obiettivo il mese di arrivo può differire tra creazione e dettaglio.

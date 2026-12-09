@@ -12,6 +12,8 @@ export interface FundingDto {
   planItemId: string | null;
   label: string;
   monthlyAmount: number;
+  /** Monthly amount of the plan item the source draws from (`null` for labelled amounts): "100 di 440 €/mese". */
+  itemAmount: number | null;
 }
 
 export interface ProjectionDto {
@@ -55,7 +57,10 @@ export interface GoalDto {
 }
 
 export interface CoherenceWarningDto {
-  /** `no_active_plan`, `funding_exceeds_plan`, `funding_exceeds_item`, `source_not_in_active_plan`. */
+  /**
+   * `no_active_plan`, `funding_exceeds_plan`, `funding_exceeds_item`, `source_not_in_active_plan`,
+   * `saved_exceeds_wealth` (the account's goals have put aside more than its patrimonio).
+   */
   code: string;
   message: string;
   planItemId: string | null;
@@ -70,6 +75,12 @@ export interface CoherenceDto {
   fundingTotal: number;
   /** Plan amount not earmarked by any goal; `null` without an active plan. */
   unearmarked: number | null;
+  /** Σ saved of the account's active goals ("ogni euro ha un solo obiettivo": at most the patrimonio). */
+  earmarked: number;
+  /** The account's patrimonio; `null` without `balance.view`. */
+  wealth: number | null;
+  /** Patrimonio not assigned to any goal (≥ 0); `null` without `balance.view`. */
+  freeWealth: number | null;
   warnings: CoherenceWarningDto[];
 }
 

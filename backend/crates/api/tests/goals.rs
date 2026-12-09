@@ -49,6 +49,18 @@ async fn active_plan(app: &TestApp, c: &Client<'_>) -> Value {
     plan
 }
 
+/// A manual cash holding worth `value`: goals can only put aside money the account has (`exceeds_wealth`).
+async fn cash(app: &TestApp, c: &Client<'_>, value: f64) {
+    let cats = categories(app, c.account_id).await;
+    let (status, body) = c
+        .post(
+            &c.acct("/holdings"),
+            json!({ "kind": "manual", "name": "Conto", "categoryId": cats["liquidita"], "manualValue": value }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
 fn item_id(plan: &Value, label: &str) -> String {
     plan["items"].as_array().unwrap().iter().find(|i| i["label"] == label).unwrap()["id"].as_str().unwrap().to_owned()
 }
@@ -64,6 +76,7 @@ async fn goal_projection_funding_and_contributions() {
     let plan = active_plan(&app, &c).await;
     let risparmio = item_id(&plan, "Risparmio Revolut");
     let trading = item_id(&plan, "Trading");
+    cash(&app, &c, 10_000.0).await;
 
     // Giappone: 1860 of 3000 saved, deadline in 8 months.
     let (status, goal) = c
@@ -291,6 +304,8 @@ async fn goal_with_funding_is_created_all_or_nothing() {
     assert_eq!(status, StatusCode::CREATED, "{macbook}");
     assert_eq!(macbook["funding"][0]["label"], "Risparmio Revolut");
     assert_eq!(macbook["funding"][0]["monthlyAmount"], 40.0);
+    // The item's own amount comes along, so the client shows "40 of 180 €/month".
+    assert_eq!(macbook["funding"][0]["itemAmount"], 180.0);
     assert_eq!(macbook["projection"]["monthlyFunding"], 40.0);
 
     // 180 more would over-book the item: 422 and no goal at all.
@@ -330,6 +345,7 @@ async fn deleting_a_goal_releases_its_funding_and_is_audited() {
     let c = app.register("Elimina").await;
     let plan = active_plan(&app, &c).await;
     let risparmio = item_id(&plan, "Risparmio Revolut");
+    cash(&app, &c, 1_000.0).await;
 
     let (status, goal) = c
         .post(
@@ -404,9 +420,66 @@ async fn deleting_a_goal_releases_its_funding_and_is_audited() {
 }
 
 #[tokio::test]
+async fn every_euro_has_one_goal_saved_money_stays_within_the_patrimonio() {
+    let app = TestApp::new().await;
+    let c = app.register("Patrimonio").await;
+    cash(&app, &c, 1_000.0).await;
+
+    let (status, a) =
+        c.post(&c.acct("/goals"), json!({ "name": "Bici", "targetAmount": 900, "savedAmount": 600 })).await;
+    assert_eq!(status, StatusCode::CREATED, "{a}");
+    assert_eq!(a["coherence"]["earmarked"], 600.0);
+    assert_eq!(a["coherence"]["wealth"], 1000.0);
+    assert_eq!(a["coherence"]["freeWealth"], 400.0);
+    let a_id = a["id"].as_str().unwrap().to_owned();
+
+    // The same euro cannot be put aside for a second goal: only 400 are free.
+    let (status, err) =
+        c.post(&c.acct("/goals"), json!({ "name": "Viaggio", "targetAmount": 2000, "savedAmount": 500 })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{err}");
+    assert_eq!(err["error"]["details"]["savedAmount"][0]["code"], "exceeds_wealth", "{err}");
+    let (_, list) = c.get(&c.acct("/goals")).await;
+    assert_eq!(list["goals"].as_array().unwrap().len(), 1, "nothing created");
+
+    let (status, b) =
+        c.post(&c.acct("/goals"), json!({ "name": "Viaggio", "targetAmount": 2000, "savedAmount": 400 })).await;
+    assert_eq!(status, StatusCode::CREATED, "{b}");
+    assert_eq!(b["coherence"]["freeWealth"], 0.0);
+    let b_id = b["id"].as_str().unwrap().to_owned();
+
+    // Manual contributions follow the same rule; withdrawing frees the money for another goal.
+    let (status, err) = c.post(&c.acct(&format!("/goals/{b_id}/contributions")), json!({ "amount": 1 })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{err}");
+    assert_eq!(err["error"]["details"]["amount"][0]["code"], "exceeds_wealth", "{err}");
+    let (status, _) = c.post(&c.acct(&format!("/goals/{a_id}/contributions")), json!({ "amount": -100 })).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, res) = c.post(&c.acct(&format!("/goals/{b_id}/contributions")), json!({ "amount": 100 })).await;
+    assert_eq!(status, StatusCode::CREATED, "{res}");
+    assert_eq!(res["goal"]["savedAmount"], 500.0);
+
+    // A market drop can still leave the goals above the patrimonio: the coherence check says so.
+    let holding = entity::holdings::Entity::find()
+        .filter(entity::holdings::Column::AccountId.eq(c.account_id))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut am = holding.into_active_model();
+    am.manual_value = Set(Some(dec!(800)));
+    am.update(&app.db).await.unwrap();
+    let (_, list) = c.get(&c.acct("/goals")).await;
+    let warning = &list["coherence"]["warnings"][0];
+    assert_eq!(warning["code"], "saved_exceeds_wealth", "{list}");
+    assert_eq!(warning["excess"], 200.0);
+    assert_eq!(warning["goalIds"].as_array().unwrap().len(), 2);
+    assert_eq!(list["coherence"]["freeWealth"], 0.0);
+}
+
+#[tokio::test]
 async fn reached_goal_is_not_late() {
     let app = TestApp::new().await;
     let c = app.register("Raggiunto").await;
+    cash(&app, &c, 900.0).await;
     let (_, goal) =
         c.post(&c.acct("/goals"), json!({ "name": "Bici", "targetAmount": 900, "deadline": months_ahead(2) })).await;
     let goal_id = goal["id"].as_str().unwrap().to_owned();

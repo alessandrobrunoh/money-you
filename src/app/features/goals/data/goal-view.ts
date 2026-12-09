@@ -127,7 +127,15 @@ function deadlineNote(dto: GoalDto, deadline: YearMonth | null, today: YearMonth
   return n < 24 ? months(n) : `${Math.round(n / 12)} anni`;
 }
 
+/**
+ * "Finanziato da FTSE All-World (100 di 440 €/mese)": the share of the plan item makes clear that an item funding
+ * several goals is split between them, not counted twice (G6).
+ */
 function fundingLine(dto: GoalDto): string {
+  const only = dto.funding.length === 1 ? dto.funding[0]! : null;
+  if (only && only.itemAmount !== null && only.monthlyAmount < only.itemAmount) {
+    return `Finanziato da ${only.label} · ${eur(only.monthlyAmount)} di ${eur(only.itemAmount)}/mese`;
+  }
   const labels = dto.funding.map((f) => f.label);
   if (!labels.length) return 'Nessuna fonte di finanziamento';
   const monthly = dto.projection.monthlyFunding;
@@ -230,6 +238,17 @@ function warningAdvice(w: CoherenceWarningDto): GoalAdvice {
         icon: 'warning',
         title: 'Fonte oltre la voce del piano',
         text: `Gli obiettivi prenotano ${eur(excess)}/mese in più di quanto vale la voce del piano. Riduci l'accantonamento o scegli un'altra voce.`,
+      };
+    case 'saved_exceeds_wealth':
+      return {
+        tone: 'warning',
+        icon: 'warning',
+        title: 'Accantonato oltre il patrimonio',
+        text:
+          (w.excess !== null
+            ? `Gli obiettivi di questo conto hanno messo da parte ${eur(excess)} più di quanto vale il conto. `
+            : 'Gli obiettivi di questo conto hanno messo da parte più di quanto vale il conto. ') +
+          'Ogni euro può avere un solo obiettivo: preleva da uno degli obiettivi.',
       };
     default:
       return {

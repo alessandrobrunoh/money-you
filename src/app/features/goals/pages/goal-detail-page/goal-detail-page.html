@@ -104,6 +104,9 @@
     <p class="mu-body-m mu-text-variant sheet-text">
       Versamento una tantum su {{ g.name }}. Mancano {{ missing() | euro }}.
     </p>
+    @if (freeText(); as free) {
+      <p class="mu-body-s mu-text-variant sheet-text">{{ free }}</p>
+    }
     <mu-chip-set label="Importo" wrap [options]="addOptions" [(value)]="addAmount" />
     @if (actionError(); as err) {
       <p class="mu-body-s sheet-error" role="alert">{{ err }}</p>

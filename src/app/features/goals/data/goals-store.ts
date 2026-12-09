@@ -48,6 +48,23 @@ export class GoalsStore {
     (this.data()?.accounts ?? []).flatMap((a) => a.goals.map((g) => toGoal(g, a.accountName, a.coherence.warnings))),
   );
 
+  /**
+   * "Ogni euro ha un solo obiettivo": per account with goals, the patrimonio already put aside for them, the
+   * patrimonio itself and what is still free (`null` without `balance.view`), and whether the goals went over it.
+   */
+  readonly allocation = computed(() =>
+    (this.data()?.accounts ?? [])
+      .filter((a) => a.goals.length > 0)
+      .map((a) => ({
+        accountId: a.accountId,
+        accountName: a.accountName,
+        earmarked: a.coherence.earmarked,
+        wealth: a.coherence.wealth,
+        free: a.coherence.freeWealth,
+        over: a.coherence.warnings.some((w) => w.code === 'saved_exceeds_wealth'),
+      })),
+  );
+
   /** Accounts of the household the user can see ("Famiglia · 4 conti"). */
   readonly accountCount = computed(() => this.data()?.accounts.length ?? 0);
 

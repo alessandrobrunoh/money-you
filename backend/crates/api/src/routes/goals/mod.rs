@@ -4,7 +4,13 @@
 //!   amount, e.g. from the budget) with a monthly amount. Funding never changes the plan itself.
 //! - `saved_amount` is a labelled share of real holdings; contributions move it (negative = withdrawal).
 //! - Every response carries the projection (`domain::projection`) and the account's coherence check: goal funding
-//!   against the active plan and against each plan item it draws from.
+//!   against the active plan and against each plan item it draws from, and money put aside against the account's
+//!   patrimonio.
+//! - "Ogni euro ha un solo obiettivo": a plan item's monthly amount is earmarked at most once (Σ sources ≤ item,
+//!   `exceeds_item`), and the goals of an account never put aside more than its patrimonio (Σ saved ≤ valuation
+//!   total, `exceeds_wealth` on create and on manual contributions). Purchases recorded from the monthly plan credit
+//!   goals without the check, since they add the same money to the holdings; a market drop can still push the
+//!   goals over the patrimonio, which the coherence check reports (`saved_exceeds_wealth`).
 
 use std::collections::HashMap;
 
@@ -31,12 +37,12 @@ use validator::Validate;
 use crate::{
     audit,
     auth::AuthUser,
-    authz::{self, Permission},
+    authz::{self, AccountCtx, Permission},
     domain::{
         format as fmt, month,
         projection::{self, GoalInput, GoalStatus, Projection},
         risk,
-        valuation::money,
+        valuation::{self, money},
     },
     error::{ApiError, ApiResult},
     state::AppState,
@@ -71,6 +77,9 @@ pub struct FundingDto {
     pub plan_item_id: Option<Uuid>,
     pub label: String,
     pub monthly_amount: Decimal,
+    /// Monthly amount of the plan item this source draws from, so the goal's share of it can be shown ("100 of
+    /// 440 €/month"); `None` for labelled amounts.
+    pub item_amount: Option<Decimal>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -117,7 +126,8 @@ pub struct GoalDto {
 #[serde(rename_all = "camelCase")]
 #[schema(as = GoalCoherenceWarning)]
 pub struct CoherenceWarning {
-    /// `no_active_plan`, `funding_exceeds_plan`, `funding_exceeds_item`, `source_not_in_active_plan`.
+    /// `no_active_plan`, `funding_exceeds_plan`, `funding_exceeds_item`, `source_not_in_active_plan`,
+    /// `saved_exceeds_wealth`.
     #[schema(value_type = String, example = "funding_exceeds_item")]
     pub code: &'static str,
     pub message: String,
@@ -138,6 +148,12 @@ pub struct Coherence {
     pub funding_total: Decimal,
     /// Plan amount not earmarked by any goal (`None` without an active plan).
     pub unearmarked: Option<Decimal>,
+    /// Σ saved of the account's active goals: the part of the patrimonio already assigned to a goal.
+    pub earmarked: Decimal,
+    /// The account's patrimonio (value of its open holdings); `None` without `balance.view`.
+    pub wealth: Option<Decimal>,
+    /// Patrimonio not assigned to any goal (`wealth − earmarked`, at least 0); `None` without `balance.view`.
+    pub free_wealth: Option<Decimal>,
     pub warnings: Vec<CoherenceWarning>,
 }
 
@@ -260,7 +276,8 @@ pub struct CreateGoal {
     pub holding_policy: Option<String>,
     /// Expected yearly return, -10 to 30 (default 0).
     pub expected_return_pct: Option<Decimal>,
-    /// Already put aside (a labelled share of existing holdings).
+    /// Already put aside (a labelled share of existing holdings): at most the account's patrimonio not yet assigned
+    /// to its other active goals.
     pub saved_amount: Option<Decimal>,
     /// Funding sources to store with the goal, as in `PUT …/funding` (at most 20). The goal and its sources are
     /// saved in one transaction: an invalid or over-booked source (422 `exceeds_item` on `monthlyAmount`) creates
@@ -322,7 +339,7 @@ const MAX_SOURCES: usize = 20;
 #[serde(rename_all = "camelCase")]
 #[schema(as = NewGoalContribution)]
 pub struct NewContribution {
-    /// Positive to put aside, negative to withdraw; not zero.
+    /// Positive to put aside (within the patrimonio not yet assigned to a goal), negative to withdraw; not zero.
     #[schema(example = 200)]
     pub amount: Decimal,
     /// Defaults to today.
@@ -364,11 +381,12 @@ async fn household_goals(State(state): State<AppState>, user: AuthUser) -> ApiRe
             continue;
         }
         let Some(role) = authz::Role::parse(&grant.role) else { continue };
-        if !authz::effective_permissions(role, &grant.permission_overrides).contains(&Permission::AccountView) {
+        let permissions = authz::effective_permissions(role, &grant.permission_overrides);
+        if !permissions.contains(&Permission::AccountView) {
             continue;
         }
         let rows = load_goals(&state.db, account.id, false).await?;
-        let coherence = coherence(&state.db, account.id).await?;
+        let coherence = coherence(&state.db, account.id, permissions.contains(&Permission::BalanceView)).await?;
         let goals = to_dtos(&state.db, rows).await?;
         all.extend(goals.iter().cloned());
         accounts.push(AccountGoals { account_id: account.id, account_name: account.name, goals, coherence });
@@ -401,7 +419,8 @@ async fn list(
     ctx.require(Permission::AccountView)?;
     let rows = load_goals(&state.db, account_id, q.archived).await?;
     let goals = to_dtos(&state.db, rows).await?;
-    Ok(Json(GoalList { summary: summary(&goals), coherence: coherence(&state.db, account_id).await?, goals }))
+    let coherence = coherence(&state.db, account_id, ctx.can(Permission::BalanceView)).await?;
+    Ok(Json(GoalList { summary: summary(&goals), coherence, goals }))
 }
 
 /// Create a goal; it starts without funding sources.
@@ -419,7 +438,7 @@ async fn list(
         (status = 401, description = "Accesso richiesto", body = crate::openapi::ErrorResponse),
         (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
         (status = 404, description = "Conto non trovato", body = crate::openapi::ErrorResponse),
-        (status = 422, description = "Dati non validi, fonti non valide o voce del piano già impegnata (`exceeds_item`): non viene creato nulla", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Dati non validi, fonti non valide, voce del piano già impegnata (`exceeds_item`) o messo da parte oltre il patrimonio libero del conto (`exceeds_wealth`): non viene creato nulla", body = crate::openapi::ErrorResponse),
     )
 )]
 async fn create(
@@ -450,6 +469,7 @@ async fn create(
 
     let now = Utc::now();
     let txn = state.db.begin().await?;
+    check_wealth(&txn, &ctx, account_id, "savedAmount", money(saved)).await?;
     let goal = goals::ActiveModel {
         id: Set(Uuid::now_v7()),
         account_id: Set(account_id),
@@ -479,7 +499,7 @@ async fn create(
             .await?;
     }
     txn.commit().await?;
-    Ok((StatusCode::CREATED, Json(goal_detail(&state, goal).await?)))
+    Ok((StatusCode::CREATED, Json(goal_detail(&state, &ctx, goal).await?)))
 }
 
 /// One goal with its projection and the account's coherence check.
@@ -508,7 +528,7 @@ async fn detail(
     let ctx = authz::account(&state.db, &user, account_id).await?;
     ctx.require(Permission::AccountView)?;
     let goal = find_goal(&state.db, account_id, goal_id).await?;
-    Ok(Json(goal_detail(&state, goal).await?))
+    Ok(Json(goal_detail(&state, &ctx, goal).await?))
 }
 
 /// Edit an active goal.
@@ -607,7 +627,7 @@ async fn update(
     let goal = am.update(&txn).await?;
     audit::Event::on(&ctx, "goal.updated", Some(goal.id)).before(&before).after(&goal).record(&txn).await?;
     txn.commit().await?;
-    Ok(Json(goal_detail(&state, goal).await?))
+    Ok(Json(goal_detail(&state, &ctx, goal).await?))
 }
 
 /// Archive a goal: it becomes read-only and stops counting in the coherence check.
@@ -645,7 +665,7 @@ async fn archive(
     let goal = am.update(&txn).await?;
     audit::Event::on(&ctx, "goal.archived", Some(goal.id)).after(&goal).record(&txn).await?;
     txn.commit().await?;
-    Ok(Json(goal_detail(&state, goal).await?))
+    Ok(Json(goal_detail(&state, &ctx, goal).await?))
 }
 
 /// Delete a goal, active or archived (the client asks for confirmation). Its funding sources go with it, so the plan
@@ -752,7 +772,7 @@ async fn put_funding(
         .record(&txn)
         .await?;
     txn.commit().await?;
-    Ok(Json(goal_detail(&state, goal).await?))
+    Ok(Json(goal_detail(&state, &ctx, goal).await?))
 }
 
 fn check_source_count(n: usize) -> ApiResult<()> {
@@ -878,7 +898,7 @@ async fn list_contributions(
         (status = 403, description = "Permesso mancante o conto in sola lettura", body = crate::openapi::ErrorResponse),
         (status = 404, description = "Conto o obiettivo non trovato", body = crate::openapi::ErrorResponse),
         (status = 409, description = "L'obiettivo è archiviato", body = crate::openapi::ErrorResponse),
-        (status = 422, description = "Importo zero o prelievo oltre quanto messo da parte", body = crate::openapi::ErrorResponse),
+        (status = 422, description = "Importo zero, prelievo oltre quanto messo da parte o versamento oltre il patrimonio libero del conto (`exceeds_wealth`)", body = crate::openapi::ErrorResponse),
     )
 )]
 async fn contribute(
@@ -910,6 +930,7 @@ async fn contribute(
             format!("Non puoi prelevare più dei {} messi da parte", fmt::eur(goal.saved_amount)),
         ));
     }
+    check_wealth(&txn, &ctx, account_id, "amount", amount).await?;
     let contribution = goal_contributions::ActiveModel {
         id: Set(Uuid::now_v7()),
         goal_id: Set(goal.id),
@@ -1095,8 +1116,25 @@ fn effective_target(g: &goals::Model, targets: &HashMap<Uuid, (Decimal, Decimal)
     if g.kind == EMERGENCY_FUND { targets.get(&g.account_id).copied() } else { None }
 }
 
+/// Monthly amount of each plan item (resolved against its version), by id.
+async fn item_amounts(db: &impl ConnectionTrait, ids: Vec<Uuid>) -> ApiResult<HashMap<Uuid, Decimal>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let items = plan_items::Entity::find().filter(plan_items::Column::Id.is_in(ids)).all(db).await?;
+    let plans: HashMap<Uuid, plan_versions::Model> = plan_versions::Entity::find()
+        .filter(plan_versions::Column::Id.is_in(items.iter().map(|i| i.plan_version_id).collect::<Vec<_>>()))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|p| (p.id, p))
+        .collect();
+    Ok(items.iter().filter_map(|i| Some((i.id, item_amount(i, plans.get(&i.plan_version_id)?)))).collect())
+}
+
 async fn to_dtos(db: &impl ConnectionTrait, rows: Vec<goals::Model>) -> ApiResult<Vec<GoalDto>> {
     let mut funding = funding_of(db, rows.iter().map(|g| g.id).collect()).await?;
+    let item_amounts = item_amounts(db, funding.values().flatten().filter_map(|s| s.plan_item_id).collect()).await?;
     let targets = emergency_targets(db, &rows).await?;
     let today = Utc::now().date_naive();
     Ok(rows
@@ -1145,6 +1183,7 @@ async fn to_dtos(db: &impl ConnectionTrait, rows: Vec<goals::Model>) -> ApiResul
                     .into_iter()
                     .map(|s| FundingDto {
                         id: s.id,
+                        item_amount: s.plan_item_id.and_then(|id| item_amounts.get(&id).copied()),
                         plan_item_id: s.plan_item_id,
                         label: s.label,
                         monthly_amount: s.monthly_amount,
@@ -1168,15 +1207,55 @@ fn summary(goals: &[GoalDto]) -> Summary {
     }
 }
 
-async fn goal_detail(state: &AppState, goal: goals::Model) -> ApiResult<GoalDetail> {
+async fn goal_detail(state: &AppState, ctx: &AccountCtx, goal: goals::Model) -> ApiResult<GoalDetail> {
     let account_id = goal.account_id;
     let goal = to_dtos(&state.db, vec![goal]).await?.pop().ok_or(ApiError::NotFound("goal"))?;
-    Ok(GoalDetail { goal, coherence: coherence(&state.db, account_id).await? })
+    Ok(GoalDetail { goal, coherence: coherence(&state.db, account_id, ctx.can(Permission::BalanceView)).await? })
 }
 
-/// Goal funding of the account against its active plan (D6).
-pub async fn coherence(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult<Coherence> {
+/// "Ogni euro ha un solo obiettivo": putting `adding` aside on a goal must fit in the account's patrimonio not yet
+/// assigned to its active goals (422 `exceeds_wealth` on `field`). Amounts are named only with `balance.view`.
+async fn check_wealth(
+    db: &impl ConnectionTrait,
+    ctx: &AccountCtx,
+    account_id: Uuid,
+    field: &str,
+    adding: Decimal,
+) -> ApiResult<()> {
+    if adding <= Decimal::ZERO {
+        return Ok(());
+    }
+    let earmarked: Decimal = load_goals(db, account_id, false).await?.iter().map(|g| g.saved_amount).sum();
+    let wealth = valuation::load(db, account_id).await?.total();
+    let free = (wealth - earmarked).max(Decimal::ZERO);
+    if adding <= free {
+        return Ok(());
+    }
+    let message = if !ctx.can(Permission::BalanceView) {
+        "Supera il patrimonio del conto non ancora assegnato ad altri obiettivi: ogni euro può avere un solo obiettivo"
+            .to_owned()
+    } else if free.is_zero() {
+        format!(
+            "Il patrimonio del conto ({}) è già tutto assegnato agli obiettivi: ogni euro può avere un solo obiettivo",
+            fmt::eur(wealth)
+        )
+    } else {
+        format!(
+            "Puoi mettere da parte al massimo {}: il patrimonio del conto vale {} e gli obiettivi ne hanno già {}",
+            fmt::eur(free),
+            fmt::eur(wealth),
+            fmt::eur(earmarked)
+        )
+    };
+    Err(invalid(field, "exceeds_wealth", message))
+}
+
+/// Goal funding of the account against its active plan (D6), and money put aside against its patrimonio. Amounts
+/// of the patrimonio are left out unless `show_wealth` (the caller has `balance.view`).
+pub async fn coherence(db: &impl ConnectionTrait, account_id: Uuid, show_wealth: bool) -> ApiResult<Coherence> {
     let active_goals = load_goals(db, account_id, false).await?;
+    let earmarked: Decimal = active_goals.iter().map(|g| g.saved_amount).sum();
+    let wealth = valuation::load(db, account_id).await?.total();
     let names: HashMap<Uuid, String> = active_goals.iter().map(|g| (g.id, g.name.clone())).collect();
     let sources: Vec<goal_funding_sources::Model> =
         funding_of(db, names.keys().copied().collect()).await?.into_values().flatten().collect();
@@ -1259,12 +1338,33 @@ pub async fn coherence(db: &impl ConnectionTrait, account_id: Uuid) -> ApiResult
             excess: None,
         });
     }
+    if earmarked > wealth {
+        warnings.push(CoherenceWarning {
+            code: "saved_exceeds_wealth",
+            message: if show_wealth {
+                format!(
+                    "Gli obiettivi hanno messo da parte {}, ma il patrimonio del conto vale {}: ogni euro può avere un solo obiettivo",
+                    fmt::eur(earmarked),
+                    fmt::eur(wealth)
+                )
+            } else {
+                "Gli obiettivi hanno messo da parte più del patrimonio del conto: ogni euro può avere un solo obiettivo"
+                    .into()
+            },
+            plan_item_id: None,
+            goal_ids: active_goals.iter().filter(|g| g.saved_amount > Decimal::ZERO).map(|g| g.id).collect(),
+            excess: show_wealth.then(|| earmarked - wealth),
+        });
+    }
 
     Ok(Coherence {
         plan_id: plan.as_ref().map(|p| p.id),
         plan_monthly_amount: plan.as_ref().map(|p| p.monthly_amount),
         funding_total,
         unearmarked: plan.as_ref().map(|p| (p.monthly_amount - funding_total).max(Decimal::ZERO)),
+        earmarked,
+        wealth: show_wealth.then_some(wealth),
+        free_wealth: show_wealth.then(|| (wealth - earmarked).max(Decimal::ZERO)),
         warnings,
     })
 }

@@ -1,6 +1,7 @@
 //! Goals (6.1–6.3, 8.2 shared goals, 8.6) funded by plan items (D6). A goal's saved amount is a labelled share of
 //! real holdings of the same account, so the sum of goals never exceeds what the account holds in the matching
-//! categories.
+//! categories ("ogni euro ha un solo obiettivo"), with a few percent of margin so ordinary market moves of the demo
+//! prices don't push an account's goals above its patrimonio.
 //!
 //! Decisions where the mockups disagree (the goal mockups are dated February 2026, the demo's today is 6 Dec 2026):
 //! - Fondo emergenza (7.200 €) + Giappone (1.860 €) exceeded the personal liquidity (4.630 €). Giappone moves to the
@@ -12,8 +13,9 @@
 //!   1.050 € (37,5%, as the briefing says); its deadline moves to June 2027, still late at 40 €/month.
 //! - Indipendenza keeps 450.000 € by 2051 with 300 €/month from FTSE All-World and two themes; the projection (≈
 //!   212.000 € at 6%) is computed, so the goal reads as off track rather than "in linea".
-//! - Shared goals of 8.2: "Università Ethan" (Ethan's account, 3.150 / 25.000 € = 12,6%, the computed value instead of
-//!   the mockup's 18%) and "Anticipo casa" (joint account, 41%).
+//! - Shared goals of 8.2: "Università Ethan" (Ethan's account, 3.050 / 25.000 € = 12,2%, the computed value instead of
+//!   the mockup's 18%; the account is worth 3.150 €) and "Anticipo casa" (joint account, 41%). "Futuro Carol" holds
+//!   1.200 € of Carol's 1.240 €.
 
 use chrono::NaiveDate;
 use entity::{goal_contributions, goal_funding_sources, goals, risk_role_limits, risk_settings};
@@ -143,7 +145,7 @@ fn specs() -> Vec<GoalSpec> {
             deadline: Some(date(2038, 10, 1)),
             policy: "growth",
             expected_return: dec!(5),
-            saved: dec!(3150),
+            saved: dec!(3050),
             achieved: None,
             sources: vec![(1, "FTSE All-World", dec!(100))],
             since: date(2025, 12, 1),
@@ -159,7 +161,7 @@ fn specs() -> Vec<GoalSpec> {
             deadline: Some(date(2041, 3, 1)),
             policy: "growth",
             expected_return: dec!(5),
-            saved: dec!(1240),
+            saved: dec!(1200),
             achieved: None,
             sources: vec![(1, "FTSE All-World", dec!(60))],
             since: date(2025, 12, 1),
@@ -297,5 +299,10 @@ mod tests {
         assert!(liquid <= dec!(4685.87));
         let joint: Decimal = specs().iter().filter(|g| g.account == "cointestato").map(|g| g.saved).sum();
         assert!(joint <= dec!(8210));
+        // Every account: goals within 97% of the patrimonio (`exceeds_wealth`), so demo price moves keep it valid.
+        for (account, total) in super::super::portfolio::EXPECTED_TOTALS {
+            let saved: Decimal = specs().iter().filter(|g| g.account == account).map(|g| g.saved).sum();
+            assert!(saved <= total * dec!(0.97), "{account}: {saved} of {total}");
+        }
     }
 }

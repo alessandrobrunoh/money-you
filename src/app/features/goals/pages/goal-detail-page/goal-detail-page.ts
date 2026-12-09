@@ -103,6 +103,16 @@ export class GoalDetailPage {
     return g ? formatGoalPct(g) : '';
   });
   protected readonly missing = computed(() => this.goal()?.dto.projection.missing ?? 0);
+  /** "Ogni euro ha un solo obiettivo": how much of the account's patrimonio no goal has put aside yet. */
+  protected readonly freeText = computed(() => {
+    const g = this.goal();
+    const detail = this.detailRes.hasValue() ? this.detailRes.value() : null;
+    const free = (detail?.coherence ?? this.store.coherence(g?.accountId))?.freeWealth;
+    if (!g || free == null) return '';
+    return free > 0
+      ? `Su «${g.account}» restano ${formatEuro(free)} non assegnati ad altri obiettivi: ogni euro ha un solo obiettivo.`
+      : `Il patrimonio di «${g.account}» è già tutto assegnato agli obiettivi: ogni euro ha un solo obiettivo.`;
+  });
   /** "6 mesi di spese: € 18.056. Rischio misura il fondo emergenza con questa stessa cifra." */
   protected readonly ruleTargetText = computed(() => {
     const g = this.goal();
