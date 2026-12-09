@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { DonutChart, Legend, ProgressRing, SegmentedProgress } from '../../../../shared/charts';
 import { EuroPipe, PercentPipe, formatEuro } from '../../../../shared/format';
@@ -19,6 +20,9 @@ import { Slider } from '../../../../shared/ui/slider/slider';
 import { StatGrid } from '../../../../shared/ui/stat-tile/stat-grid';
 import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
+import { LoanDeleteSheet } from '../../components/loan-delete-sheet/loan-delete-sheet';
+import { LoanSheet } from '../../components/loan-sheet/loan-sheet';
 import { BudgetApi, loanResources } from '../../data/budget-api';
 import { InstalmentDto } from '../../data/budget.dto';
 import { formatShortDate } from '../../data/budget-format';
@@ -61,6 +65,9 @@ const toRow = (i: InstalmentDto): InstalmentRow => ({
     List,
     ListIcon,
     ListItem,
+    LoanDeleteSheet,
+    LoanSheet,
+    Menu,
     Page,
     PercentPipe,
     ProgressRing,
@@ -77,10 +84,33 @@ const toRow = (i: InstalmentDto): InstalmentRow => ({
 })
 export class LoanDetailPage {
   private readonly data = inject(BudgetApi);
+  private readonly router = inject(Router);
 
   constructor() {
-    // The list is only needed to fall back to the first loan when the route id is not a UUID.
-    this.data.use('loans');
+    // The list is only needed to fall back to the first loan when the route id is not a UUID; the recurring costs
+    // let "Annulla" after a delete put back the linked fixed cost as it was.
+    this.data.use('loans', 'recurring');
+  }
+
+  protected readonly canEdit = this.data.canEdit;
+
+  // ---------- ⋮ menu: edit / delete ----------
+
+  protected readonly menuItems: MenuItem<'edit' | 'delete'>[] = [
+    { value: 'edit', label: 'Modifica', icon: 'edit' },
+    { value: 'delete', label: 'Elimina prestito', icon: 'delete', danger: true },
+  ];
+  protected readonly editOpen = signal(false);
+  protected readonly deleteOpen = signal(false);
+
+  protected onMenu(action: 'edit' | 'delete'): void {
+    if (action === 'edit') this.editOpen.set(true);
+    else this.deleteOpen.set(true);
+  }
+
+  /** After a delete: back to the recurring costs, replacing this page so "back" doesn't land on a missing loan. */
+  protected leave(): void {
+    void this.router.navigate(['/budget/recurring'], { replaceUrl: true });
   }
 
   /** Route parameter `:id`: the loan UUID. */
@@ -94,9 +124,9 @@ export class LoanDetailPage {
   });
   /** Full schedule, loaded only when "Tutte" is opened. */
   protected readonly showAll = signal(false);
-  private readonly res = loanResources(this.data.accountId, this.loanId, this.showAll);
+  protected readonly res = loanResources(this.data.accountId, this.loanId, this.showAll);
 
-  private readonly dto = computed(() => (this.res.detail.hasValue() ? this.res.detail.value() : null));
+  protected readonly dto = computed(() => (this.res.detail.hasValue() ? this.res.detail.value() : null));
   protected readonly loadError = computed(() => {
     if (this.res.detail.error()) return errorMessage(this.res.detail.error());
     if (this.data.loansLoaded() && !this.loanId()) return 'Nessun prestito su questo conto.';
