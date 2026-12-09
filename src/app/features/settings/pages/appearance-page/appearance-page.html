@@ -1,0 +1,180 @@
+<mu-top-app-bar variant="large" title="Aspetto" subtitle="Vale solo su questo dispositivo" />
+
+<mu-page [gap]="12">
+  <!-- Live preview: real shared components on the generated tokens. -->
+  <div class="preview" aria-hidden="true">
+    <mu-card tone="primary" [padding]="16" [gap]="10">
+      <div class="preview-head">
+        <span class="mu-label-m">Il tuo patrimonio</span>
+        <mu-badge tone="success" size="s" icon="trending_up">In linea</mu-badge>
+      </div>
+      <span class="mu-title-l">Piano di marzo</span>
+      <mu-progress-bar [value]="68" [thickness]="8" color="var(--mu-primary)" trackColor="var(--mu-tint-track)" />
+    </mu-card>
+    <div class="preview-row">
+      <button mu-button size="xs" type="button" tabindex="-1">Approva</button>
+      <button mu-button="tonal" size="xs" type="button" tabindex="-1">Dettagli</button>
+      <mu-badge tone="warning" size="s">Da rivedere</mu-badge>
+      <span class="preview-fab"><mu-icon name="stars" [size]="20" filled /></span>
+    </div>
+    <div class="preview-cats">
+      @for (c of categories; track c) {
+        <span class="preview-cat" [style.background]="'var(--mu-cat-' + c + ')'"></span>
+      }
+    </div>
+  </div>
+
+  <mu-section-header title="Tema" />
+  <mu-button-group
+    size="m"
+    label="Tema dell'app su questo dispositivo"
+    [options]="themeOptions"
+    [value]="theme.preference()"
+    (valueChange)="theme.set($event)"
+  />
+
+  <mu-section-header title="Colore" [trailing]="colorSummary()" />
+  <div class="swatches" role="radiogroup" aria-label="Colore dell'app" (keydown)="onGroupKeydown($event)">
+    @let anySelected = colorOptions().some((o) => o.selected) || customSeed() !== null;
+    @for (o of colorOptions(); track o.id; let first = $first) {
+      <button
+        type="button"
+        role="radio"
+        class="swatch"
+        [style.--_a]="o.swatch[0]"
+        [style.--_b]="o.swatch[1]"
+        [style.--_c]="o.swatch[2]"
+        [class.selected]="o.selected"
+        [attr.aria-checked]="o.selected"
+        [attr.aria-label]="o.label"
+        [attr.tabindex]="o.selected || (!anySelected && first) ? 0 : -1"
+        (click)="pickColor(o.color)"
+      >
+        @if (o.selected) {
+          <span class="check"><mu-icon name="check" [size]="18" /></span>
+        }
+      </button>
+    }
+    @let custom = customSwatch();
+    <button
+      type="button"
+      role="radio"
+      class="swatch"
+      [class.swatch--empty]="!custom"
+      [class.selected]="!!custom"
+      [style.--_a]="custom?.[0]"
+      [style.--_b]="custom?.[1]"
+      [style.--_c]="custom?.[2]"
+      [attr.aria-checked]="!!custom"
+      aria-label="Colore personalizzato"
+      [attr.tabindex]="custom ? 0 : -1"
+      (click)="openPicker(customInput)"
+    >
+      <span class="check" [class.check--plain]="!custom"><mu-icon [name]="custom ? 'colorize' : 'add'" [size]="20" /></span>
+    </button>
+    <input
+      #customInput
+      type="color"
+      class="color-input"
+      tabindex="-1"
+      aria-hidden="true"
+      [value]="customSeed() ?? theme.appearance().color.seed"
+      (input)="onCustom($event)"
+    />
+  </div>
+
+  <mu-section-header title="Dai colori di una foto" variant="label" />
+  <p class="mu-body-s mu-text-variant hint">
+    Il browser non può leggere lo sfondo del telefono: scegli una foto, per esempio lo sfondo stesso, e Money You ne
+    ricava i colori come fa Android.
+  </p>
+  <div class="image-row">
+    <button mu-button="tonal" size="s" icon="add_photo_alternate" type="button" [disabled]="extracting()" (click)="fileInput.click()">
+      {{ extracting() ? 'Analisi…' : imageOptions().length ? 'Un’altra foto' : 'Scegli una foto' }}
+    </button>
+    <input #fileInput type="file" accept="image/*" hidden (change)="onImage($event)" />
+    @if (imageOptions().length) {
+      <div class="swatches swatches--inline" role="radiogroup" aria-label="Colori della foto" (keydown)="onGroupKeydown($event)">
+        @let anyImage = imageOptions().some((o) => o.selected);
+        @for (o of imageOptions(); track o.id; let first = $first) {
+          <button
+            type="button"
+            role="radio"
+            class="swatch"
+            [style.--_a]="o.swatch[0]"
+            [style.--_b]="o.swatch[1]"
+            [style.--_c]="o.swatch[2]"
+            [class.selected]="o.selected"
+            [attr.aria-checked]="o.selected"
+            [attr.aria-label]="o.label"
+            [attr.tabindex]="o.selected || (!anyImage && first) ? 0 : -1"
+            (click)="pickColor(o.color)"
+          >
+            @if (o.selected) {
+              <span class="check"><mu-icon name="check" [size]="18" /></span>
+            }
+          </button>
+        }
+      </div>
+    }
+  </div>
+  @if (imageError(); as e) {
+    <mu-callout tone="error" icon="error" size="s">{{ e }}</mu-callout>
+  }
+
+  <mu-section-header title="Stile" />
+  <div class="variants" role="radiogroup" aria-label="Stile dei colori" (keydown)="onGroupKeydown($event)">
+    @for (v of variants(); track v.value) {
+      @let selected = v.value === theme.appearance().variant;
+      <button
+        type="button"
+        role="radio"
+        class="variant"
+        [class.selected]="selected"
+        [attr.aria-checked]="selected"
+        [attr.tabindex]="selected ? 0 : -1"
+        (click)="theme.setVariant(v.value)"
+      >
+        @if (v.preview; as p) {
+          <span class="mini" aria-hidden="true" [style.background]="p.surface">
+            <span class="mini-hero" [style.background]="p.primaryContainer"></span>
+            <span class="mini-row">
+              <span class="mini-pill" [style.background]="p.primary"></span>
+              <span class="mini-chip" [style.background]="p.secondaryContainer"></span>
+            </span>
+            <span class="mini-row mini-row--end">
+              <span class="mini-card" [style.background]="p.surfaceContainerHigh"></span>
+              <span class="mini-fab" [style.background]="p.tertiaryContainer"></span>
+            </span>
+          </span>
+        } @else {
+          <span class="mini mini--loading" aria-hidden="true"></span>
+        }
+        <span class="variant-text">
+          <span class="mu-label-l">{{ v.label }}</span>
+          <span class="mu-body-s variant-desc">{{ v.description }}</span>
+        </span>
+        @if (selected) {
+          <span class="variant-check"><mu-icon name="check_circle" [size]="20" filled /></span>
+        }
+      </button>
+    }
+  </div>
+
+  <mu-section-header title="Contrasto" />
+  <mu-button-group
+    size="m"
+    label="Contrasto"
+    [check]="false"
+    [options]="contrastOptions"
+    [value]="theme.appearance().contrast"
+    (valueChange)="theme.setContrast($event)"
+  />
+  <p class="mu-body-s mu-text-variant hint">{{ contrastHint() }}</p>
+</mu-page>
+
+<mu-bottom-actions>
+  <button mu-button="outlined" size="m" full icon="restart_alt" type="button" [disabled]="theme.isDefault()" (click)="theme.resetAppearance()">
+    Ripristina aspetto predefinito
+  </button>
+</mu-bottom-actions>

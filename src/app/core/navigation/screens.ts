@@ -42,6 +42,7 @@ export const SCREENS: ScreenDef[] = [
   { code: '1.8', title: 'Sicurezza', path: 'settings/security', nav: false, load: () => import('../../features/settings/pages/security-page/security-page').then((m) => m.SecurityPage) },
   { code: '1.9', title: 'Protezione dispositivo', path: 'settings/device', nav: false, load: () => import('../../features/settings/pages/device-protection-page/device-protection-page').then((m) => m.DeviceProtectionPage) },
   { code: '1.10', title: 'Privacy AI', path: 'settings/ai-privacy', nav: false, load: () => import('../../features/settings/pages/ai-privacy-page/ai-privacy-page').then((m) => m.AiPrivacyPage) },
+  { code: '1.11', title: 'Aspetto', path: 'settings/appearance', nav: false, load: () => import('../../features/settings/pages/appearance-page/appearance-page').then((m) => m.AppearancePage) },
 
   // 2 · Home e analisi
   { code: '2.1', title: 'Home', path: 'home', nav: true, tab: 'home', load: () => import('../../features/home/pages/home-page/home-page').then((m) => m.HomePage) },

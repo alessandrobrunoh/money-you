@@ -29,7 +29,7 @@ import { StatsPeriodData } from '../../data/stats.models';
         [height]="110"
         [series]="series()"
         [labels]="data().axis"
-        labelColor="rgb(33 0 93 / 67%)"
+        labelColor="color-mix(in srgb, var(--mu-on-primary-container) 67%, transparent)"
         [ariaLabel]="ariaLabel()"
       />
       <mu-legend orientation="horizontal" marker="line" textColor="var(--mu-on-primary-container)" [items]="legend" />
@@ -79,6 +79,6 @@ export class StatsReturnHero {
 
   protected readonly legend: LegendItem[] = [
     { color: 'var(--mu-primary)', label: 'Valore' },
-    { color: 'rgb(33 0 93 / 53%)', label: 'Versato' },
+    { color: 'color-mix(in srgb, var(--mu-on-primary-container) 53%, transparent)', label: 'Versato' },
   ];
 }

@@ -1,0 +1,235 @@
+@use '../../../../shared/ui/state-layer/state-layer' as sl;
+
+:host {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+
+.hint {
+  margin-top: -4px;
+}
+
+/* ---------- Live preview ---------- */
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--mu-radius-xxl);
+  background: var(--mu-surface);
+  border: 1px solid var(--mu-outline-variant);
+  pointer-events: none;
+}
+.preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.preview-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.preview-fab {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--mu-radius-m);
+  background: var(--mu-tertiary-container);
+  color: var(--mu-on-tertiary-container);
+}
+.preview-cats {
+  display: flex;
+  gap: 4px;
+  height: 8px;
+}
+.preview-cat {
+  flex: 1 1 0;
+  border-radius: var(--mu-radius-full);
+}
+
+/* ---------- Colour swatches (Android wallpaper style: primary top, secondary / tertiary bottom) ---------- */
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px 8px;
+  justify-items: center;
+  padding: 4px 0;
+}
+.swatches--inline {
+  display: flex;
+  gap: 8px;
+  padding: 0;
+}
+.swatch {
+  @include sl.button-reset;
+
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background:
+    linear-gradient(var(--_a), var(--_a)) top / 100% 50% no-repeat,
+    linear-gradient(var(--_b), var(--_b)) bottom left / 50% 50% no-repeat,
+    linear-gradient(var(--_c), var(--_c)) bottom right / 50% 50% no-repeat;
+  box-shadow: inset 0 0 0 1px var(--mu-outline-variant);
+  cursor: pointer;
+  transition:
+    border-radius var(--mu-dur-short) var(--mu-ease-standard),
+    box-shadow var(--mu-dur-short) var(--mu-ease-standard);
+
+  &.selected {
+    border-radius: 16px;
+    box-shadow:
+      0 0 0 3px var(--mu-surface-container-high),
+      0 0 0 5px var(--mu-on-surface);
+  }
+  &:focus-visible {
+    outline: 3px solid var(--mu-primary);
+    outline-offset: 6px;
+  }
+}
+.swatch--empty {
+  background: var(--mu-surface-container-highest);
+  box-shadow: inset 0 0 0 1px var(--mu-outline);
+}
+/* Check badge in the middle of the selected swatch */
+.check {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--mu-primary);
+  color: var(--mu-on-primary);
+}
+.check--plain {
+  background: none;
+  color: var(--mu-on-surface-variant);
+}
+/* The native colour input only provides the picker; the custom swatch above is the visible control. */
+.color-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.image-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Styles (scheme variants) ---------- */
+.variants {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.variant {
+  @include sl.button-reset;
+  @include sl.state-layer(var(--mu-on-surface));
+
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 72px;
+  padding: 10px 16px 10px 10px;
+  text-align: left;
+  background: var(--mu-surface-container-low);
+  color: var(--mu-on-surface);
+  border-radius: var(--mu-radius-group-inner);
+  &:first-child {
+    border-top-left-radius: var(--mu-radius-group-outer);
+    border-top-right-radius: var(--mu-radius-group-outer);
+  }
+  &:last-child {
+    border-bottom-left-radius: var(--mu-radius-group-outer);
+    border-bottom-right-radius: var(--mu-radius-group-outer);
+  }
+  &.selected {
+    background: var(--mu-secondary-container);
+    color: var(--mu-on-secondary-container);
+  }
+  &:focus-visible {
+    outline-offset: -3px;
+  }
+}
+.variant-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.variant-desc {
+  color: var(--mu-on-surface-variant);
+  .selected & {
+    color: inherit;
+  }
+}
+.variant-check {
+  display: inline-flex;
+  color: var(--mu-primary);
+}
+
+/* Mini phone screen in the style's own colours */
+.mini {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 52px;
+  height: 52px;
+  padding: 6px;
+  border-radius: var(--mu-radius-m);
+  box-shadow: inset 0 0 0 1px var(--mu-outline-variant);
+}
+.mini--loading {
+  background: var(--mu-surface-container-highest);
+}
+.mini-hero {
+  height: 14px;
+  border-radius: 4px;
+}
+.mini-row {
+  display: flex;
+  gap: 3px;
+  height: 10px;
+}
+.mini-row--end {
+  align-items: end;
+  flex: 1 1 auto;
+}
+.mini-pill {
+  width: 18px;
+  border-radius: 5px;
+}
+.mini-chip {
+  flex: 1 1 auto;
+  border-radius: 5px;
+}
+.mini-card {
+  flex: 1 1 auto;
+  height: 8px;
+  border-radius: 3px;
+}
+.mini-fab {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+}

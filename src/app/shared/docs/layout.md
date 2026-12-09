@@ -117,6 +117,10 @@ chose "Scuro"; "Chiaro" forces light. The choice lives on the profile sheet ("As
 `ThemeService` (`core/theme/theme.ts`: `preference()`, `scheme()`, `set('system' | 'light' | 'dark')`), which sets
 `<html data-theme>` and the `theme-color` metas; an inline script in `index.html` applies it before the first paint.
 
+The colours themselves are **Material You**: generated from the seed, style and contrast chosen in
+Impostazioni → Aspetto, and they override the static values at runtime. See [theming.md](theming.md) for the API and
+the full token map.
+
 Rules so screens work in both themes:
 
 - Use tokens only. No `#fff`, `white`, `black` or `rgb(255 255 255 / …)` in components or templates.
