@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
-import { Router } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { DonutChart, Legend, ProgressRing, SegmentedProgress } from '../../../../shared/charts';
 import { EuroPipe, PercentPipe, formatEuro } from '../../../../shared/format';
 import { Amount } from '../../../../shared/ui/amount/amount';
@@ -84,7 +84,7 @@ const toRow = (i: InstalmentDto): InstalmentRow => ({
 })
 export class LoanDetailPage {
   private readonly data = inject(BudgetApi);
-  private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
 
   constructor() {
     // The list is only needed to fall back to the first loan when the route id is not a UUID; the recurring costs
@@ -108,9 +108,9 @@ export class LoanDetailPage {
     else this.deleteOpen.set(true);
   }
 
-  /** After a delete: back to the recurring costs, replacing this page so "back" doesn't land on a missing loan. */
+  /** After a delete: back to the recurring costs, never leaving this page in history (no "back" to a missing loan). */
   protected leave(): void {
-    void this.router.navigate(['/budget/recurring'], { replaceUrl: true });
+    this.nav.finish('/budget/recurring');
   }
 
   /** Route parameter `:id`: the loan UUID. */
