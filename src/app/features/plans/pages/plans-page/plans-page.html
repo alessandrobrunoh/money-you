@@ -149,25 +149,45 @@
 
     <mu-list>
       @for (s of scheduledRows(); track s.id) {
-        <mu-list-item [headline]="s.title" [supporting]="s.period" [value]="s.monthly | euro" valueSub="al mese">
+        <a
+          mu-list-item
+          [headline]="s.title"
+          [supporting]="s.period"
+          [value]="s.monthly | euro"
+          valueSub="al mese"
+          [routerLink]="['/plans/versions', s.id]"
+        >
           <mu-list-icon leading icon="event" shape="cookie" />
-        </mu-list-item>
+        </a>
       }
     </mu-list>
   }
 
   <!-- History -->
-  @if (history().length) {
-    <mu-section-header title="Storico" />
+  @if (hasVersions()) {
+    <mu-section-header title="Storico" action="Tutte le versioni" actionLink="/plans/versions" />
 
-    <mu-list>
-      @for (h of history(); track h.id) {
-        <!-- The annualised return per version has no endpoint yet: the monthly amount is shown instead. -->
-        <mu-list-item [headline]="h.title" [supporting]="h.period" [value]="h.monthly | euro" valueSub="al mese">
-          <mu-list-icon leading icon="history" [shape]="h.shape" />
-        </mu-list-item>
-      }
-    </mu-list>
+    @if (history().length) {
+      <mu-list>
+        @for (h of history(); track h.id) {
+          <!-- The annualised return per version has no endpoint yet: the monthly amount is shown instead. -->
+          <a
+            mu-list-item
+            [headline]="h.title"
+            [supporting]="h.period"
+            [value]="h.monthly | euro"
+            valueSub="al mese"
+            [routerLink]="['/plans/versions', h.id]"
+          >
+            <mu-list-icon leading icon="history" [shape]="h.shape" />
+          </a>
+        }
+      </mu-list>
+    } @else {
+      <mu-callout tone="secondary" variant="plain" icon="history">
+        Le versioni sostituite finiscono qui: puoi riaprirle e ripristinarle come bozza.
+      </mu-callout>
+    }
   }
 </mu-page>
 

@@ -162,6 +162,49 @@ async fn single_holder_draft_submit_active_then_new_version_archives_it() {
 }
 
 #[tokio::test]
+async fn version_history_shows_who_and_when_and_restores_an_old_version() {
+    let app = TestApp::new().await;
+    let c = app.register("Papa").await;
+
+    let v1 = active_plan(&app, &c).await;
+    let (_, v2) = c.post(&c.acct("/plans"), json!({ "basedOnId": v1 })).await;
+    let v2 = v2["id"].as_str().unwrap().to_owned();
+    let (status, body) = c.patch(&c.acct(&format!("/plans/{v2}")), json!({ "monthlyAmount": 1500 })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The draft is listed with its creator and no decision yet.
+    let (_, list) = c.get(&c.acct("/plans")).await;
+    assert_eq!(list[0]["status"], "draft");
+    assert_eq!(list[0]["creator"]["id"], c.person_id.to_string());
+    assert!(list[0]["approvedAt"].is_null());
+    let (status, body) = c.post(&c.acct(&format!("/plans/{v2}/submit")), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Both versions went into force: each one says when it was approved.
+    let (_, list) = c.get(&c.acct("/plans")).await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(list[1]["status"], "archived");
+    assert_eq!(list[1]["creator"]["id"], c.person_id.to_string());
+    assert!(list[0]["approvedAt"].is_string() && list[1]["approvedAt"].is_string());
+    assert!(list[1]["rejectedAt"].is_null());
+
+    // Any version diffs against the one before it, even once archived.
+    let (status, diff) = c.get(&c.acct(&format!("/plans/{v2}/diff?against={v1}"))).await;
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    assert_eq!(diff["against"]["id"], v1.as_str());
+    assert!(diff["added"].as_array().unwrap().is_empty());
+    assert_eq!(diff["changed"].as_array().unwrap().len(), 2, "pct items follow the monthly amount: {diff}");
+
+    // "Ripristina come bozza": the archived version becomes the next draft, unchanged.
+    let (status, v3) = c.post(&c.acct("/plans"), json!({ "basedOnId": v1 })).await;
+    assert_eq!(status, StatusCode::CREATED, "{v3}");
+    assert_eq!(v3["number"], 3);
+    assert_eq!(v3["status"], "draft");
+    assert_eq!(v3["monthlyAmount"], 1000.0);
+    assert_eq!(v3["items"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
 async fn future_effective_month_is_scheduled() {
     let app = TestApp::new().await;
     let c = app.register("Pianificatore").await;

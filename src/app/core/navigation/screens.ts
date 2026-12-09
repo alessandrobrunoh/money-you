@@ -68,6 +68,8 @@ export const SCREENS: ScreenDef[] = [
   { code: '4.4', title: 'Piano mensile', path: 'plans/monthly', nav: true, tab: 'plans', load: () => import('../../features/plans/pages/monthly-plan-page/monthly-plan-page').then((m) => m.MonthlyPlanPage) },
   { code: '4.5', title: 'Target del patrimonio', path: 'plans/targets', nav: false, load: () => import('../../features/plans/pages/targets-page/targets-page').then((m) => m.TargetsPage) },
   { code: '4.6', title: 'Ribilancia', path: 'plans/rebalance', nav: false, load: () => import('../../features/plans/pages/rebalance-page/rebalance-page').then((m) => m.RebalancePage) },
+  { code: '4.7', title: 'Versioni del piano', path: 'plans/versions', nav: false, load: () => import('../../features/plans/pages/plan-versions-page/plan-versions-page').then((m) => m.PlanVersionsPage) },
+  { code: '4.8', title: 'Versione del piano', path: 'plans/versions/:id', example: 'plans/versions/v1', nav: false, load: () => import('../../features/plans/pages/plan-version-page/plan-version-page').then((m) => m.PlanVersionPage) },
 
   // 5 · Budget, costi e tasse
   { code: '5.1', title: 'Budget mensile', path: 'budget', nav: true, tab: 'home', load: () => import('../../features/budget/pages/budget-page/budget-page').then((m) => m.BudgetPage) },

@@ -20,7 +20,7 @@ import { StatTile } from '../../../../shared/ui/stat-tile/stat-tile';
 import { injectInWizard, wizardState } from '../../../../shared/ui/step-indicator/wizard';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { StrongAuthSheet, withStrongAuth } from '../../../../shared/ui/strong-auth-sheet/strong-auth-sheet';
-import { currentMonth, itemPct, longDate, monthName, shortDate } from '../../data/plan-view';
+import { currentMonth, itemChangeRows, longDate, monthName, shortDate } from '../../data/plan-view';
 import { PlansApi, planDetailResource, planDiffResource, plansResource } from '../../data/plans-api';
 import { PlanDetailDto, PlanStatus } from '../../data/plans.dto';
 
@@ -124,21 +124,7 @@ export class PlanApprovalPage {
   /** Item flows: new share and change in points against the active version. */
   protected readonly changes = computed(() => {
     const d = this.diff();
-    if (!d) return [];
-    const after = d.monthlyAmountAfter;
-    const before = d.monthlyAmountBefore ?? 0;
-    return [
-      ...d.changed.map((c) => {
-        const pct = itemPct(c.after, after);
-        return {
-          label: c.before.label !== c.after.label ? `${c.after.label} (era ${c.before.label})` : c.after.label,
-          pct,
-          delta: pct - itemPct(c.before, before),
-        };
-      }),
-      ...d.added.map((i) => ({ label: i.label, pct: itemPct(i, after), delta: itemPct(i, after) })),
-      ...d.removed.map((i) => ({ label: i.label, pct: 0, delta: -itemPct(i, before) })),
-    ].map((c) => ({ ...c, pct: Math.round(c.pct * 10) / 10, delta: Math.round(c.delta * 10) / 10 }));
+    return d ? itemChangeRows(d) : [];
   });
 
   /** Portfolio targets per category (D3: the stock, separate from the flows above). */

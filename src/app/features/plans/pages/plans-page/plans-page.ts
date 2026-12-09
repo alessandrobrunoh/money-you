@@ -204,6 +204,8 @@ export class PlansPage {
     };
   });
 
+  protected readonly hasVersions = computed(() => this.plans().length > 0);
+
   protected readonly history = computed(() =>
     this.plans()
       .filter((p) => p.status === 'archived')
@@ -242,6 +244,7 @@ export class PlansPage {
           { value: '/plans/rebalance', label: 'Ribilancia', icon: 'balance' },
         ]
       : []),
+    { value: '/plans/versions', label: 'Versioni del piano', icon: 'history' },
   ]);
 
   protected readonly busy = signal(false);

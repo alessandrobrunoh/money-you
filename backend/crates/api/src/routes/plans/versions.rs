@@ -63,6 +63,13 @@ pub struct PlanListItem {
     pub items_total: Decimal,
     /// Who sent the version for approval (`submittedBy`), with their name.
     pub submitter: Option<PersonRef>,
+    /// Who created the draft (`createdBy`), with their name: the proposer of versions submitted before
+    /// `submittedBy` was tracked.
+    pub creator: Option<PersonRef>,
+    /// When the last holder approved, for versions that went into force (`scheduled`, `active`, `archived`).
+    pub approved_at: Option<DateTime<FixedOffset>>,
+    /// When the last holder rejected it (`rejected`).
+    pub rejected_at: Option<DateTime<FixedOffset>>,
     /// The holders' signatures at a glance, so the list needs no detail call per version.
     pub approvals: ApprovalsSummary,
 }
@@ -325,8 +332,13 @@ pub(super) async fn list(
             approvals.entry(a.plan_version_id).or_default().push(a);
         }
     }
-    let person_ids: HashSet<Uuid> =
-        approvals.values().flatten().map(|a| a.person_id).chain(plans.iter().filter_map(|p| p.submitted_by)).collect();
+    let person_ids: HashSet<Uuid> = approvals
+        .values()
+        .flatten()
+        .map(|a| a.person_id)
+        .chain(plans.iter().filter_map(|p| p.submitted_by))
+        .chain(plans.iter().filter_map(|p| p.created_by))
+        .collect();
     let people = persons_by_id(&state.db, person_ids.into_iter().collect()).await?;
     let person = |id: Uuid| people.get(&id).map(PersonRef::from);
     Ok(Json(
@@ -341,11 +353,17 @@ pub(super) async fn list(
                 let awaiting_me = p.status == "pending_approval"
                     && ctx.can(Permission::PlanApprove)
                     && signs.iter().any(|a| a.person_id == ctx.person_id() && a.decision == "pending");
+                let last =
+                    |decision: &str| signs.iter().filter(|a| a.decision == decision).filter_map(|a| a.decided_at).max();
+                let in_force = matches!(p.status.as_str(), "scheduled" | "active" | "archived");
                 PlanListItem {
                     plan: p.into(),
                     item_count: own.len(),
                     items_total: own.iter().map(|i| resolved_amount(i.pct, i.amount, p.monthly_amount)).sum(),
                     submitter: p.submitted_by.and_then(person),
+                    creator: p.created_by.and_then(person),
+                    approved_at: if in_force { last("approved") } else { None },
+                    rejected_at: if p.status == "rejected" { last("rejected") } else { None },
                     approvals: ApprovalsSummary {
                         approved: with("approved"),
                         pending: with("pending"),

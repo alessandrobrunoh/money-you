@@ -1,0 +1,138 @@
+<mu-top-app-bar [title]="title()" backLink="/plans/versions" />
+
+<mu-page>
+  @if (loadError(); as err) {
+    <mu-error-state
+      [error]="err"
+      title="Versione non disponibile"
+      notFoundTitle="Versione non trovata"
+      notFoundText="Questa versione del piano non esiste più o non è di questo conto."
+      backLink="/plans/versions"
+      backLabel="Torna alle versioni"
+      (retry)="reload()"
+    />
+  }
+
+  @if (plan(); as p) {
+    <mu-card [radius]="32" [padding]="20" [gap]="12">
+      <div class="head">
+        @if (status(); as s) {
+          <mu-badge [tone]="s.tone" [icon]="s.icon">{{ s.label }}</mu-badge>
+        }
+        <span class="mu-label-l read-only">Sola lettura</span>
+      </div>
+      <h2 class="mu-title-l name">{{ p.name }}</h2>
+      @if (p.note) {
+        <p class="note">{{ p.note }}</p>
+      }
+      <div class="facts">
+        @for (f of facts(); track f.label) {
+          <mu-key-value size="s" [label]="f.label" [value]="f.value" />
+        }
+      </div>
+    </mu-card>
+
+    <mu-section-header title="Versamenti mensili" subtitle="Dove andavano ogni mese i soldi messi da parte" [count]="items().length" />
+    @if (items().length) {
+      <mu-list>
+        @for (item of items(); track item.id) {
+          <mu-list-item [headline]="item.name" [supporting]="item.detail" [value]="item.amount | euro" [valueSub]="item.pct">
+            <span leading class="bar" [style.background]="item.color" aria-hidden="true"></span>
+          </mu-list-item>
+        }
+      </mu-list>
+    } @else {
+      <mu-callout tone="secondary" variant="plain" icon="info">Nessuna voce in questa versione.</mu-callout>
+    }
+
+    @if (targets().length) {
+      <mu-section-header title="Target del patrimonio" subtitle="Come dividere tutto quello che hai investito" />
+      <mu-list>
+        @for (t of targets(); track t.id) {
+          <mu-list-item [headline]="t.label" headlineStyle="dense" [value]="t.pct" valueSize="s">
+            <span leading class="dot" [style.background]="t.color" aria-hidden="true"></span>
+          </mu-list-item>
+        }
+      </mu-list>
+    }
+
+    @if (previous(); as prev) {
+      <mu-section-header [title]="diffTitle()" [subtitle]="prev.name" [action]="'Apri v' + prev.number" [actionLink]="'/plans/versions/' + prev.id" />
+      @if (monthlyChange(); as m) {
+        <mu-callout tone="secondary" variant="plain" icon="savings">{{ m }}</mu-callout>
+      }
+      @if (unchanged()) {
+        <mu-callout tone="secondary" variant="plain" icon="info">Stesse voci e stessi target della versione precedente.</mu-callout>
+      }
+      <!-- A different split is a choice, not a gain or a loss: the deltas stay neutral (tone rule). -->
+      @if (changes().length) {
+        <mu-list>
+          @for (c of changes(); track c.label) {
+            <mu-list-item [headline]="c.label" headlineStyle="dense" [value]="c.pct | pct: { decimals: c.pct % 1 ? 1 : 0 }" valueSize="s">
+              <mu-badge trailing tone="neutral" class="delta" [attr.aria-label]="(c.delta | num: { signed: true, decimals: c.delta % 1 ? 1 : 0 }) + ' punti'">
+                {{ c.delta | num: { signed: true, decimals: c.delta % 1 ? 1 : 0 } }}
+              </mu-badge>
+            </mu-list-item>
+          }
+        </mu-list>
+      }
+      @if (targetChanges().length) {
+        <mu-list>
+          @for (t of targetChanges(); track t.label) {
+            <mu-list-item [headline]="'Target ' + t.label" headlineStyle="dense" [value]="t.pct | pct: { decimals: t.pct % 1 ? 1 : 0 }" valueSize="s">
+              <mu-badge trailing tone="neutral" class="delta" [attr.aria-label]="(t.delta | num: { signed: true, decimals: t.delta % 1 ? 1 : 0 }) + ' punti'">
+                {{ t.delta | num: { signed: true, decimals: t.delta % 1 ? 1 : 0 } }}
+              </mu-badge>
+            </mu-list-item>
+          }
+        </mu-list>
+      }
+    } @else if (p.number === 1) {
+      <mu-section-header title="Prima versione" />
+      <mu-callout tone="secondary" variant="plain" icon="info">È la prima versione del piano: non c'è niente da confrontare.</mu-callout>
+    }
+
+    @if (approvals().length) {
+      <mu-section-header title="Approvazioni" />
+      <mu-list>
+        @for (a of approvals(); track a.id) {
+          <mu-list-item [headline]="a.name" [supporting]="a.note">
+            <mu-list-icon leading [icon]="a.icon" [tone]="a.tone" />
+          </mu-list-item>
+        }
+      </mu-list>
+    }
+  }
+</mu-page>
+
+@if (plan(); as p) {
+  @if (action(); as act) {
+    <mu-bottom-actions>
+      @if (error(); as err) {
+        <mu-callout tone="error" variant="plain" icon="error">{{ err }}</mu-callout>
+      }
+      @switch (act) {
+        @case ('continue') {
+          <a mu-button size="l" full icon="edit" routerLink="/plans/new" [queryParams]="{ id: p.id }" [state]="wizard">Continua la bozza</a>
+        }
+        @case ('review') {
+          <a mu-button size="l" full icon="rate_review" routerLink="/plans/approve" [queryParams]="{ id: p.id }">Rivedi e approva</a>
+        }
+        @case ('restore') {
+          <button
+            mu-button="tonal"
+            size="l"
+            full
+            type="button"
+            icon="restore"
+            [disabled]="busy()"
+            (click)="restore()"
+          >
+            {{ restoreLabel() }}
+          </button>
+          <p class="mu-body-s hint">Crea una nuova bozza con queste voci e questi target: entra in vigore solo dopo l'approvazione.</p>
+        }
+      }
+    </mu-bottom-actions>
+  }
+}

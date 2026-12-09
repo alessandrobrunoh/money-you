@@ -49,13 +49,22 @@ export function planDetailResource(planId: () => string | null | undefined) {
   });
 }
 
-/** Changes of a version against the active one. */
-export function planDiffResource(planId: () => string | null | undefined) {
+/**
+ * Changes of a version against another one: the active one by default, or `against()` when given (the version
+ * history compares each version with the one before it).
+ */
+export function planDiffResource(
+  planId: () => string | null | undefined,
+  against?: () => string | null | undefined,
+) {
   const account = accountId();
   return httpResource<PlanDiffDto>(() => {
     const a = account();
     const id = planId();
-    return a && id ? api(`/accounts/${a}/plans/${id}/diff`) : undefined;
+    if (!a || !id) return undefined;
+    if (!against) return api(`/accounts/${a}/plans/${id}/diff`);
+    const other = against();
+    return other ? api(`/accounts/${a}/plans/${id}/diff?against=${other}`) : undefined;
   });
 }
 

@@ -49,6 +49,12 @@ export interface PlanListItemDto extends PlanSummaryDto {
   itemsTotal: number;
   /** Who sent the version for approval, with their name. */
   submitter: PlanPersonRefDto | null;
+  /** Who created the draft, with their name (the proposer of versions submitted before `submittedBy` existed). */
+  creator: PlanPersonRefDto | null;
+  /** When the last holder approved, for versions that went into force (scheduled, active, archived). */
+  approvedAt: string | null;
+  /** When the version was rejected. */
+  rejectedAt: string | null;
   approvals: PlanApprovalsSummaryDto;
 }
 
