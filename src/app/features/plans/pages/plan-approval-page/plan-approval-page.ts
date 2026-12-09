@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal, viewChild } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { SessionService } from '../../../../core/auth/session';
 import { PortfolioStore } from '../../../../core/data/portfolio-store';
 import { NumberPipe, PercentPipe, formatEuro } from '../../../../shared/format';
@@ -42,7 +42,6 @@ const APPROVER_LOOK = [
 @Component({
   selector: 'mu-plan-approval-page',
   imports: [
-    RouterLink,
     NumberPipe,
     PercentPipe,
     Avatar,
@@ -66,7 +65,7 @@ const APPROVER_LOOK = [
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PlanApprovalPage {
-  private readonly router = inject(Router);
+  protected readonly nav = inject(NavigationHistory);
   /** "Passo 2 di 2" only when the builder sent us here; not from "Rivedi e approva" or for the second approver. */
   protected readonly inWizard = injectInWizard('plan');
   protected readonly wizard = wizardState('plan');
@@ -259,7 +258,7 @@ export class PlanApprovalPage {
         return;
       }
       if (result.status === 'active') this.portfolio.reload();
-      void this.router.navigateByUrl('/plans');
+      this.nav.finish('/plans');
     } catch (err) {
       this.error.set(errorMessage(err));
     } finally {

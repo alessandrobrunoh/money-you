@@ -15,6 +15,17 @@
   color: var(--mu-on-surface-variant);
 }
 
+.intro {
+  margin: 0;
+}
+
+.file-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .preview {
   flex: 1 1 0;
   min-width: 0;
@@ -45,7 +56,6 @@
 /* full warning container (list-item tone="warning" is the 60% soft variant) */
 .low {
   --mu-list-bg: var(--mu-warning-container);
-  cursor: pointer;
 }
 
 /* rows that can't be saved (not in the catalog, already imported) */

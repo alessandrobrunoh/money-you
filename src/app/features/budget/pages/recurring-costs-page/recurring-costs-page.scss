@@ -1,3 +1,5 @@
+@use '../../../../shared/ui/state-layer/state-layer' as sl;
+
 :host {
   display: flex;
   flex-direction: column;
@@ -7,6 +9,32 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+/* Editable rows: a stretched link/button under the content for the row tap, the ⋮ button above it. */
+mu-list-item.row {
+  position: relative;
+  isolation: isolate;
+}
+.row-hit {
+  @include sl.button-reset;
+  @include sl.state-layer;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  color: var(--mu-on-surface);
+  -webkit-tap-highlight-color: transparent;
+
+  &:focus-visible {
+    outline: 3px solid var(--mu-primary);
+    outline-offset: -3px;
+  }
+}
+.row-more {
+  position: relative;
+  z-index: 1;
+  margin-inline-end: -8px;
 }
 
 .card-title {

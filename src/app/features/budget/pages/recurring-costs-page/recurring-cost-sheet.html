@@ -71,9 +71,7 @@
 
   <ng-container actions>
     @if (isEdit()) {
-      <button mu-button="text" class="danger" [disabled]="busy()" (click)="remove()">
-        {{ confirmDelete() ? 'Conferma eliminazione' : 'Elimina' }}
-      </button>
+      <button mu-button="text" class="danger" icon="delete" [disabled]="busy()" (click)="remove()">Elimina</button>
     }
     <button mu-button="text" (click)="open.set(false)">Annulla</button>
     <button mu-button size="m" [disabled]="busy()" (click)="save()">Salva</button>

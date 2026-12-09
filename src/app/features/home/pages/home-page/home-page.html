@@ -21,9 +21,11 @@
   <mu-profile-menu />
 </mu-top-app-bar>
 
-<mu-page fab>
+<mu-page fab class="home-layout">
   <h1 class="greeting">{{ greeting() }}</h1>
 
+  <!-- Two columns from 1000px (home-page.scss); below, the wrappers vanish (display: contents). -->
+  <div class="column">
   <mu-wealth-hero
     [total]="portfolio.totalValue()"
     [month]="portfolio.month()"
@@ -64,7 +66,9 @@
       </mu-media>
     </a>
   }
+  </div>
 
+  <div class="column">
   <mu-section-header title="Allocazione" action="Vedi tutto" actionLink="/home/categories" />
   <mu-allocation-card
     [categories]="portfolio.categories()"
@@ -87,6 +91,7 @@
   />
 
   <mu-quick-links [links]="quickLinks" />
+  </div>
 </mu-page>
 
 @if (session.can('portfolio.write')) {

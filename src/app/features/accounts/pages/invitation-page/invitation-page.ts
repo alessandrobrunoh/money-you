@@ -122,7 +122,7 @@ export class InvitationPage {
       // Switching also moves the active household, so the reloaded profile lists the account just joined.
       await this.session.switchAccount(account.id);
       this.household.reload();
-      await this.router.navigateByUrl('/home');
+      await this.router.navigateByUrl('/home', { replaceUrl: true });
     } catch (err) {
       this.fail(err);
     } finally {

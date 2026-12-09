@@ -9,7 +9,9 @@ import {
   ExpenseInput,
   LoanDetailDto,
   LoanDto,
+  LoanInput,
   LoanScheduleDto,
+  LoanUpdate,
   RecurringCostDto,
   RecurringCostInput,
   TaxReportDto,
@@ -176,11 +178,79 @@ export class BudgetApi {
     this.budgetRes.reload();
   }
 
+  /**
+   * Deletes a recurring cost and returns a function that puts it back (`POST` with the same fields: the API has no
+   * restore, so the copy gets a new id). Loan instalments are removed with their loan ({@link deleteLoan}).
+   */
+  async deleteRecurringWithUndo(cost: RecurringCostDto): Promise<() => Promise<void>> {
+    await this.deleteRecurring(cost.id);
+    return () => this.createRecurring(recurringInputOf(cost));
+  }
+
+  // ---------- loans ----------
+
+  /** Edits a loan's contract terms; the linked recurring cost follows instalment and due day on the server. */
+  async updateLoan(loanId: string, input: LoanUpdate): Promise<LoanDto> {
+    const id = this.requireAccount();
+    const updated = await this.client.patch<LoanDto>(`/accounts/${id}/loans/${loanId}`, input);
+    this.reloadLoans();
+    return updated;
+  }
+
+  /**
+   * Deletes a loan; the server deletes its linked recurring cost with it (`ON DELETE CASCADE`). Returns a function
+   * that records the loan again with the same terms and, if it had one, the same fixed cost (new ids: the API has no
+   * restore).
+   */
+  async deleteLoan(loan: LoanDto): Promise<() => Promise<void>> {
+    const id = this.requireAccount();
+    const cost = loan.recurringCostId ? this.recurring().find((c) => c.id === loan.recurringCostId) : undefined;
+    await this.client.delete(`/accounts/${id}/loans/${loan.id}`);
+    this.reloadLoans();
+    return async () => {
+      const created = await this.client.post<LoanDto>(`/accounts/${id}/loans`, {
+        title: loan.title,
+        lender: loan.lender,
+        principal: loan.principal,
+        tanPct: loan.tanPct,
+        taegPct: loan.taegPct,
+        instalments: loan.instalments,
+        instalmentAmount: loan.instalmentAmount,
+        firstDueDate: loan.firstDueDate,
+        createRecurringCost: !!loan.recurringCostId,
+      } satisfies LoanInput);
+      // The server creates the cost with defaults: put back what the person had changed on it.
+      if (cost && created.recurringCostId) {
+        const { label, isEstimate, investmentRelated, active } = cost;
+        await this.client.patch(`/accounts/${id}/recurring-costs/${created.recurringCostId}`, {
+          label,
+          isEstimate,
+          investmentRelated,
+          active,
+        });
+      }
+      this.reloadLoans();
+    };
+  }
+
+  /** Loans feed the recurring costs (their instalment) and so the month's fixed costs. */
+  private reloadLoans(): void {
+    if (this.wanted.loans()) this.loansRes.reload();
+    if (this.wanted.recurring()) this.recurringRes.reload();
+    this.budgetRes.reload();
+  }
+
   private requireAccount(): string {
     const id = this.accountId();
     if (!id) throw new Error('Nessun conto attivo');
     return id;
   }
+}
+
+/** The editable fields of a recurring cost, to save it again. */
+export function recurringInputOf(c: RecurringCostDto): RecurringCostInput {
+  const { costGroup, label, amount, frequency, dueMonths, dueDay, isEstimate, investmentRelated, active } = c;
+  return { costGroup, label, amount, frequency, dueMonths, dueDay, isEstimate, investmentRelated, active };
 }
 
 /**

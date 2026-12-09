@@ -1,7 +1,6 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, linkedSignal, signal } from '@angular/core';
-import { Router } from '@angular/router';
-import { ApiError, errorMessage } from '../../../../core/api/api-error';
-import { CategoriesStore } from '../../../../core/data/categories-store';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
+import { errorMessage } from '../../../../core/api/api-error';
 import { HoldingDto } from '../../../../core/data/portfolio.models';
 import { ProgressRing } from '../../../../shared/charts';
 import { formatEuro } from '../../../../shared/format';
@@ -11,7 +10,6 @@ import { BottomSheet } from '../../../../shared/ui/bottom-sheet/bottom-sheet';
 import { Button } from '../../../../shared/ui/button/button';
 import { Callout } from '../../../../shared/ui/callout/callout';
 import { Card } from '../../../../shared/ui/card/card';
-import { CategorySheet } from '../../../../shared/ui/category-sheet/category-sheet';
 import { Checkbox } from '../../../../shared/ui/checkbox/checkbox';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
@@ -21,51 +19,48 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
 import { PlatformAvatar } from '../../components/platform-avatar/platform-avatar';
-import { CONFIDENCE_THRESHOLD, SAMPLE_FILE, SAMPLE_ROWS, SampleRow } from '../../data/ai-import.fallback';
-import { isoDay, shortDate } from '../../data/dates';
+import { shortDate } from '../../data/dates';
 import { formatQty } from '../../data/holdings';
 import { parseItNumber, toFieldText } from '../../data/parse-number';
 import { platformMark } from '../../data/platforms';
 import { PositionsApi } from '../../data/positions-api';
-import { CsvRowRaw, ImportDto, ImportRowInput, TxKind } from '../../data/positions.dto';
+import { CsvRowRaw, ImportDto, TxKind } from '../../data/positions.dto';
 
 interface ReviewRow {
   id: string;
   name: string;
   unit: string;
-  /** Quantity read from the screenshot or the file. */
+  /** Quantity read from the file. */
   quantity: number;
-  /** Quantity currently stored for the position. */
-  previousQuantity: number;
-  /** Value read from the screenshot, or the amount of the CSV operation. */
+  /** Amount of the operation. */
   value: number;
-  /** Value currently stored for the position. */
-  previousValue: number;
   /** Effect on the platform total once saved. */
   change: number;
-  /** Recognition confidence 0–100. */
+  /** Recognition confidence 0–100 (the server's). */
   confidence: number;
   /** The quantity must be checked by hand before the row can be saved. */
   review: boolean;
   /** Why the row can't be saved at all (not in the catalog, already imported); `null` when it can. */
   blocked: string | null;
-  /** Matching open position on the platform. */
-  holdingId: string | null;
   included: boolean;
   /** Quantity confirmed by hand. */
   corrected: boolean;
-  /** CSV only: operation and date, e.g. "Acquisto · 3 nov". */
-  operation?: string;
-  /** CSV only: 1-based line in the file. */
+  /** Operation and date, e.g. "Acquisto · 3 nov". */
+  operation: string;
+  /** 1-based line in the file. */
   line?: number;
 }
 
-const EPSILON = 1e-9;
 /** Largest file `POST /imports/csv` accepts. */
 const MAX_CSV_BYTES = 2 * 1024 * 1024;
+/** File name recorded for pasted text. */
+const PASTED_NAME = 'Testo incollato';
+/** Menu value of "no platform". */
+const NO_PLATFORM = '';
 
 const TX_LABEL: Partial<Record<TxKind, string>> = {
   buy: 'Acquisto',
@@ -81,38 +76,12 @@ const TX_LABEL: Partial<Record<TxKind, string>> = {
 };
 /** Operations that need a quantity (a security changes size). */
 const TRADES: readonly TxKind[] = ['buy', 'pac', 'sell', 'gift'];
-/** Menu value of "Nuova categoria…". */
-const NEW_CATEGORY = '__new__';
 
 /** Sign of an operation on the platform total. */
 const SIGN: Partial<Record<TxKind, number>> = { buy: 1, pac: 1, gift: 1, deposit: 1, sell: -1, withdrawal: -1, fee: -1, tax: -1 };
 
 function round2(v: number): number {
   return Math.round(v * 100) / 100;
-}
-
-function toRow(s: SampleRow, holding: HoldingDto | undefined): ReviewRow {
-  const previousQuantity = holding?.quantity ?? 0;
-  const quantity = holding ? previousQuantity + s.delta : s.quantity;
-  const price = holding?.price ?? holding?.avgPrice ?? s.price;
-  const value = round2(quantity * price);
-  const previousValue = holding?.value ?? 0;
-  return {
-    id: s.ticker,
-    name: holding?.name ?? s.name,
-    unit: s.ticker,
-    quantity,
-    previousQuantity,
-    value,
-    previousValue,
-    change: value - previousValue,
-    confidence: s.confidence,
-    review: s.confidence < CONFIDENCE_THRESHOLD,
-    blocked: null,
-    holdingId: holding?.id ?? null,
-    included: s.confidence >= CONFIDENCE_THRESHOLD,
-    corrected: false,
-  };
 }
 
 function csvRow(row: ImportDto['rows'][number], holdings: HoldingDto[]): ReviewRow {
@@ -122,8 +91,7 @@ function csvRow(row: ImportDto['rows'][number], holdings: HoldingDto[]): ReviewR
   const holding = p.instrumentId ? holdings.find((h) => h.instrument?.id === p.instrumentId) : undefined;
   const quantity = p.quantity ?? 0;
   const value = round2(p.amount ?? quantity * (p.unitPrice ?? 0));
-  const blocked =
-    raw.matchedBy === 'none' || !p.instrumentId ? 'non nel catalogo' : raw.duplicate ? 'già importata' : null;
+  const blocked = raw.matchedBy === 'none' || !p.instrumentId ? 'non nel catalogo' : raw.duplicate ? 'già importata' : null;
   // The server asks for a quantity on rows under its threshold; trades read without one need it too.
   const review = !blocked && (row.needsReview || (TRADES.includes(kind) && !(quantity > 0)));
   const operation = [TX_LABEL[kind] ?? kind, p.tradeDate ? shortDate(p.tradeDate) : null].filter(Boolean).join(' · ');
@@ -132,14 +100,11 @@ function csvRow(row: ImportDto['rows'][number], holdings: HoldingDto[]): ReviewR
     name: p.name ?? holding?.name ?? `Riga ${raw.line ?? ''}`.trim(),
     unit: holding?.instrument?.ticker ?? 'quote',
     quantity,
-    previousQuantity: 0,
     value,
-    previousValue: 0,
     change: (SIGN[kind] ?? 0) * value,
     confidence: Math.round(row.confidence * 100),
     review,
     blocked,
-    holdingId: holding?.id ?? null,
     included: !blocked && !review,
     corrected: false,
     operation,
@@ -148,9 +113,14 @@ function csvRow(row: ImportDto['rows'][number], holdings: HoldingDto[]): ReviewR
 }
 
 /**
- * 3.7 Importa — review what was read before saving it. A CSV export is parsed by the server
- * (`POST /imports/csv`) and confirmed row by row; screenshots still use the local sample reader (see
- * `ai-import.fallback.ts`).
+ * 3.7 Importa — operations from a bank or broker export, on the active account. Three steps on one screen:
+ * 1. choose the platform and the source (a CSV file, or its text pasted);
+ * 2. the server parses it (`POST /imports/csv`) into a pending import: review the rows, fix unclear quantities,
+ *    untick what you don't want;
+ * 3. confirm (`/imports/{id}/confirm`) or discard (`/imports/{id}/reject`, also when leaving the screen).
+ *
+ * Screenshots are listed but not offered: the API has no endpoint that reads an image yet (`POST /imports` only takes
+ * rows already parsed by the client), and the screen never shows invented rows.
  */
 @Component({
   selector: 'mu-ai-import-page',
@@ -174,64 +144,76 @@ function csvRow(row: ImportDto['rows'][number], holdings: HoldingDto[]): ReviewR
     BottomSheet,
     TextField,
     Menu,
-    CategorySheet,
   ],
   templateUrl: './ai-import-page.html',
   styleUrl: './ai-import-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AiImportPage {
-  private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly positions = inject(PositionsApi);
-  private readonly categories = inject(CategoriesStore);
+  private readonly snackbar = inject(Snackbar);
 
-  /** `?platform=<id>`: the platform a CSV is imported to (from 3.1 Collegamenti). */
-  readonly platformId = input<string | undefined>(undefined, { alias: 'platform' });
+  /** `?platform=<id>`: the platform the operations go to (from 3.1 Collegamenti or a new platform). */
+  readonly platformParam = input<string | undefined>(undefined, { alias: 'platform' });
 
-  protected readonly threshold = CONFIDENCE_THRESHOLD;
   protected readonly canWrite = this.positions.canWrite;
 
-  /** The pending CSV import under review; `null` while showing the screenshot reader. */
-  protected readonly csv = signal<ImportDto | null>(null);
-  protected readonly isCsv = computed(() => this.csv() !== null);
-  protected readonly title = computed(() => (this.isCsv() ? 'Importa da CSV' : 'Importa da screenshot'));
-  protected readonly fileName = computed(() => this.csv()?.fileName ?? SAMPLE_FILE.name);
+  /* ───────── step 1: platform and source ───────── */
+
+  /** Chosen platform id (`''` = none); starts from `?platform=`. */
+  protected readonly platformId = linkedSignal(() => this.platformParam() ?? NO_PLATFORM);
+
+  /** Platforms this account already uses (connections, positions) first, then the rest of the catalogue. */
+  protected readonly platformItems = computed<MenuItem<string>[]>(() => {
+    const used = new Set<string>([
+      ...this.positions.activeConnections().map((c) => c.platformId),
+      ...this.positions.holdings().flatMap((h) => (h.platform ? [h.platform.id] : [])),
+    ]);
+    const all = [...this.positions.platforms()].sort(
+      (a, b) => Number(used.has(b.id)) - Number(used.has(a.id)) || a.name.localeCompare(b.name, 'it'),
+    );
+    return [
+      { value: NO_PLATFORM, label: 'Nessuna piattaforma' },
+      ...all.map((p) => ({ value: p.id, label: p.name, meta: used.has(p.id) ? 'in uso' : undefined })),
+    ];
+  });
 
   protected readonly platform = computed(() => {
-    const platforms = this.positions.platforms();
-    if (!this.isCsv()) return platforms.find((p) => p.slug === SAMPLE_FILE.platformSlug) ?? null;
-    const id = this.csv()?.platformId;
-    return id ? (platforms.find((p) => p.id === id) ?? null) : null;
+    const id = this.csv()?.platformId ?? this.platformId();
+    return id ? (this.positions.platforms().find((p) => p.id === id) ?? null) : null;
   });
-  protected readonly platformName = computed(
-    () => this.platform()?.name ?? (this.isCsv() ? 'Senza piattaforma' : 'Kraken'),
+  protected readonly platformName = computed(() => this.platform()?.name ?? 'Nessuna piattaforma');
+  protected readonly mark = computed(() =>
+    platformMark(this.platform() ?? { slug: 'csv', initials: '?', color: 'primary' }, true),
   );
-  protected readonly mark = computed(() => {
-    const fallback = this.isCsv()
-      ? { slug: 'csv', initials: '?', color: 'primary' }
-      : { slug: SAMPLE_FILE.platformSlug, initials: 'K', color: 'tertiary' };
-    return platformMark(this.platform() ?? fallback, true);
-  });
 
-  /** Open positions on the platform the rows go to (positions without a platform for a CSV without one). */
+  /** Pasted text sheet. */
+  protected readonly pasteOpen = signal(false);
+  protected readonly pasted = signal('');
+  protected readonly pasteError = signal('');
+
+  /* ───────── step 2: review ───────── */
+
+  /** The pending import under review; `null` on the start step. */
+  protected readonly csv = signal<ImportDto | null>(null);
+  protected readonly step = computed(() => (this.csv() ? 'review' : 'start'));
+
+  /** Open positions on the platform the rows go to (positions without a platform when none is chosen). */
   private readonly platformHoldings = computed(() => {
     const id = this.platform()?.id ?? null;
-    if (!id && !this.isCsv()) return [];
     return this.positions.holdings().filter((h) => !h.closedAt && (h.platform?.id ?? null) === id);
   });
 
-  protected readonly rows = linkedSignal<ReviewRow[]>(() => this.readRows());
-
-  private readRows(): ReviewRow[] {
-    const held = this.platformHoldings();
+  protected readonly rows = linkedSignal<ReviewRow[]>(() => {
     const batch = this.csv();
-    if (batch) return batch.rows.map((r) => csvRow(r, held));
-    return SAMPLE_ROWS.map((s) => toRow(s, held.find((h) => h.instrument?.ticker === s.ticker)));
-  }
+    return batch ? batch.rows.map((r) => csvRow(r, this.platformHoldings())) : [];
+  });
 
+  protected readonly fileName = computed(() => this.csv()?.fileName ?? '');
   protected readonly badge = computed(() => {
     const n = this.rows().length;
-    return this.isCsv() ? `${this.platformName()} · ${n} ${n === 1 ? 'operazione' : 'operazioni'}` : `${this.platformName()} · ${n} asset`;
+    return `${n} ${n === 1 ? 'operazione letta' : 'operazioni lette'}`;
   });
 
   /** What the server understood of the file. */
@@ -251,58 +233,26 @@ export class AiImportPage {
 
   protected readonly selectedCount = computed(() => this.rows().filter((r) => r.included).length);
 
-  /* ───────── category of the positions the screenshot creates ───────── */
-
-  /** Screenshot rows that open a new position (a CSV import cannot choose it: the server uses the instrument's). */
-  protected readonly newPositions = computed(() =>
-    this.isCsv() ? 0 : this.rows().filter((r) => r.included && !r.holdingId && !r.blocked).length,
-  );
-  /** `''` = the instrument's default category. */
-  protected readonly newCategoryId = signal('');
-  protected readonly newCategoryItems = computed<MenuItem<string>[]>(() => [
-    { value: '', label: 'Automatica', meta: 'Quella dello strumento' },
-    ...this.categories.categories().map((c) => ({ value: c.id, label: c.label })),
-    { value: NEW_CATEGORY, label: 'Nuova categoria…', icon: 'add' },
-  ]);
-  protected readonly newCategoryLabel = computed(
-    () => this.categories.categories().find((c) => c.id === this.newCategoryId())?.label ?? 'Automatica, dallo strumento',
-  );
-  protected readonly categorySheetOpen = signal(false);
-
-  protected pickNewCategory(value: string): void {
-    if (value === NEW_CATEGORY) this.categorySheetOpen.set(true);
-    else this.newCategoryId.set(value);
-  }
-
   protected readonly saveLabel = computed(() => {
     const n = this.selectedCount();
-    if (this.isCsv()) return n === 1 ? 'Salva 1 operazione' : `Salva ${n} operazioni`;
-    return n === 1 ? 'Salva 1 posizione' : `Salva ${n} posizioni`;
+    if (this.saving()) return 'Salvataggio…';
+    return n === 1 ? 'Salva 1 operazione' : `Salva ${n} operazioni`;
   });
 
   /** Platform total before the import. */
   protected readonly previousTotal = computed(() => round2(this.platformHoldings().reduce((t, h) => t + h.value, 0)));
   /** Platform total once the selected rows are saved (estimate). */
-  protected readonly newTotal = computed(() =>
-    this.rows().reduce((t, r) => (r.included ? t + r.change : t), this.previousTotal()),
-  );
+  protected readonly newTotal = computed(() => this.rows().reduce((t, r) => (r.included ? t + r.change : t), this.previousTotal()));
   protected readonly totalChange = computed(
     () => `${formatEuro(this.previousTotal(), { decimals: 2 })} → ${formatEuro(this.newTotal(), { decimals: 2 })}`,
   );
   protected readonly totalDelta = computed(() => this.newTotal() - this.previousTotal());
   protected readonly totalDeltaText = computed(() => formatEuro(this.totalDelta(), { decimals: 2, signed: true }));
 
-  /** Last data refresh of the platform's connection. */
-  protected readonly lastUpdate = computed(() => {
-    const id = this.platform()?.id;
-    const at = this.positions.connections().find((c) => c.platformId === id && c.lastSyncAt)?.lastSyncAt;
-    return at ? shortDate(at) : 'mai';
-  });
-
   protected readonly warningText = computed(() => {
     const names = this.needsCheck().map((r) => r.name);
     const subject = names.length === 1 ? `${names[0]} non è chiaro` : `${names.join(' e ')} non sono chiari`;
-    return `${subject} ${this.isCsv() ? 'nel file' : 'nello screenshot'}: tocca la riga per correggere la quantità.`;
+    return `${subject} nel file: tocca la matita per scrivere la quantità giusta.`;
   });
 
   protected readonly blockedText = computed(() => {
@@ -314,19 +264,11 @@ export class AiImportPage {
 
   protected rowCaption(r: ReviewRow): string {
     const qty = `${formatQty(r.quantity)} ${r.unit}`;
-    if (r.operation !== undefined) {
-      const what = r.quantity > 0 ? `${r.operation} · ${qty}` : r.operation;
-      if (r.blocked) return `${what} · ${r.blocked}`;
-      if (this.isLow(r)) return r.quantity > 0 ? `${what}? · da controllare` : `${what} · quantità mancante`;
-      if (r.corrected) return `${what} · corretto a mano`;
-      return what;
-    }
-    if (this.isLow(r)) return `${qty}? · poco leggibile`;
-    if (r.corrected) return `${qty} · corretto a mano`;
-    if (!r.holdingId) return `${qty} · nuova posizione`;
-    const diff = r.quantity - r.previousQuantity;
-    if (Math.abs(diff) < EPSILON) return `${qty} · invariato`;
-    return `${qty} · ${diff > 0 ? '+' : '−'}${formatQty(Math.abs(diff))} ${r.unit}`;
+    const what = r.quantity > 0 ? `${r.operation} · ${qty}` : r.operation;
+    if (r.blocked) return `${what} · ${r.blocked}`;
+    if (this.isLow(r)) return r.quantity > 0 ? `${what}? · da controllare` : `${what} · quantità mancante`;
+    if (r.corrected) return `${what} · corretto a mano`;
+    return what;
   }
 
   protected rowValue(r: ReviewRow): string {
@@ -343,22 +285,15 @@ export class AiImportPage {
   protected readonly draft = signal('');
   protected readonly draftQty = computed(() => parseItNumber(this.draft()));
   protected readonly draftError = computed(() => (this.draft() && !(this.draftQty() > 0) ? 'Quantità non valida' : null));
-  protected readonly draftValue = computed(() => {
-    const r = this.editing();
-    if (!r || !(this.draftQty() > 0)) return 0;
-    return r.quantity > 0 ? (r.value / r.quantity) * this.draftQty() : r.value;
-  });
-  protected readonly draftValueText = computed(() => formatEuro(this.draftValue(), { decimals: 2 }));
+  /** A CSV amount is what was paid: a corrected quantity keeps it, so only the implied price changes. */
   protected readonly sheetText = computed(() => {
     const r = this.editing();
-    if (this.isCsv()) {
-      const where = r?.line ? ` alla riga ${r.line}` : '';
-      return `Nel file la quantità${where} non è chiara. Controlla l'export di ${this.platformName()} e scrivila qui.`;
-    }
-    return `Nello screenshot la quantità non si legge bene. Controlla sull'app di ${this.platformName()} e scrivila qui.`;
+    const where = r?.line ? ` alla riga ${r.line}` : '';
+    return `Nel file la quantità${where} non è chiara. Controlla l'export di ${this.platformName()} e scrivila qui: l'importo resta ${formatEuro(r?.value ?? 0, { decimals: 2 })}.`;
   });
 
   protected edit(r: ReviewRow): void {
+    if (r.blocked) return;
     this.editing.set(r);
     const decimals = (formatQty(r.quantity).split(',')[1] ?? '').length;
     this.draft.set(r.quantity > 0 ? toFieldText(r.quantity, Math.max(1, decimals)) : '');
@@ -369,26 +304,35 @@ export class AiImportPage {
     const r = this.editing();
     const qty = this.draftQty();
     if (!r || !(qty > 0)) return;
-    // A CSV amount is what was paid: a corrected quantity keeps it when no price was read.
-    const value = round2(this.draftValue());
-    const change = r.operation !== undefined ? Math.sign(r.change) * value : value - r.previousValue;
-    this.rows.update((rows) =>
-      rows.map((x) => (x.id === r.id ? { ...x, quantity: qty, value, change, corrected: true, included: true } : x)),
-    );
+    this.rows.update((rows) => rows.map((x) => (x.id === r.id ? { ...x, quantity: qty, corrected: true, included: true } : x)));
     this.sheetOpen.set(false);
   }
 
-  /* ───────── CSV file ───────── */
+  /* ───────── reading ───────── */
   protected readonly reading = signal(false);
-  /** Set once the CSV import is confirmed, so leaving the page doesn't discard it. */
+  protected readonly saving = signal(false);
+  protected readonly error = signal<string | null>(null);
+  /** Set once the import is confirmed, so leaving the page doesn't discard it. */
   private confirmed = false;
 
   constructor() {
-    // Leaving without saving discards the pending CSV import (nothing was recorded).
-    inject(DestroyRef).onDestroy(() => this.discardCsv());
+    // Leaving without saving discards the pending import (nothing was recorded).
+    inject(DestroyRef).onDestroy(() => this.discard());
+    // Another account: what was read belongs to the previous one, start over.
+    let account = this.positions.accountId();
+    effect(() => {
+      const next = this.positions.accountId();
+      if (next === account) return;
+      account = next;
+      untracked(() => {
+        this.csv.set(null);
+        this.error.set(null);
+        this.platformId.set(NO_PLATFORM);
+      });
+    });
   }
 
-  private discardCsv(): void {
+  private discard(): void {
     const batch = this.csv();
     if (batch && !this.confirmed) void this.positions.rejectImport(batch.id).catch(() => undefined);
   }
@@ -402,107 +346,80 @@ export class AiImportPage {
       this.error.set('Il file supera i 2 MB: esporta un periodo più breve.');
       return;
     }
+    if (/\.(png|jpe?g|heic|webp|gif|pdf)$/i.test(file.name)) {
+      this.error.set('Per ora si possono leggere solo file CSV: esporta le operazioni in CSV dalla tua banca o dal broker.');
+      return;
+    }
+    const content = await file.text();
+    const err = await this.read(file.name.slice(0, 200), content);
+    if (err) this.error.set(err);
+  }
+
+  protected async readPasted(): Promise<void> {
+    const text = this.pasted().trim();
+    if (!text) {
+      this.pasteError.set('Incolla le righe dell’export, con la riga dei titoli delle colonne.');
+      return;
+    }
+    this.pasteError.set('');
+    const err = await this.read(PASTED_NAME, text);
+    if (err) this.pasteError.set(err);
+    else {
+      this.pasteOpen.set(false);
+      this.pasted.set('');
+    }
+  }
+
+  /** Sends the text to the server parser; returns an error message, or `null` once the rows are on screen. */
+  private async read(fileName: string, content: string): Promise<string | null> {
+    if (this.reading()) return null;
     this.reading.set(true);
     try {
-      const content = await file.text();
-      const batch = await this.positions.createCsvImport({
-        fileName: file.name.slice(0, 200),
-        platformId: this.platformId() || undefined,
-        content,
-      });
-      this.discardCsv();
+      const batch = await this.positions.createCsvImport({ fileName, platformId: this.platformId() || undefined, content });
+      if (!batch.rows.length) {
+        void this.positions.rejectImport(batch.id).catch(() => undefined);
+        return 'Nel testo non ho trovato operazioni: controlla che ci sia la riga con i titoli delle colonne.';
+      }
+      this.discard();
       this.confirmed = false;
       this.csv.set(batch);
+      return null;
     } catch (err) {
-      this.error.set(errorMessage(err));
+      return errorMessage(err);
     } finally {
       this.reading.set(false);
     }
   }
 
-  /* ───────── actions ───────── */
-  protected readonly saving = signal(false);
-  protected readonly error = signal<string | null>(null);
+  /** Back to step 1: the pending import is discarded. */
+  protected startOver(): void {
+    this.discard();
+    this.csv.set(null);
+    this.error.set(null);
+  }
+
+  /* ───────── step 3: save ───────── */
 
   protected async save(): Promise<void> {
-    if (this.selectedCount() === 0 || this.saving()) return;
+    const batch = this.csv();
+    if (!batch || this.selectedCount() === 0 || this.saving()) return;
     this.saving.set(true);
     this.error.set(null);
     try {
-      const batch = this.csv();
-      if (batch) {
-        await this.confirmCsv(batch);
-      } else {
-        const changed = this.rows().filter((r) => r.included && Math.abs(r.quantity - r.previousQuantity) > EPSILON);
-        if (changed.length) await this.submit(changed);
-      }
-      void this.router.navigate(['/positions']);
+      // Rows checked or corrected by hand carry their quantity; the others are rejected by the server.
+      const selected = this.rows().filter((r) => r.included && !r.blocked);
+      await this.positions.confirmImport(
+        batch.id,
+        selected.map((r) => (r.review || r.corrected ? { id: r.id, quantity: r.quantity } : { id: r.id })),
+      );
+      this.confirmed = true;
+      const n = selected.length;
+      this.snackbar.show(n === 1 ? '1 operazione importata' : `${n} operazioni importate`);
+      this.nav.finish('/positions');
     } catch (err) {
-      this.error.set(err instanceof ApiError ? errorMessage(err) : (err as Error).message);
+      this.error.set(errorMessage(err));
     } finally {
       this.saving.set(false);
-    }
-  }
-
-  /** Saves the selected CSV rows (the others are rejected); checked rows carry the quantity confirmed by hand. */
-  private async confirmCsv(batch: ImportDto): Promise<void> {
-    const selected = this.rows().filter((r) => r.included && !r.blocked);
-    await this.positions.confirmImport(
-      batch.id,
-      selected.map((r) => (r.review || r.corrected ? { id: r.id, quantity: r.quantity } : { id: r.id })),
-    );
-    this.confirmed = true;
-  }
-
-  /**
-   * Screenshot fallback: sends the selected changes as an import (one buy/sell per changed quantity) and confirms
-   * it at once: the review happened on this screen. Unchanged rows need no entry.
-   */
-  private async submit(changed: ReviewRow[]): Promise<void> {
-    const today = isoDay(new Date());
-    const rows: ImportRowInput[] = [];
-    for (const r of changed) {
-      const delta = r.quantity - r.previousQuantity;
-      const qty = Math.abs(delta);
-      const price = r.quantity > 0 ? r.value / r.quantity : 0;
-      const categoryId = this.newCategoryId() || undefined;
-      const target: ImportRowInput['parsed'] = r.holdingId
-        ? { holdingId: r.holdingId }
-        : { instrumentId: (await this.positions.findByTicker(r.unit))?.id, name: r.name, categoryId };
-      if (!target.holdingId && !target.instrumentId) throw new Error(`${r.name} non è nel catalogo strumenti.`);
-      rows.push({
-        raw: { text: `${formatQty(r.quantity)} ${r.unit}`, value: r.value },
-        parsed: {
-          ...target,
-          kind: delta > 0 ? 'buy' : 'sell',
-          tradeDate: today,
-          quantity: qty,
-          unitPrice: Math.round(price * 10_000) / 10_000,
-          amount: Math.round(qty * price * 100) / 100,
-        },
-        confidence: r.confidence / 100,
-      });
-    }
-    const batch = await this.positions.createImport({
-      fileName: SAMPLE_FILE.name,
-      source: 'screenshot_ai',
-      platformId: this.platform()?.id,
-      rows,
-    });
-    // rows come back in the order they were sent; low-confidence ones are confirmed with the checked quantity
-    await this.positions.confirmImport(
-      batch.id,
-      batch.rows.map((row, i) => (row.needsReview ? { id: row.id, quantity: rows[i].parsed.quantity } : { id: row.id })),
-    );
-  }
-
-  /** Fallback reader: any new screenshot is "read" again from scratch with the sample rows. */
-  protected anotherScreenshot(input: HTMLInputElement): void {
-    if (input.files?.length) {
-      this.discardCsv();
-      this.csv.set(null);
-      this.rows.set(this.readRows());
-      input.value = '';
     }
   }
 }

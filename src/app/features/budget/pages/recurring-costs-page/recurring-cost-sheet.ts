@@ -9,6 +9,7 @@ import { ListItem } from '../../../../shared/ui/list/list-item';
 import { MenuItem } from '../../../../shared/ui/menu/menu';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { Select } from '../../../../shared/ui/select/select';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 import { Switch } from '../../../../shared/ui/switch/switch';
 import { TextField } from '../../../../shared/ui/text-field/text-field';
 import { BudgetApi } from '../../data/budget-api';
@@ -37,6 +38,7 @@ const MONTHS = Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: mont
 })
 export class RecurringCostSheet {
   private readonly data = inject(BudgetApi);
+  private readonly snackbar = inject(Snackbar);
 
   readonly open = model(false);
   /** The cost to edit, or `null` for a new one. Read when the sheet opens. */
@@ -58,7 +60,6 @@ export class RecurringCostSheet {
 
   protected readonly busy = signal(false);
   protected readonly error = signal('');
-  protected readonly confirmDelete = signal(false);
   /** Field errors show after the first "Salva", then follow the fields live. */
   private readonly attempted = signal(false);
 
@@ -105,7 +106,6 @@ export class RecurringCostSheet {
     this.investmentRelated.set(c?.investmentRelated ?? false);
     this.active.set(c?.active ?? true);
     this.error.set('');
-    this.confirmDelete.set(false);
     this.attempted.set(false);
   }
 
@@ -129,16 +129,17 @@ export class RecurringCostSheet {
     });
   }
 
+  /** Deletes straight away and offers "Annulla", like the row menu of the list. */
   protected async remove(): Promise<void> {
     const c = this.cost();
-    if (!c) return;
-    if (!this.confirmDelete()) {
-      this.confirmDelete.set(true);
-      return;
-    }
+    if (!c || this.busy()) return;
     await this.run(async () => {
-      await this.data.deleteRecurring(c.id);
+      const restore = await this.data.deleteRecurringWithUndo(c);
       this.open.set(false);
+      this.snackbar.show(`«${c.label}» eliminato`, {
+        action: 'Annulla',
+        onAction: () => void restore().catch(() => this.snackbar.show('Non è stato possibile ripristinare il costo')),
+      });
     });
   }
 

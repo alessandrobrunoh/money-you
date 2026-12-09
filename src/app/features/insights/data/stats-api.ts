@@ -1,12 +1,12 @@
 import { httpResource } from '@angular/common/http';
-import { Injectable, computed, inject, resource } from '@angular/core';
+import { Injectable, computed, inject, resource, signal } from '@angular/core';
 import { ApiClient, api } from '../../../core/api/api-client';
 import { SessionService } from '../../../core/auth/session';
 import { PortfolioStore } from '../../../core/data/portfolio-store';
 import { HistoryDto, HistoryPointDto } from '../../../core/data/portfolio.models';
-import type { BarDatum, BarListItem, HeatTile } from '../../../shared/charts';
-import { formatDay, formatEuro, formatNumber, formatPercent } from '../../../shared/format';
-import { dayMonth, fullDay, monthInitial, monthLong, monthShort, monthsAgo, monthYear } from './dates';
+import type { AxisTick, BarDatum, BarListItem, HeatTile } from '../../../shared/charts';
+import { formatDay, formatEuro, formatMonth, formatNumber, formatPercent } from '../../../shared/format';
+import { fullDay, isoDate, monthInitial, monthLong, monthShort, monthsAgo, monthYear } from './dates';
 import { BudgetMonthDto, MonthlyRunSummaryDto, TaxReportDto, TransactionDto, TransactionPageDto } from './insights.dto';
 import { annualizedPct, maxDrawdown, monthlyReturns, spanDays, twrPct, volatilityPct } from './performance';
 import { STATS_PERIOD_TITLE, StatsKpi, StatsPeriod, StatsPeriodData } from './stats.models';
@@ -16,16 +16,35 @@ const EMPTY_HISTORY: HistoryPointDto[] = [];
 /** "+1,8", "−0,6", "+2,0": always one decimal, so the tiles line up. */
 const heatText = (v: number) => formatNumber(v, { decimals: 1, signed: true });
 
-function axisLabels(points: readonly HistoryPointDto[], period: StatsPeriod): string[] {
-  if (!points.length) return [];
-  const n = Math.min(5, points.length);
-  const picks = Array.from({ length: n }, (_, i) => points[Math.round((i * (points.length - 1)) / Math.max(1, n - 1))]);
+/** Ticks under the chart. Few of them, so they never collide at 360 px. */
+const AXIS_TICKS = 4;
+
+/**
+ * About four x-axis labels evenly spread in time (not in points: the history can skip days), each placed under the
+ * nearest point: "6 nov" for 1M/3M, "mar" within one year, "mar 26" across years, "2024" over long spans.
+ */
+function axisTicks(points: readonly HistoryPointDto[], period: StatsPeriod): AxisTick[] {
+  if (points.length < 2) return points.length ? [{ index: 0, label: formatDay(points[0].day, { year: 'never' }) }] : [];
+  const times = points.map((p) => isoDate(p.day).getTime());
+  const t0 = times[0];
+  const t1 = times[times.length - 1];
+  const sameYear = points[0].day.slice(0, 4) === points[points.length - 1].day.slice(0, 4);
   const longSpan = spanDays(points) > 730;
-  return picks.map((p) => {
-    if (period === '1m') return dayMonth(p.day);
-    if (period === 'tutto') return longSpan ? p.day.slice(0, 4) : `${monthShort(p.day)} ${p.day.slice(2, 4)}`;
-    return monthShort(p.day);
-  });
+  const label = (day: string) => {
+    if (period === '1m' || period === '3m') return formatDay(day, { year: 'never' });
+    if (longSpan) return day.slice(0, 4);
+    return sameYear ? formatMonth(day, { year: 'never' }) : `${formatMonth(day, { year: 'never' })} ${day.slice(2, 4)}`;
+  };
+  const ticks: AxisTick[] = [];
+  for (let k = 0; k < AXIS_TICKS; k++) {
+    const target = t0 + ((t1 - t0) * k) / (AXIS_TICKS - 1);
+    let best = 0;
+    for (let i = 1; i < times.length; i++) if (Math.abs(times[i] - target) < Math.abs(times[best] - target)) best = i;
+    if (ticks.some((t) => t.index === best)) continue;
+    ticks.push({ index: best, label: label(points[best].day) });
+  }
+  // Two ticks with the same text ("2025 · 2025") read as a bug: keep the first of each.
+  return ticks.filter((t, i) => i === 0 || t.label !== ticks[i - 1].label);
 }
 
 function pctText(v: number | null, signed = false): string {
@@ -49,24 +68,42 @@ export class StatsApi {
   private readonly portfolio = inject(PortfolioStore);
   private readonly accountId = computed(() => (this.session.me() ? this.session.activeAccountId() : null));
 
-  private history(range: string) {
+  /**
+   * Ranges fetched so far: the whole history (risk tiles, monthly returns) and the default "1A" at once, the others
+   * the first time their button is chosen ({@link select}).
+   */
+  private readonly wanted = signal<ReadonlySet<StatsPeriod>>(new Set<StatsPeriod>(['1a', 'tutto']));
+
+  private history(period: StatsPeriod, range: string) {
     return httpResource<HistoryDto>(() => {
-      const id = this.accountId();
+      const id = this.wanted().has(period) ? this.accountId() : null;
       return id ? api(`/accounts/${id}/portfolio/history?range=${range}`) : undefined;
     });
   }
 
-  private readonly h1m = this.history('1m');
-  private readonly h3m = this.history('3m');
-  private readonly h1y = this.history('1y');
-  private readonly hAll = this.history('all');
+  private readonly h1m = this.history('1m', '1m');
+  private readonly h3m = this.history('3m', '3m');
+  private readonly hYtd = this.history('ytd', 'ytd');
+  private readonly h1y = this.history('1a', '1y');
+  private readonly hAll = this.history('tutto', 'all');
 
   private readonly byPeriod: Record<StatsPeriod, ReturnType<StatsApi['history']>> = {
     '1m': this.h1m,
     '3m': this.h3m,
+    ytd: this.hYtd,
     '1a': this.h1y,
     tutto: this.hAll,
   };
+
+  /** Starts loading a period's history (once). */
+  select(p: StatsPeriod): void {
+    if (!this.wanted().has(p)) this.wanted.update((s) => new Set([...s, p]));
+  }
+
+  /** Retries a period whose history failed. */
+  reload(p: StatsPeriod): void {
+    this.byPeriod[p].reload();
+  }
 
   private readonly runsRes = httpResource<MonthlyRunSummaryDto[]>(() => {
     const id = this.accountId();
@@ -110,6 +147,7 @@ export class StatsApi {
   private readonly series = computed<Record<StatsPeriod, HistoryPointDto[]>>(() => ({
     '1m': this.points(this.h1m),
     '3m': this.points(this.h3m),
+    ytd: this.points(this.hYtd),
     '1a': this.points(this.h1y),
     tutto: this.points(this.hAll),
   }));
@@ -172,7 +210,10 @@ export class StatsApi {
       paidLine: `Versati nel periodo ${formatEuro(paidIn, { signed: paidIn < 0 })}`,
       value: pts.map((x) => x.totalValue),
       paid: pts.map((x) => x.netContributions),
-      axis: axisLabels(pts, p),
+      ticks: axisTicks(pts, p),
+      days: pts.map((x) => formatDay(x.day, { weekday: true })),
+      loading: !res.hasValue() && !res.error(),
+      error: !!res.error(),
       kpis,
     };
   }
@@ -187,6 +228,7 @@ export class StatsApi {
     const under = runs.filter((r) => r.progress.underPlan);
     const bars: BarDatum[] = runs.map((r) => ({
       label: monthInitial(r.month),
+      tooltip: `${formatMonth(r.month, { month: 'long', year: 'always' })}${under.includes(r) ? ' · sotto il piano' : ''}`,
       value: r.progress.done,
       color: under.includes(r) ? 'var(--mu-tertiary)' : undefined,
     }));
@@ -202,6 +244,7 @@ export class StatsApi {
         : `${done} · ${under.length} ${under.length === 1 ? 'mese' : 'mesi'} sotto il piano: ${names.join(', ')}`;
     return {
       bars,
+      loading: !this.runsRes.hasValue() && !this.runsRes.error(),
       header: `media ${formatEuro(avg)} · piano ${formatEuro(plan)}`,
       note,
       ariaLabel: `Versamenti mensili: ${under.length ? `${names.join(', ')} sotto il piano` : 'tutti in linea'} di ${formatEuro(plan)}`,

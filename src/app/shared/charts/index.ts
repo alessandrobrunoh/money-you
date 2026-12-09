@@ -11,7 +11,7 @@ export { DonutChart } from './donut-chart/donut-chart';
 export { ProgressRing } from './progress-ring/progress-ring';
 export { ProgressBar } from './progress-bar/progress-bar';
 export { SegmentedProgress } from './segmented-progress/segmented-progress';
-export { LineChart, type LineSeries, type ReferenceLine } from './line-chart/line-chart';
+export { LineChart, type AxisTick, type LineSeries, type ReferenceLine } from './line-chart/line-chart';
 export { Sparkline } from './sparkline/sparkline';
 export { BarChart, type BarDatum, type BarSegment } from './bar-chart/bar-chart';
 export { WaterfallChart, type WaterfallStep } from './waterfall-chart/waterfall-chart';

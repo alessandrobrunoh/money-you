@@ -327,8 +327,9 @@ del carosello. Dettaglio in [Fallback e dati locali](#fallback-e-dati-locali).
   | "Telefono rubato? Disconnetti tutto" | Sheet di conferma, poi `revoke-others` e logout di questa sessione: si torna a `/login` |
 
 - **Logica e regole**: la revoca chiude le sessioni sul server (il refresh token non funziona più), ma non cancella ciò
-  che un dispositivo rubato ha già in cache: con i dati sul server la cache del browser contiene solo l'app (le API non
-  sono mai messe in cache dal service worker). Le sessioni si possono revocare da qualunque dispositivo autenticato, non
+  che un dispositivo rubato ha già in cache: oltre all'app c'è la cache offline cifrata delle risposte già viste, che
+  il dispositivo cancella (dati e chiave) alla prima apertura online, quando il refresh viene rifiutato
+  ([Uso offline](../01-architettura-frontend.md#uso-offline)). Le sessioni si possono revocare da qualunque dispositivo autenticato, non
   solo dal telefono stesso.
 
 ### 1.10 AI e privacy — `/settings/ai-privacy`
@@ -417,7 +418,7 @@ flowchart TD
 | Password | Hash Argon2id sul server; minimo 10 caratteri; cambio con `POST /auth/password` (chiude le altre sessioni) |
 | Token | Access token JWT (15 min di default) + refresh token opaco (30 giorni) che **ruota a ogni uso**; il riuso di un refresh vecchio revoca l'intera sessione (evento `refresh_reuse`) |
 | Dove stanno i token | `localStorage` `mu.session` (`src/app/core/auth/token-storage.ts`); un cookie httpOnly è indicato come irrobustimento futuro |
-| Rinnovo | `authInterceptor` aggiunge `Authorization: Bearer`; su 401 chiama `SessionService.refresh()` (una sola richiesta condivisa tra le chiamate concorrenti) e riprova una volta; se fallisce la sessione scade e si torna a `/login?returnUrl=…`. Offline la sessione non viene chiusa |
+| Rinnovo | `authInterceptor` aggiunge `Authorization: Bearer`; su 401 chiama `SessionService.refresh()` (una sola richiesta condivisa tra le chiamate concorrenti) e riprova una volta; se fallisce la sessione scade, la cache offline viene cancellata e si torna a `/login?returnUrl=…`. Offline la sessione non viene chiusa: `/auth/me` arriva dalla cache cifrata e le guardie passano |
 | Secondo fattore | TOTP RFC 6238 (6 cifre, 30 s) e 10 codici di recupero monouso salvati come hash; chiesto a ogni login con password |
 | Strong auth (D8) | Password o codice TOTP con `POST /auth/strong-auth`, valida 5 minuti sulla sessione; richiesta per attivare il TOTP, rigenerare i codici, disattivare il TOTP, approvare piani, gestire membri e conti (vedi aree 4 e 8) |
 | PIN | Solo sul dispositivo, hash PBKDF2 per utente; blocca l'app, **non** autorizza azioni sul server |

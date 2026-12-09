@@ -159,6 +159,24 @@ export interface LoanDto {
   createdAt: string;
 }
 
+/** Body of `POST /accounts/{id}/loans`. */
+export interface LoanInput {
+  title: string;
+  lender: string;
+  principal: number;
+  tanPct: number;
+  taegPct?: number;
+  instalments: number;
+  instalmentAmount?: number;
+  /** `YYYY-MM-DD`. */
+  firstDueDate: string;
+  /** Also create the monthly recurring cost that counts the instalment in the fixed costs. */
+  createRecurringCost?: boolean;
+}
+
+/** Body of `PATCH /accounts/{id}/loans/{id}`: absent fields are kept; the linked cost follows instalment and day. */
+export type LoanUpdate = Partial<Omit<LoanInput, 'createRecurringCost'>>;
+
 export interface InstalmentDto {
   number: number;
   dueDate: string;

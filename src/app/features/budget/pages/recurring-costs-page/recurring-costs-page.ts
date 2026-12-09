@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/api/api-error';
 import { ChartSegment, Legend, LegendItem, StackedBar } from '../../../../shared/charts';
 import { EuroPipe, formatEuro } from '../../../../shared/format';
@@ -10,10 +10,15 @@ import { Fab } from '../../../../shared/ui/fab/fab';
 import { List } from '../../../../shared/ui/list/list';
 import { ListIcon } from '../../../../shared/ui/list/list-icon';
 import { ListItem } from '../../../../shared/ui/list/list-item';
+import { IconButton } from '../../../../shared/ui/icon-button/icon-button';
+import { Menu, MenuItem } from '../../../../shared/ui/menu/menu';
 import { Page } from '../../../../shared/ui/page/page';
 import { SectionHeader } from '../../../../shared/ui/section-header/section-header';
 import { ShapeName } from '../../../../shared/ui/shape/shape-paths';
+import { Snackbar } from '../../../../shared/ui/snackbar/snackbar';
 import { TopAppBar } from '../../../../shared/ui/top-app-bar/top-app-bar';
+import { LoanDeleteSheet } from '../../components/loan-delete-sheet/loan-delete-sheet';
+import { LoanSheet } from '../../components/loan-sheet/loan-sheet';
 import { BudgetApi } from '../../data/budget-api';
 import { CostGroup, LoanDto, RecurringCostDto } from '../../data/budget.dto';
 import {
@@ -29,6 +34,7 @@ import {
 import { RecurringCostSheet } from './recurring-cost-sheet';
 
 type CostFrequency = 'monthly' | 'yearly';
+type RowAction = 'open' | 'edit' | 'delete';
 type RecurringFilter = 'monthly' | 'yearly' | 'all';
 
 interface RecurringCost {
@@ -41,6 +47,8 @@ interface RecurringCost {
   readonly shape: ShapeName;
   /** Loan detail route, for loan instalments. */
   readonly link?: string;
+  /** The loan the instalment belongs to: edit and delete act on the loan. */
+  readonly loan?: LoanDto;
   readonly dto: RecurringCostDto;
 }
 
@@ -111,10 +119,14 @@ function detailOf(c: RecurringCostDto, loan: LoanDto | undefined): string {
     Card,
     EuroPipe,
     Fab,
+    IconButton,
     Legend,
     List,
     ListIcon,
     ListItem,
+    LoanDeleteSheet,
+    LoanSheet,
+    Menu,
     Page,
     RecurringCostSheet,
     RouterLink,
@@ -128,6 +140,8 @@ function detailOf(c: RecurringCostDto, loan: LoanDto | undefined): string {
 })
 export class RecurringCostsPage {
   private readonly data = inject(BudgetApi);
+  private readonly router = inject(Router);
+  private readonly snackbar = inject(Snackbar);
 
   constructor() {
     this.data.use('recurring', 'loans');
@@ -157,6 +171,7 @@ export class RecurringCostsPage {
         frequency,
         shape: shapeAt(i),
         link: c.loanId ? `/budget/loans/${c.loanId}` : undefined,
+        loan,
         dto: c,
       };
     });
@@ -247,5 +262,45 @@ export class RecurringCostsPage {
   protected openEdit(item: RecurringCost): void {
     this.editing.set(item.dto);
     this.sheetOpen.set(true);
+  }
+
+  // ---------- row menu: edit / delete ----------
+
+  protected readonly costMenu: MenuItem<RowAction>[] = [
+    { value: 'edit', label: 'Modifica', icon: 'edit' },
+    { value: 'delete', label: 'Elimina', icon: 'delete', danger: true },
+  ];
+  protected readonly loanMenu: MenuItem<RowAction>[] = [
+    { value: 'open', label: 'Apri prestito', icon: 'open_in_new' },
+    { value: 'edit', label: 'Modifica prestito', icon: 'edit' },
+    { value: 'delete', label: 'Elimina prestito', icon: 'delete', danger: true },
+  ];
+  protected readonly loanEditOpen = signal(false);
+  protected readonly loanDeleteOpen = signal(false);
+  protected readonly loanTarget = signal<LoanDto | null>(null);
+
+  protected onRowMenu(item: RecurringCost, action: RowAction): void {
+    if (item.loan) {
+      this.loanTarget.set(item.loan);
+      if (action === 'open') void this.router.navigateByUrl(item.link!);
+      else if (action === 'edit') this.loanEditOpen.set(true);
+      else this.loanDeleteOpen.set(true);
+      return;
+    }
+    if (action === 'edit') this.openEdit(item);
+    else if (action === 'delete') void this.removeCost(item.dto);
+  }
+
+  /** Deletes straight away and offers "Annulla" (the cost is saved again with the same fields). */
+  private async removeCost(cost: RecurringCostDto): Promise<void> {
+    try {
+      const restore = await this.data.deleteRecurringWithUndo(cost);
+      this.snackbar.show(`«${cost.label}» eliminato`, {
+        action: 'Annulla',
+        onAction: () => void restore().catch(() => this.snackbar.show('Non è stato possibile ripristinare il costo')),
+      });
+    } catch (err) {
+      this.snackbar.show(errorMessage(err));
+    }
   }
 }

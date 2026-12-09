@@ -77,4 +77,67 @@
   }
 }
 
+/* Explorable: horizontal drags scrub, vertical swipes still scroll the page. */
+:host(.mu-bars--interactive) {
+  position: relative;
+  border-radius: 8px;
+
+  &:focus-visible {
+    outline: 2px solid var(--mu-primary);
+    outline-offset: 4px;
+  }
+
+  .mu-bars__plot {
+    touch-action: pan-y;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.mu-bars__col,
+.mu-bars__labels > span {
+  transition: opacity var(--mu-dur-short, 150ms) linear;
+}
+.mu-bars__plot--scrubbing .mu-bars__col:not(.mu-bars__col--active) {
+  opacity: 0.45;
+}
+.mu-bars__label--active {
+  font-weight: 700;
+  color: var(--mu-on-surface);
+}
+
+.mu-bars__skeleton {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--mu-on-surface);
+  animation: mu-bars-pulse 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes mu-bars-pulse {
+  from {
+    opacity: 0.05;
+  }
+  to {
+    opacity: 0.12;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mu-bars__skeleton {
+    animation: none;
+  }
+}
+
+.mu-bars__empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: var(--mu-on-surface-variant);
+}
+
 @include motion.keyframes;

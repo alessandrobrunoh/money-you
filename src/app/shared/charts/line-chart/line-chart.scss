@@ -11,6 +11,20 @@
   width: 100%;
 }
 
+/* Explorable: horizontal drags scrub, vertical swipes still scroll the page. */
+.mu-line__plot--interactive {
+  touch-action: pan-y;
+  cursor: crosshair;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  border-radius: 8px;
+
+  &:focus-visible {
+    outline: 2px solid var(--mu-primary);
+    outline-offset: 4px;
+  }
+}
+
 .mu-line__svg {
   position: absolute;
   inset: 0;
@@ -27,12 +41,81 @@
   @include motion.enter(mu-chart-pop, 400ms, 900ms, var(--mu-ease-spring));
 }
 
+.mu-line__guide {
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.5;
+}
+
+.mu-line__ylabel {
+  position: absolute;
+  left: 0;
+  transform: translateY(calc(-100% - 2px));
+  line-height: 14px;
+  pointer-events: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mu-line__skeleton {
+  position: absolute;
+  inset: 25% 0 0;
+  border-radius: 12px;
+  background: linear-gradient(to top, currentColor, transparent);
+  opacity: 0.08;
+  animation: mu-line-pulse 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes mu-line-pulse {
+  from {
+    opacity: 0.05;
+  }
+  to {
+    opacity: 0.14;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mu-line__skeleton {
+    animation: none;
+  }
+}
+
+.mu-line__empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  opacity: 0.72;
+}
+
 .mu-line__axis {
   display: flex;
   justify-content: space-between;
   gap: 4px;
   margin-top: 8px;
   white-space: nowrap;
+}
+
+.mu-line__ticks {
+  position: relative;
+  height: 16px;
+  margin-top: 8px;
+}
+
+.mu-line__tick {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  line-height: 16px;
+}
+.mu-line__tick--center {
+  transform: translateX(-50%);
+}
+.mu-line__tick--end {
+  transform: translateX(-100%);
 }
 
 @include motion.keyframes;

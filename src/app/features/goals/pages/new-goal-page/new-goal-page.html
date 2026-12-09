@@ -4,13 +4,13 @@
   @if (pending()) {
     <mu-callout tone="secondary" icon="hourglass_top" title="In attesa di approvazione">
       {{ pendingText }}
-      <ng-container actions><a mu-button="text" routerLink="/goals">Torna agli obiettivi</a></ng-container>
+      <ng-container actions><a mu-button="text" routerLink="/goals" [replaceUrl]="true">Torna agli obiettivi</a></ng-container>
     </mu-callout>
   }
   @if (editMissing()) {
     <mu-callout tone="secondary" icon="info" title="Obiettivo non trovato">
       Potrebbe essere stato archiviato.
-      <ng-container actions><a mu-button="text" routerLink="/goals">Torna agli obiettivi</a></ng-container>
+      <ng-container actions><a mu-button="text" routerLink="/goals" [replaceUrl]="true">Torna agli obiettivi</a></ng-container>
     </mu-callout>
   } @else if (store.loaded() && !canWrite()) {
     <mu-callout tone="lowest" size="s" icon="lock">

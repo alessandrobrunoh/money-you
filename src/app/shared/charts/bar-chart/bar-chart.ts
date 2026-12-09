@@ -1,6 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, booleanAttribute, computed, input } from '@angular/core';
+import { ChartTooltip } from '../core/chart-tooltip';
 import { formatNumber } from '../core/chart-format';
 import { injectChartEntrance } from '../core/entrance';
+import { injectHostWidth } from '../core/host-width';
+import { ChartScrub, TooltipView, tooltipAlign, tooltipText } from '../core/scrub';
 
 /** A stacked piece of a column (bottom → top order). */
 export interface BarSegment {
@@ -20,6 +23,8 @@ export interface BarDatum {
   color?: string;
   /** Text above the bar (only drawn when set). */
   valueLabel?: string;
+  /** Tooltip title (e.g. "marzo 2026"). Giving it to any bar makes the chart explorable (hover, touch, ←/→). */
+  tooltip?: string;
 }
 
 interface DrawnPiece {
@@ -55,17 +60,24 @@ interface DrawnColumn {
  */
 @Component({
   selector: 'mu-bar-chart',
+  imports: [ChartTooltip],
   templateUrl: './bar-chart.html',
   styleUrl: './bar-chart.scss',
   host: {
-    role: 'img',
+    '[attr.role]': 'interactive() ? "group" : "img"',
+    '[attr.aria-roledescription]': 'interactive() ? "grafico" : null',
+    '[attr.tabindex]': 'interactive() ? 0 : null',
     '[attr.aria-label]': 'label()',
     '[class.mu-enter]': 'enter()',
+    '[class.mu-bars--interactive]': 'interactive()',
+    '(keydown)': 'interactive() && scrub.onKeydown($event)',
+    '(blur)': 'scrub.hide()',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BarChart {
   protected readonly enter = injectChartEntrance();
+  private readonly width = injectHostWidth();
 
   /** Columns, left to right. */
   readonly bars = input.required<readonly BarDatum[]>();
@@ -93,6 +105,41 @@ export class BarChart {
   readonly labelColor = input('var(--mu-on-surface-variant)');
   /** Accessible description. Default: `label value` list. */
   readonly ariaLabel = input<string | undefined>(undefined);
+  /** Formats values in the tooltip and the automatic aria-label (e.g. `formatEuro`). */
+  readonly valueFormat = input<(v: number) => string>(formatNumber);
+  /** Data still loading: draws placeholder bars. */
+  readonly loading = input(false, { transform: booleanAttribute });
+  /** Shown when there are no bars. */
+  readonly emptyText = input('Nessun dato da mostrare');
+
+  protected readonly empty = computed(() => this.bars().length === 0);
+  protected readonly interactive = computed(() => !this.loading() && this.bars().some((b) => b.tooltip));
+
+  // ---------- tooltip ----------
+
+  private readonly count = computed(() => this.bars().length);
+  protected readonly scrub = new ChartScrub(this.count, (px) => {
+    const w = this.width();
+    return w > 0 ? Math.floor((px / w) * this.count()) : 0;
+  });
+
+  protected readonly tip = computed<TooltipView | null>(() => {
+    const i = this.scrub.active();
+    const b = i === null ? undefined : this.bars()[i];
+    const w = this.width();
+    if (!b || i === null || !this.interactive() || w <= 0) return null;
+    const fmt = this.valueFormat();
+    const rows = b.segments?.length
+      ? b.segments.map((s) => ({ color: s.color, label: s.label ?? '', value: fmt(s.value) }))
+      : [{ color: b.color ?? this.color(), label: '', value: fmt(b.value ?? 0) }];
+    const x = ((i + 0.5) * w) / this.count();
+    return { x, title: b.tooltip ?? b.label ?? '', rows, align: tooltipAlign(x, w) };
+  });
+
+  protected readonly liveText = computed(() => {
+    const t = this.tip();
+    return t && this.scrub.keyboard() ? tooltipText(t) : '';
+  });
 
   private readonly totals = computed(() =>
     this.bars().map((b) => (b.segments ? b.segments.reduce((s, p) => s + Math.max(0, p.value), 0) : (b.value ?? 0))),
@@ -158,11 +205,15 @@ export class BarChart {
   protected readonly hasLabels = computed(() => this.bars().some((b) => b.label));
 
   protected readonly label = computed(() => {
+    const hint = this.interactive() ? '. Usa le frecce sinistra e destra per leggere le singole barre' : '';
     const explicit = this.ariaLabel();
-    if (explicit) return explicit;
+    if (explicit) return explicit + hint;
+    if (this.loading()) return 'Grafico in caricamento';
+    if (this.empty()) return this.emptyText();
     const totals = this.totals();
+    const fmt = this.valueFormat();
     return `Grafico a barre: ${this.bars()
-      .map((b, i) => `${b.label ?? i + 1} ${b.valueLabel ?? formatNumber(totals[i])}`)
-      .join(', ')}`;
+      .map((b, i) => `${b.tooltip ?? b.label ?? i + 1} ${b.valueLabel ?? fmt(totals[i])}`)
+      .join(', ')}${hint}`;
   });
 }

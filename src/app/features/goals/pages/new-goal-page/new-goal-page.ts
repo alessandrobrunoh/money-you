@@ -1,7 +1,8 @@
 import { httpResource } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { api } from '../../../../core/api/api-client';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { errorMessage } from '../../../../core/api/api-error';
 import { SessionService } from '../../../../core/auth/session';
 import { ProgressBar } from '../../../../shared/charts';
@@ -90,7 +91,7 @@ interface Source {
 export class NewGoalPage {
   protected readonly store = inject(GoalsStore);
   private readonly session = inject(SessionService);
-  private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly snackbar = inject(Snackbar);
   protected readonly pendingText = PENDING_TEXT;
 
@@ -341,7 +342,7 @@ export class NewGoalPage {
     });
     if (res.kind === 'pending') return this.pending.set(true);
     this.snackbar.show(`Obiettivo «${res.value.name}» creato`);
-    void this.router.navigate(['/goals', res.value.id]);
+    this.nav.finish(`/goals/${res.value.id}`);
   }
 
   private async save(account: string, g: Goal): Promise<void> {
@@ -361,6 +362,6 @@ export class NewGoalPage {
       if (res.kind === 'pending') return this.pending.set(true);
     }
     this.snackbar.show('Modifiche salvate');
-    void this.router.navigate(['/goals', g.id]);
+    this.nav.finish(`/goals/${g.id}`);
   }
 }

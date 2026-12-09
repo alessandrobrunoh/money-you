@@ -1,6 +1,6 @@
 import { httpResource } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { NavigationHistory } from '../../../../core/navigation/navigation-history';
 import { api } from '../../../../core/api/api-client';
 import { errorMessage } from '../../../../core/api/api-error';
 import { CategoriesStore, CategoryDto } from '../../../../core/data/categories-store';
@@ -130,7 +130,7 @@ const NEW_PLATFORM = '__new_platform__';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class NewPositionPage {
-  private readonly router = inject(Router);
+  private readonly nav = inject(NavigationHistory);
   private readonly positions = inject(PositionsApi);
   private readonly store = inject(PortfolioStore);
   private readonly categoriesStore = inject(CategoriesStore);
@@ -539,7 +539,7 @@ export class NewPositionPage {
     this.error.set(null);
     try {
       const { id, txId } = this.manual() ? { id: await this.saveManual(), txId: null } : await this.saveSecurity();
-      this.router.navigate(['/positions', id]);
+      this.nav.finish(`/positions/${id}`);
       this.confirmSaved(txId);
     } catch (err) {
       this.error.set(errorMessage(err));

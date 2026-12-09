@@ -50,7 +50,17 @@
 </mu-page>
 
 <footer class="composer">
-  <mu-prompt-field layout="bar" placeholder="Chiedi all'agente…" label="Chiedi all'agente" [(value)]="draft" (send)="send($event)" />
+  <!-- No + or mic: the agent takes neither attachments nor dictation, so those buttons would do nothing. -->
+  <mu-prompt-field
+    layout="bar"
+    placeholder="Chiedi all'agente…"
+    label="Chiedi all'agente"
+    [showAttach]="false"
+    [showVoice]="false"
+    [busy]="typing()"
+    [(value)]="draft"
+    (send)="send($event)"
+  />
   @if (error(); as e) {
     <p class="disclaimer error" role="alert">{{ e }}</p>
   }

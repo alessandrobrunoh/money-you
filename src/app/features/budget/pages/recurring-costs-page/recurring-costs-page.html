@@ -41,7 +41,34 @@
     <mu-section-header [title]="g.group.title" [count]="g.badge" />
     <mu-list>
       @for (item of g.items; track item.id) {
-        @if (item.link) {
+        @if (canEdit()) {
+          <!-- Row tap opens the loan or the edit sheet; ⋮ offers edit / delete. Two sibling controls, no nesting. -->
+          <mu-list-item class="row" [headline]="item.label" [supporting]="item.detail" [value]="amountLabel(item)" valueSize="s">
+            <mu-list-icon leading [icon]="g.group.icon" [shape]="item.shape" [color]="g.group.color" />
+            @if (item.link) {
+              <a class="row-hit" [routerLink]="item.link" [attr.aria-label]="'Apri ' + item.label"></a>
+            } @else {
+              <button class="row-hit" type="button" [attr.aria-label]="'Modifica ' + item.label" (click)="openEdit(item)"></button>
+            }
+            <button
+              trailing
+              class="row-more"
+              mu-icon-button
+              icon="more_vert"
+              [size]="40"
+              [label]="'Altre opzioni per ' + item.label"
+              (click)="rowMenu.toggle()"
+            ></button>
+            <mu-menu
+              #rowMenu
+              trailing
+              align="end"
+              [label]="'Opzioni ' + item.label"
+              [items]="item.loan ? loanMenu : costMenu"
+              (itemSelect)="onRowMenu(item, $event.value)"
+            />
+          </mu-list-item>
+        } @else if (item.link) {
           <a
             mu-list-item
             [routerLink]="item.link"
@@ -52,18 +79,6 @@
           >
             <mu-list-icon leading [icon]="g.group.icon" [shape]="item.shape" [color]="g.group.color" />
           </a>
-        } @else if (canEdit()) {
-          <button
-            mu-list-item
-            type="button"
-            [headline]="item.label"
-            [supporting]="item.detail"
-            [value]="amountLabel(item)"
-            valueSize="s"
-            (click)="openEdit(item)"
-          >
-            <mu-list-icon leading [icon]="g.group.icon" [shape]="item.shape" [color]="g.group.color" />
-          </button>
         } @else {
           <mu-list-item [headline]="item.label" [supporting]="item.detail" [value]="amountLabel(item)" valueSize="s">
             <mu-list-icon leading [icon]="g.group.icon" [shape]="item.shape" [color]="g.group.color" />
@@ -84,4 +99,6 @@
 @if (canEdit()) {
   <button mu-fab icon="add" label="Nuovo costo" float="above-nav" (click)="openNew()"></button>
   <mu-recurring-cost-sheet [(open)]="sheetOpen" [cost]="editing()" />
+  <mu-loan-sheet [(open)]="loanEditOpen" [loan]="loanTarget()" />
+  <mu-loan-delete-sheet [(open)]="loanDeleteOpen" [loan]="loanTarget()" />
 }
