@@ -1,134 +1,193 @@
-<mu-top-app-bar [title]="title()" leading="close" backLink="/positions" />
+<mu-top-app-bar title="Importa operazioni" leading="close" backLink="/positions" />
 
 <mu-page [gap]="14">
-  <mu-card [radius]="32" direction="row" align="center">
-    <div class="thumb" aria-hidden="true"><mu-icon [name]="isCsv() ? 'description' : 'image'" [size]="28" /></div>
-    <div class="preview">
-      <span class="mu-title-m">{{ fileName() }}</span>
-      <mu-badge class="recognised" tone="success" icon="check">{{ badge() }}</mu-badge>
-      @if (csvInfo(); as info) {
-        <span class="local mu-body-s mu-text-variant">
-          <mu-icon name="table_rows" [size]="16" />
-          {{ info }}
-        </span>
-      }
-    </div>
-  </mu-card>
+  @if (step() === 'start') {
+    <p class="mu-body-m mu-text-variant intro">
+      Carica l'export della banca o del broker: leggo le operazioni, le controlli e scegli cosa salvare. Nulla viene
+      registrato finché non confermi.
+    </p>
 
-  <mu-section-header title="Controlla prima di salvare" />
-  <mu-list [attr.aria-label]="isCsv() ? 'Operazioni lette dal file' : 'Righe riconosciute'">
-    @for (r of rows(); track r.id) {
-      @let low = isLow(r);
-      @let score = r.corrected ? 100 : r.confidence;
-      <mu-list-item
-        [headline]="r.name"
-        [value]="rowValue(r)"
-        valueSize="s"
-        [class.low]="low"
-        [class.blocked]="!!r.blocked"
-        (click)="low && edit(r)"
-      >
-        <mu-progress-ring
-          leading
-          [value]="score"
-          [size]="44"
-          [thickness]="4.4"
-          [color]="low || r.blocked ? 'var(--mu-warning)' : 'var(--mu-success)'"
-          [trackColor]="low ? 'var(--mu-surface-container-lowest)' : r.blocked ? 'var(--mu-warning-container)' : 'var(--mu-success-container)'"
-          ariaLabel="Affidabilità della lettura"
-          [valueText]="score + '%'"
-        >
-          <span class="mu-label-m ring-text">{{ score }}</span>
-        </mu-progress-ring>
-        <span class="caption" [class.low-text]="low">{{ rowCaption(r) }}</span>
-        @if (low) {
-          <button trailing mu-icon-button icon="edit" class="edit" [label]="'Correggi ' + r.name"></button>
-        } @else {
-          <mu-checkbox
-            trailing
-            [checked]="r.included"
-            [disabled]="!!r.blocked"
-            (checkedChange)="toggle(r.id, $event)"
-            [label]="'Includi ' + r.name"
-          />
-        }
-      </mu-list-item>
-    }
-  </mu-list>
-
-  @if (needsCheck().length) {
-    <mu-callout tone="warning" icon="warning">{{ warningText() }}</mu-callout>
-  }
-  @if (blocked().length) {
-    <mu-callout tone="secondary" variant="plain" icon="info">{{ blockedText() }}</mu-callout>
-  }
-
-  @if (newPositions() > 0) {
+    <mu-section-header title="Dove sono queste operazioni?" />
     <mu-list>
       <button
         mu-list-item
         type="button"
-        [headline]="newCategoryLabel()"
-        [supporting]="newPositions() === 1 ? 'Per la nuova posizione' : 'Per le ' + newPositions() + ' nuove posizioni'"
+        [headline]="platformName()"
+        supporting="Le posizioni create andranno su questa piattaforma"
         chevron
-        (click)="newCategoryMenu.toggle()"
+        [disabled]="reading()"
+        (click)="platformMenu.toggle()"
       >
-        <mu-list-icon leading icon="category" shape="square" />
-        <span overline class="overline">Categoria</span>
+        <mu-platform-avatar leading [mark]="mark()" [label]="platformName()" />
+        <span overline class="overline">Piattaforma</span>
       </button>
     </mu-list>
     <mu-menu
-      #newCategoryMenu
-      [items]="newCategoryItems()"
-      [selected]="newCategoryId()"
-      label="Categoria delle nuove posizioni"
-      (itemSelect)="pickNewCategory($event.value)"
+      #platformMenu
+      [items]="platformItems()"
+      [selected]="platformId()"
+      label="Piattaforma delle operazioni"
+      (itemSelect)="platformId.set($event.value)"
     />
-  }
 
-  <mu-card [radius]="28" [gap]="12">
-    <span class="mu-title-m">Cosa cambia</span>
-    <mu-list surface="lowest" [radius]="16">
-      <mu-list-item
-        [headline]="platformName()"
-        [supporting]="totalChange()"
-        [value]="totalDeltaText()"
-        [valueTone]="totalDelta() > 0 ? 'success' : totalDelta() < 0 ? 'error' : 'variant'"
+    <mu-section-header title="Da dove le prendo?" />
+    <mu-list>
+      <button
+        mu-list-item
+        type="button"
+        headline="Carica un file CSV"
+        supporting="L'export delle operazioni, fino a 2 MB"
+        chevron
+        [disabled]="reading() || !canWrite()"
+        (click)="csvPicker.click()"
       >
-        <mu-platform-avatar leading [mark]="mark()" [label]="platformName()" />
-      </mu-list-item>
-      <mu-list-item headline="Data aggiornamento" [supporting]="lastUpdate() + ' → oggi'">
-        <mu-list-icon leading icon="event" />
+        <mu-list-icon leading icon="upload_file" shape="cookie" tone="primary" />
+      </button>
+      <button
+        mu-list-item
+        type="button"
+        headline="Incolla il testo"
+        supporting="Copia le righe dell'export, con i titoli delle colonne"
+        chevron
+        [disabled]="reading() || !canWrite()"
+        (click)="pasteOpen.set(true)"
+      >
+        <mu-list-icon leading icon="content_paste" shape="square" tone="secondary" />
+      </button>
+      <mu-list-item headline="Screenshot" supporting="Non ancora disponibile: per ora usa il CSV o incolla il testo">
+        <mu-list-icon leading icon="add_photo_alternate" shape="circle" />
+        <mu-badge trailing>Presto</mu-badge>
       </mu-list-item>
     </mu-list>
-  </mu-card>
+    <input #csvPicker type="file" accept=".csv,text/csv,text/plain" hidden (change)="openCsv(csvPicker)" />
+
+    @if (reading()) {
+      <mu-callout icon="hourglass_top" role="status">Sto leggendo il file…</mu-callout>
+    }
+    @if (!canWrite()) {
+      <mu-callout tone="secondary" icon="lock">Su questo conto puoi solo consultare: chiedi a chi lo gestisce di importare le operazioni.</mu-callout>
+    }
+
+    <mu-callout tone="secondary" variant="plain" icon="info">
+      Servono almeno la data, lo strumento (ISIN, ticker o nome) e la quantità o l'importo. Colonne in italiano o in
+      inglese, separate da «;» o «,».
+    </mu-callout>
+  } @else {
+    <mu-card [radius]="28" direction="row" align="center">
+      <div class="thumb" aria-hidden="true"><mu-icon name="description" [size]="28" /></div>
+      <div class="preview">
+        <span class="mu-title-m file-name">{{ fileName() }}</span>
+        <mu-badge class="recognised" tone="success" icon="check">{{ badge() }}</mu-badge>
+        @if (csvInfo(); as info) {
+          <span class="local mu-body-s mu-text-variant">
+            <mu-icon name="table_rows" [size]="16" />
+            {{ info }}
+          </span>
+        }
+      </div>
+    </mu-card>
+
+    <mu-section-header title="Controlla prima di salvare" subtitle="Nel cerchio: quanto è sicura la lettura (%)" />
+    <mu-list aria-label="Operazioni lette dal file">
+      @for (r of rows(); track r.id) {
+        @let low = isLow(r);
+        @let score = r.corrected ? 100 : r.confidence;
+        <mu-list-item [headline]="r.name" [value]="rowValue(r)" valueSize="s" [class.low]="low" [class.blocked]="!!r.blocked">
+          <mu-progress-ring
+            leading
+            [value]="score"
+            [size]="44"
+            [thickness]="4.4"
+            [color]="low || r.blocked ? 'var(--mu-warning)' : 'var(--mu-success)'"
+            [trackColor]="low ? 'var(--mu-surface-container-lowest)' : r.blocked ? 'var(--mu-warning-container)' : 'var(--mu-success-container)'"
+            ariaLabel="Affidabilità della lettura"
+            [valueText]="'affidabilità ' + score + '%'"
+          >
+            <span class="mu-label-m ring-text">{{ score }}</span>
+          </mu-progress-ring>
+          <span class="caption" [class.low-text]="low">{{ rowCaption(r) }}</span>
+          @if (low || r.corrected) {
+            <button
+              trailing
+              mu-icon-button
+              icon="edit"
+              [size]="40"
+              [class.edit]="low"
+              [label]="'Correggi la quantità di ' + r.name"
+              (click)="edit(r)"
+            ></button>
+          }
+          @if (!low) {
+            <mu-checkbox
+              trailing
+              [checked]="r.included"
+              [disabled]="!!r.blocked"
+              (checkedChange)="toggle(r.id, $event)"
+              [label]="'Includi ' + r.name"
+            />
+          }
+        </mu-list-item>
+      }
+    </mu-list>
+
+    @if (needsCheck().length) {
+      <mu-callout tone="warning" icon="warning">{{ warningText() }}</mu-callout>
+    }
+    @if (blocked().length) {
+      <mu-callout tone="secondary" variant="plain" icon="info">{{ blockedText() }}</mu-callout>
+    }
+
+    <mu-card [radius]="28" [gap]="12">
+      <span class="mu-title-m">Cosa cambia</span>
+      <mu-list surface="lowest" [radius]="16">
+        <mu-list-item
+          [headline]="platformName()"
+          [supporting]="totalChange()"
+          [value]="totalDeltaText()"
+          [valueTone]="totalDelta() > 0 ? 'success' : totalDelta() < 0 ? 'error' : 'variant'"
+        >
+          <mu-platform-avatar leading [mark]="mark()" [label]="platformName()" />
+        </mu-list-item>
+      </mu-list>
+      <span class="mu-body-s mu-text-variant">Stima: valore delle posizioni sulla piattaforma prima e dopo le operazioni scelte.</span>
+    </mu-card>
+  }
 
   @if (error(); as message) {
     <mu-callout tone="error" icon="error" role="alert">{{ message }}</mu-callout>
   }
 </mu-page>
 
-<mu-bottom-actions>
-  <button
-    mu-button
-    size="l"
-    full
-    [disabled]="selectedCount() === 0 || saving() || reading() || !canWrite()"
-    (click)="save()"
-  >
-    {{ saveLabel() }}
-  </button>
-  <button mu-button="text" size="m" full icon="upload_file" [disabled]="reading() || saving() || !canWrite()" (click)="csvPicker.click()">
-    {{ reading() ? 'Lettura del file…' : isCsv() ? 'Importa un altro file CSV' : 'Importa un file CSV' }}
-  </button>
-  <input #csvPicker type="file" accept=".csv,text/csv" hidden (change)="openCsv(csvPicker)" />
-  <button mu-button="text" size="m" full icon="add_photo_alternate" [disabled]="reading() || saving()" (click)="picker.click()">
-    {{ isCsv() ? 'Importa uno screenshot' : 'Importa un altro screenshot' }}
-  </button>
-  <input #picker type="file" accept="image/*" hidden (change)="anotherScreenshot(picker)" />
-</mu-bottom-actions>
+@if (step() === 'review') {
+  <mu-bottom-actions>
+    <button mu-button size="l" full [disabled]="selectedCount() === 0 || saving() || !canWrite()" (click)="save()">
+      {{ saveLabel() }}
+    </button>
+    <button mu-button="text" size="m" full icon="restart_alt" [disabled]="saving()" (click)="startOver()">
+      Annulla e scegli un altro file
+    </button>
+  </mu-bottom-actions>
+}
 
-<mu-category-sheet [(open)]="categorySheetOpen" (saved)="newCategoryId.set($event.id)" />
+<mu-bottom-sheet [(open)]="pasteOpen" title="Incolla il testo">
+  <p class="mu-body-m mu-text-variant sheet-text">
+    Apri l'export (CSV o foglio di calcolo), copia le righe insieme a quella con i titoli delle colonne e incollale qui.
+  </p>
+  <mu-text-field
+    label="Righe dell'export"
+    multiline
+    [rows]="6"
+    placeholder="Data;ISIN;Descrizione;Quantità;Prezzo;Importo"
+    [error]="pasteError()"
+    [(value)]="pasted"
+  />
+  <ng-container actions>
+    <button mu-button="outlined" size="m" (click)="pasteOpen.set(false)">Annulla</button>
+    <button mu-button size="m" [disabled]="reading() || !pasted().trim()" (click)="readPasted()">
+      {{ reading() ? 'Leggo…' : 'Leggi' }}
+    </button>
+  </ng-container>
+</mu-bottom-sheet>
 
 <mu-bottom-sheet [(open)]="sheetOpen" [title]="'Correggi ' + (editing()?.name ?? '')">
   <p class="mu-body-m mu-text-variant sheet-text">{{ sheetText() }}</p>
@@ -138,7 +197,6 @@
     [suffix]="editing()?.unit"
     strong
     [error]="draftError()"
-    [supportingText]="draftQty() > 0 ? 'Valore stimato ' + draftValueText() : undefined"
     [(value)]="draft"
     (enter)="confirmEdit()"
   />
